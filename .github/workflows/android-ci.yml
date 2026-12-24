@@ -59,6 +59,7 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
           else
+            echo "::warning::debug.keystore.base64 is missing! Generating a temporary keystore — Google Sign-In will fail with SHA-1 mismatch unless this SHA-1 is registered in Firebase."
             keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
@@ -68,8 +69,8 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated temporary debug.keystore"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Ensure .env and verify project files
         run: |
