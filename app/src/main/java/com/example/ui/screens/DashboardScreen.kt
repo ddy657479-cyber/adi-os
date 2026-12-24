@@ -21,11 +21,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
@@ -112,6 +114,8 @@ fun DashboardScreen(
     creativeEntries: List<CreativeEntry>,
     mediaCount: Int,
     secretLogCount: Int,
+    connectRoomCount: Int = 0,
+    connectUnreadCount: Int = 0,
     notifications: List<AdiNotification>,
     timerState: FocusTimerState,
     activeAmbient: AmbientTrack?,
@@ -169,6 +173,9 @@ fun DashboardScreen(
 
     val previewHero = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_adi_hero)
+    } else null
+    val previewConnect = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_adi_connect)
     } else null
 
     LazyColumn(
@@ -476,6 +483,126 @@ fun DashboardScreen(
                     Icon(Icons.Default.VerifiedUser, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("فحص النظام", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        // Featured ADI CONNECT Module Card
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(118.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                            )
+                        ),
+                        RoundedCornerShape(22.dp)
+                    )
+                    .clickable { onOpenModule(AdiModule.CONNECT) }
+                    .testTag("module_card_connect")
+            ) {
+                AsyncImage(
+                    model = R.drawable.img_adi_connect,
+                    contentDescription = "وحدة ADI CONNECT للدردشة الخاصة",
+                    placeholder = previewConnect,
+                    error = previewConnect,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.88f),
+                                    Color.Black.copy(alpha = 0.62f),
+                                    Color.Black.copy(alpha = 0.45f)
+                                )
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (connectUnreadCount > 0) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                        Text("$connectUnreadCount", color = MaterialTheme.colorScheme.onPrimary)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Forum, "ADI CONNECT", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = "ADI CONNECT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            AdiBadgePill(
+                                text = if (connectUnreadCount > 0) "$connectUnreadCount رسائل جديدة" else "فوري ومؤمّن",
+                                color = if (connectUnreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "الاتصال الآمن والدردشة الفورية",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (connectRoomCount > 0) "$connectRoomCount محادثات ومجموعات نشطة" else "محادثات خاصة · مجموعات · دعوات فورية",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "فتح ADI CONNECT",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

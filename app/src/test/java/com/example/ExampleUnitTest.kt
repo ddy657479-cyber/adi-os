@@ -2,13 +2,27 @@ package com.example
 
 import com.example.core.AdiCipherEngine
 import com.example.core.CipherAlgorithm
+import com.example.core.ConnectNotificationHelper
+import com.example.core.ConnectQrHelper
+import com.example.core.ConnectStickers
+import com.example.core.ConnectVoiceRecorder
+import com.example.data.ConnectInviteType
+import com.example.data.ConnectMessageType
+import com.example.data.ConnectRoomType
 import com.example.data.CreativeMode
 import com.example.data.ExperimentType
+import com.example.data.FriendRequestStatus
 import com.example.data.MediaKind
+import com.example.data.NotificationCategory
+import com.example.data.PrivacyLevel
+import com.example.data.ReportReason
 import com.example.data.TaskPriority
 import com.example.data.ThemeAccent
 import com.example.data.VaultCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,5 +85,65 @@ class ExampleUnitTest {
         assertEquals(CreativeMode.IDEA, CreativeMode.fromRaw("INVALID"))
         assertEquals(MediaKind.IMAGE, MediaKind.fromRaw("INVALID"))
         assertEquals(ExperimentType.CIPHER, ExperimentType.fromRaw("INVALID"))
+        assertEquals(NotificationCategory.CONNECT, NotificationCategory.fromRaw("CONNECT"))
+        assertEquals(ConnectRoomType.DIRECT, ConnectRoomType.fromRaw("UNKNOWN"))
+        assertEquals(ConnectRoomType.GROUP, ConnectRoomType.fromRaw("GROUP"))
+        assertEquals(ConnectMessageType.TEXT, ConnectMessageType.fromRaw("UNKNOWN"))
+        assertEquals(ConnectInviteType.USER, ConnectInviteType.fromRaw("UNKNOWN"))
+        assertEquals(ReportReason.OTHER, ReportReason.fromRaw("UNKNOWN"))
+        assertEquals(ReportReason.HARASSMENT, ReportReason.fromRaw("HARASSMENT"))
+    }
+
+    @Test
+    fun connectInvite_buildAndExtract_roundTripsSafely() {
+        val code = ConnectNotificationHelper.generateInviteCode("ADI")
+        assertTrue(code.startsWith("ADI-"))
+        assertEquals(10, code.length)
+
+        val link = ConnectNotificationHelper.buildInviteLink(code)
+        assertEquals("adiconnect://invite/$code", link)
+        assertEquals(code, ConnectNotificationHelper.extractInviteCode(link))
+        assertEquals("GRP-9K2M4P", ConnectNotificationHelper.extractInviteCode("  adiconnect://invite/grp-9k2m4p?ref=share  "))
+        assertEquals("ADI-77AA22", ConnectNotificationHelper.extractInviteCode("adi-77aa22"))
+        assertEquals("", ConnectNotificationHelper.extractInviteCode("   "))
+    }
+
+    @Test
+    fun connectQrHelper_usernameValidationAndPayloadParsing() {
+        assertEquals("ali_adi_2026", ConnectQrHelper.normalizeUsername(" @Ali_ADI_2026! "))
+        assertTrue(ConnectQrHelper.isValidUsername("@ali_adi"))
+        assertFalse(ConnectQrHelper.isValidUsername("ab"))
+        assertFalse(ConnectQrHelper.isValidUsername("!!!"))
+
+        val userPayload = ConnectQrHelper.buildUserQrPayload("Ali_ADI", "ADI-9K4M2P")
+        assertEquals("adiconnect://user/ali_adi", userPayload)
+        assertEquals("USERNAME" to "ali_adi", ConnectQrHelper.parseQrTarget(userPayload))
+        assertEquals("USERNAME" to "shadow_x", ConnectQrHelper.parseQrTarget("@Shadow_X"))
+
+        val inviteFallback = ConnectQrHelper.buildUserQrPayload("", "ADI-9K4M2P")
+        assertEquals("adiconnect://invite/ADI-9K4M2P", inviteFallback)
+        assertEquals("INVITE" to "ADI-9K4M2P", ConnectQrHelper.parseQrTarget(inviteFallback))
+        assertNull(ConnectQrHelper.parseQrTarget("   "))
+    }
+
+    @Test
+    fun connectVoiceAndStickersAndNewEnums_behaveCorrectly() {
+        assertEquals("0:00", ConnectVoiceRecorder.formatDuration(-5))
+        assertEquals("0:07", ConnectVoiceRecorder.formatDuration(7))
+        assertEquals("1:05", ConnectVoiceRecorder.formatDuration(65))
+
+        assertTrue(ConnectStickers.all.size >= 8)
+        assertNotNull(ConnectStickers.byId("adi_crown"))
+        assertNull(ConnectStickers.byId("missing_sticker"))
+
+        assertEquals(ConnectRoomType.PUBLIC, ConnectRoomType.fromRaw("PUBLIC"))
+        assertEquals(ConnectMessageType.STICKER, ConnectMessageType.fromRaw("STICKER"))
+        assertEquals(ConnectMessageType.VOICE, ConnectMessageType.fromRaw("VOICE"))
+        assertEquals(PrivacyLevel.EVERYONE, PrivacyLevel.fromRaw("UNKNOWN"))
+        assertEquals(PrivacyLevel.FRIENDS, PrivacyLevel.fromRaw("FRIENDS"))
+        assertEquals(PrivacyLevel.NOBODY, PrivacyLevel.fromRaw("NOBODY"))
+        assertEquals(FriendRequestStatus.PENDING, FriendRequestStatus.fromRaw("UNKNOWN"))
+        assertEquals(FriendRequestStatus.ACCEPTED, FriendRequestStatus.fromRaw("ACCEPTED"))
+        assertEquals(FriendRequestStatus.DECLINED, FriendRequestStatus.fromRaw("DECLINED"))
     }
 }

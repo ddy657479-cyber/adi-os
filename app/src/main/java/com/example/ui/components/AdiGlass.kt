@@ -39,13 +39,17 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -639,6 +643,7 @@ data class DockItem(
 
 val adiDockItems = listOf(
     DockItem(AdiModule.DASHBOARD, "الرئيسية", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "dock_home"),
+    DockItem(AdiModule.CONNECT, "الرسائل", Icons.Filled.Forum, Icons.Outlined.Forum, "dock_connect"),
     DockItem(AdiModule.DIGITAL_VAULT, "الخزنة", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial, "dock_vault"),
     DockItem(AdiModule.CREATIVE_LAB, "الإبداع", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "dock_creative"),
     DockItem(AdiModule.SECRET_LAB, "المختبر", Icons.Filled.Science, Icons.Outlined.Science, "dock_secret"),
@@ -649,6 +654,7 @@ val adiDockItems = listOf(
 fun AdiBottomDock(
     currentModule: AdiModule,
     onSelect: (AdiModule) -> Unit,
+    connectUnreadCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -691,12 +697,27 @@ fun AdiBottomDock(
                         .testTag(item.testTag),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = if (selected) item.iconSelected else item.iconUnselected,
-                        contentDescription = item.label,
-                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    val showBadge = item.module == AdiModule.CONNECT && connectUnreadCount > 0
+                    BadgedBox(
+                        badge = {
+                            if (showBadge) {
+                                Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                    Text(
+                                        text = if (connectUnreadCount > 9) "9+" else "$connectUnreadCount",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontSize = 8.sp
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (selected) item.iconSelected else item.iconUnselected,
+                            contentDescription = item.label,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = item.label,

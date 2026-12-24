@@ -1,0 +1,974 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.core.ConnectMediaHelper
+import com.example.core.ConnectNotificationHelper
+import com.example.core.ConnectSticker
+import com.example.core.ConnectVoicePlayer
+import com.example.core.ConnectVoiceRecorder
+import com.example.core.RecordedVoiceClip
+import com.example.core.RoomThemeConfig
+import com.example.core.VoicePlaybackState
+import com.example.data.ConnectFriend
+import com.example.data.ConnectMessage
+import com.example.data.ConnectMessageType
+import com.example.data.ConnectRoom
+import com.example.data.ConnectRoomType
+import com.example.data.ReportReason
+import com.example.data.TypingStatus
+import com.example.data.UiState
+import com.example.ui.components.AdiBadgePill
+import com.example.ui.components.AdiEmptyState
+import com.example.ui.components.AdiErrorBanner
+import com.example.ui.components.AdiGlassCard
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnectChatScreen(
+    room: ConnectRoom,
+    currentUserId: String,
+    messagesState: UiState<List<ConnectMessage>>,
+    typingUsers: List<TypingStatus>,
+    friends: List<ConnectFriend>,
+    themeConfig: RoomThemeConfig,
+    isMuted: Boolean,
+    busy: Boolean,
+    voiceRecorder: ConnectVoiceRecorder,
+    voicePlayer: ConnectVoicePlayer,
+    voicePlaybackState: VoicePlaybackState,
+    onBack: () -> Unit,
+    onSendMessage: (String, ConnectMessage?, () -> Unit) -> Unit,
+    onSendSticker: (ConnectSticker, ConnectMessage?) -> Unit,
+    onSendVoiceClip: (RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
+    onTogglePlayVoice: (ConnectMessage) -> Unit,
+    onEditMessage: (String, String, () -> Unit) -> Unit,
+    onPinMessage: (ConnectMessage) -> Unit,
+    onUnpinMessage: () -> Unit,
+    onDeleteMessage: (String) -> Unit,
+    onTypingChanged: (Boolean) -> Unit,
+    onToggleMute: () -> Unit,
+    onApplyWallpaper: (Uri, Float) -> Unit,
+    onUpdateWallpaperDim: (Float) -> Unit,
+    onResetWallpaper: () -> Unit,
+    onReportMessage: (String, String, String, ReportReason, String) -> Unit,
+    onBlockUser: (String, String, String, String) -> Unit,
+    onUpdateGroupTitle: (String) -> Unit,
+    onUpdateGroupPhoto: (String) -> Unit,
+    onAddFriendToGroup: (ConnectFriend) -> Unit,
+    onRegenerateInvite: () -> Unit,
+    onToggleAdmin: (String, Boolean) -> Unit,
+    onRemoveMember: (String) -> Unit,
+    onLeaveGroup: () -> Unit,
+    onDeleteRoom: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val rType = ConnectRoomType.fromRaw(room.roomType)
+    val isGroupLike = rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC
+    val isPublic = rType == ConnectRoomType.PUBLIC
+    val isAdmin = room.isAdmin(currentUserId)
+    val isOwner = room.isOwner(currentUserId)
+    val roomTitle = room.displayTitleFor(currentUserId)
+    val roomPhoto = room.displayPhotoFor(currentUserId)
+    val peerUid = room.peerUid(currentUserId)
+
+    var draft by remember { mutableStateOf("") }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    var showRoomMenu by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showManageSheet by remember { mutableStateOf(false) }
+    var confirmDeleteRoom by remember { mutableStateOf(false) }
+    var confirmLeaveGroup by remember { mutableStateOf(false) }
+    var reportingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
+    var selectedMessageForActions by remember { mutableStateOf<ConnectMessage?>(null) }
+    var replyTarget by remember { mutableStateOf<ConnectMessage?>(null) }
+    var editTarget by remember { mutableStateOf<ConnectMessage?>(null) }
+    var pinnedDismissed by remember(room.id, room.pinnedMessageId) { mutableStateOf(false) }
+
+    // Voice recording & preview state
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var previewClip by remember { mutableStateOf<RecordedVoiceClip?>(null) }
+
+    val beginRecordingNow: () -> Unit = {
+        voicePlayer.stop()
+        voiceRecorder.startRecording()
+            .onSuccess {
+                isRecording = true
+                recordingSeconds = 0
+                showEmojiPicker = false
+            }
+            .onFailure {
+                Toast.makeText(context, it.localizedMessage ?: "تعذر بدء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            beginRecordingNow()
+        } else {
+            Toast.makeText(context, "يرجى السماح بإذن الميكروفون لإرسال الرسائل الصوتية.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val groupPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
+                    .onSuccess { onUpdateGroupPhoto(it) }
+                    .onFailure { Toast.makeText(context, it.localizedMessage ?: "تعذر معالجة الصورة", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        while (isRecording) {
+            delay(1000L)
+            recordingSeconds++
+            if (recordingSeconds >= ConnectVoiceRecorder.MAX_DURATION_SEC) {
+                isRecording = false
+                voiceRecorder.stopRecording()
+                    .onSuccess { previewClip = it }
+                    .onFailure { Toast.makeText(context, it.localizedMessage ?: "خطأ في التسجيل", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceRecorder.cancelRecording()
+            onTypingChanged(false)
+        }
+    }
+
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val messagesList = (messagesState as? UiState.Success)?.data.orEmpty()
+
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible < total - 2
+        }
+    }
+
+    LaunchedEffect(messagesList.lastOrNull()?.id, messagesList.size) {
+        if (messagesList.isNotEmpty() && !showScrollToBottom) {
+            listState.animateScrollToItem(messagesList.size - 1)
+        }
+    }
+
+    val typingSubtitle = remember(typingUsers, isGroupLike, isPublic, room.memberUids.size) {
+        when {
+            typingUsers.isNotEmpty() -> {
+                val names = typingUsers.joinToString("، ") { it.displayName.ifBlank { "مستخدم" } }
+                if (typingUsers.size == 1) "$names يكتب الآن..." else "$names يكتبون الآن..."
+            }
+            isPublic -> "${room.memberUids.size} مشارك · غرفة عامة"
+            isGroupLike -> "${room.memberUids.size} أعضاء · مجموعة خاصة"
+            else -> "محادثة خاصة محمية"
+        }
+    }
+
+    val activePinnedText = if (!pinnedDismissed && room.pinnedMessageText.isNotBlank()) room.pinnedMessageText else null
+
+    val shareGroupInvite: () -> Unit = {
+        val code = room.inviteCode
+        val link = if (code.isNotBlank()) ConnectNotificationHelper.buildInviteLink(code) else ""
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "انضم لمجموعة «${room.title}» داخل ADI CONNECT:\n$code\n$link")
+        }
+        context.startActivity(Intent.createChooser(share, "مشاركة دعوة المجموعة"))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        ConnectChatWallpaper(themeConfig = themeConfig, modifier = Modifier.fillMaxSize())
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+        ) {
+            ConnectChatHeader(
+                roomTitle = roomTitle,
+                roomPhoto = roomPhoto,
+                subtitle = typingSubtitle,
+                isGroup = isGroupLike,
+                isMuted = isMuted,
+                onBack = onBack,
+                onManageGroup = { showManageSheet = true },
+                onShareInvite = if (isGroupLike && room.inviteCode.isNotBlank()) shareGroupInvite else null,
+                menuContent = {
+                    Box {
+                        IconButton(onClick = { showRoomMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات المحادثة", tint = MaterialTheme.colorScheme.onBackground)
+                        }
+                        DropdownMenu(
+                            expanded = showRoomMenu,
+                            onDismissRequest = { showRoomMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("تغيير السمة") },
+                                leadingIcon = { Icon(Icons.Default.Wallpaper, null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    showRoomMenu = false
+                                    showThemeDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isMuted) "تفعيل الإشعارات" else "كتم إشعارات المحادثة") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                        null
+                                    )
+                                },
+                                onClick = {
+                                    showRoomMenu = false
+                                    onToggleMute()
+                                }
+                            )
+                            if (isGroupLike) {
+                                DropdownMenuItem(
+                                    text = { Text("إدارة الأعضاء والدعوة") },
+                                    leadingIcon = { Icon(Icons.Default.Group, null) },
+                                    onClick = {
+                                        showRoomMenu = false
+                                        showManageSheet = true
+                                    }
+                                )
+                                if (!isOwner) {
+                                    DropdownMenuItem(
+                                        text = { Text("مغادرة المجموعة") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+                                        onClick = {
+                                            showRoomMenu = false
+                                            confirmLeaveGroup = true
+                                        }
+                                    )
+                                }
+                            } else if (peerUid != null) {
+                                DropdownMenuItem(
+                                    text = { Text("حظر المستخدم") },
+                                    leadingIcon = { Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showRoomMenu = false
+                                        val info = room.memberInfo(peerUid)
+                                        onBlockUser(peerUid, info.displayName, info.photoUrl, "حظر من داخل المحادثة")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("الإبلاغ عن إساءة") },
+                                    leadingIcon = { Icon(Icons.Default.Flag, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showRoomMenu = false
+                                        reportingMessage = ConnectMessage(senderId = peerUid, text = room.lastMessageText)
+                                    }
+                                )
+                            }
+                            if (!isGroupLike || isOwner) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isGroupLike) "حذف الغرفة" else "حذف المحادثة", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showRoomMenu = false
+                                        confirmDeleteRoom = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+
+            if (!activePinnedText.isNullOrBlank()) {
+                PinnedMessageBanner(
+                    text = activePinnedText,
+                    pinnedBy = room.pinnedByName,
+                    onDismiss = {
+                        if (isAdmin || !isGroupLike) onUnpinMessage() else pinnedDismissed = true
+                    },
+                    onClick = {
+                        val idx = messagesList.indexOfFirst { it.id == room.pinnedMessageId }
+                        if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                    }
+                )
+            }
+
+            // Messages Stream
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (messagesState) {
+                    UiState.Loading -> CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    is UiState.Error -> AdiErrorBanner(
+                        message = messagesState.message,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(16.dp)
+                    )
+                    is UiState.Success -> {
+                        if (messagesList.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AdiEmptyState(
+                                    icon = Icons.AutoMirrored.Filled.Send,
+                                    title = "لا توجد رسائل بعد",
+                                    subtitle = "ابدأ المحادثة الآن بإرسال رسالة نصية أو صوتية أو ملصق!"
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = messagesList,
+                                    key = { it.id.ifBlank { "${it.senderId}_${it.text.hashCode()}" } }
+                                ) { msg ->
+                                    val isMine = msg.senderId == currentUserId
+                                    val isSystem = ConnectMessageType.fromRaw(msg.messageType) == ConnectMessageType.SYSTEM
+                                    val tsText = msg.createdAt?.toDate()?.let { timeFmt.format(it) } ?: "..."
+
+                                    if (isSystem) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = msg.text,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50.dp))
+                                                    .background(Color.Black.copy(alpha = 0.72f))
+                                                    .border(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                                        RoundedCornerShape(50.dp)
+                                                    )
+                                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    } else {
+                                        ConnectMessageBubble(
+                                            msg = msg,
+                                            isMine = isMine,
+                                            isGroup = isGroupLike,
+                                            timestampText = tsText,
+                                            isSent = msg.createdAt != null,
+                                            isRead = isMine && room.isReadByOthers(currentUserId, msg.createdAt),
+                                            playbackState = voicePlaybackState,
+                                            onToggleVoicePlay = { onTogglePlayVoice(msg) },
+                                            onLongClick = { selectedMessageForActions = msg }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showScrollToBottom) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            scope.launch {
+                                if (messagesList.isNotEmpty()) listState.animateScrollToItem(messagesList.size - 1)
+                            }
+                        },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                    ) {
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "الانتقال لآخر رسالة")
+                    }
+                }
+            }
+
+            // Locked Bottom Composer
+            ConnectComposerBar(
+                draft = draft,
+                showEmojiPicker = showEmojiPicker,
+                replyTarget = replyTarget,
+                editTarget = editTarget,
+                isRecording = isRecording,
+                recordingSeconds = recordingSeconds,
+                previewClip = previewClip,
+                previewPlaying = voicePlaybackState.activeKey == "preview" && voicePlaybackState.isPlaying,
+                busy = busy,
+                onDraftChange = {
+                    draft = it
+                    onTypingChanged(it.isNotBlank())
+                },
+                onToggleEmoji = { showEmojiPicker = !showEmojiPicker },
+                onSelectSticker = { sticker ->
+                    onSendSticker(sticker, replyTarget)
+                    replyTarget = null
+                    showEmojiPicker = false
+                },
+                onCancelReplyOrEdit = {
+                    replyTarget = null
+                    if (editTarget != null) {
+                        editTarget = null
+                        draft = ""
+                    }
+                },
+                onQuickPlus = {
+                    if (isGroupLike) showManageSheet = true else showThemeDialog = true
+                },
+                onStartRecording = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) beginRecordingNow() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onStopRecording = {
+                    isRecording = false
+                    voiceRecorder.stopRecording()
+                        .onSuccess { previewClip = it }
+                        .onFailure { Toast.makeText(context, it.localizedMessage ?: "التسجيل قصير جداً", Toast.LENGTH_SHORT).show() }
+                },
+                onCancelRecording = {
+                    isRecording = false
+                    recordingSeconds = 0
+                    voiceRecorder.cancelRecording()
+                },
+                onTogglePreviewPlay = {
+                    previewClip?.let { voicePlayer.togglePlay("preview", it.file) }
+                },
+                onDiscardPreview = {
+                    voicePlayer.stop()
+                    previewClip?.file?.let { runCatching { it.delete() } }
+                    previewClip = null
+                },
+                onSendPreview = {
+                    val clip = previewClip ?: return@ConnectComposerBar
+                    voicePlayer.stop()
+                    onSendVoiceClip(clip, replyTarget) {
+                        previewClip = null
+                        replyTarget = null
+                    }
+                },
+                onSendText = {
+                    val editing = editTarget
+                    val text = draft
+                    if (editing != null) {
+                        onEditMessage(editing.id, text) {
+                            editTarget = null
+                            draft = ""
+                        }
+                    } else if (text.isNotBlank()) {
+                        onSendMessage(text, replyTarget) {
+                            draft = ""
+                            replyTarget = null
+                            showEmojiPicker = false
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    // Message Long-Press Actions Dialog
+    selectedMessageForActions?.let { msg ->
+        val isMine = msg.senderId == currentUserId
+        val msgType = ConnectMessageType.fromRaw(msg.messageType)
+        val canEdit = isMine && msgType == ConnectMessageType.TEXT && msg.id.isNotBlank()
+        val canDelete = isMine || (isGroupLike && isAdmin)
+        val isPinned = room.pinnedMessageId == msg.id && msg.id.isNotBlank()
+        AlertDialog(
+            onDismissRequest = { selectedMessageForActions = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("إجراءات الرسالة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(msg.text.take(140), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            replyTarget = msg
+                            editTarget = null
+                            selectedMessageForActions = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("الرد على الرسالة")
+                    }
+                    if (canEdit) {
+                        OutlinedButton(
+                            onClick = {
+                                editTarget = msg
+                                replyTarget = null
+                                draft = msg.text
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تعديل الرسالة")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (isPinned) onUnpinMessage() else onPinMessage(msg)
+                            selectedMessageForActions = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isPinned) "إلغاء التثبيت" else "تثبيت الرسالة للجميع")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(msg.text))
+                            Toast.makeText(context, "تم نسخ الرسالة", Toast.LENGTH_SHORT).show()
+                            selectedMessageForActions = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("نسخ النص")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, msg.text)
+                            }
+                            context.startActivity(Intent.createChooser(share, "مشاركة الرسالة"))
+                            selectedMessageForActions = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("مشاركة الرسالة")
+                    }
+                    if (!isMine) {
+                        OutlinedButton(
+                            onClick = {
+                                reportingMessage = msg
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Flag, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("الإبلاغ عن هذه الرسالة", color = MaterialTheme.colorScheme.error)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onBlockUser(msg.senderId, msg.senderName, msg.senderPhotoUrl, "حظر من رسالة مسيئة")
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حظر المرسل (${msg.senderName})", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    if (canDelete && msg.id.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onDeleteMessage(msg.id)
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حذف الرسالة", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedMessageForActions = null }) { Text("إغلاق") } }
+        )
+    }
+
+    if (showThemeDialog) {
+        ChatThemeDialog(
+            currentTheme = themeConfig,
+            onApplyImage = onApplyWallpaper,
+            onUpdateDimOnly = onUpdateWallpaperDim,
+            onResetDefault = onResetWallpaper,
+            onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    // Group Management Sheet
+    if (showManageSheet && isGroupLike) {
+        var editTitle by remember(room.title) { mutableStateOf(room.title) }
+        val invitableFriends = remember(friends, room.memberUids) {
+            friends.filter { it.friendUid !in room.memberUids }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showManageSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                contentPadding = PaddingValues(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        GlowingConnectAvatar(room.title, room.photoUrl, size = 54.dp, ringColor = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isPublic) "إدارة الغرفة العامة" else "إدارة المجموعة الخاصة", style = MaterialTheme.typography.titleLarge)
+                            Text("${room.memberUids.size} أعضاء", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (isAdmin) {
+                            IconButton(onClick = {
+                                groupPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "تغيير صورة المجموعة", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                if (isAdmin) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = editTitle,
+                                onValueChange = { editTitle = it.take(80) },
+                                label = { Text("اسم المجموعة") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { onUpdateGroupTitle(editTitle) },
+                                enabled = editTitle.isNotBlank() && editTitle != room.title
+                            ) { Text("حفظ") }
+                        }
+                    }
+                }
+
+                if (room.inviteCode.isNotBlank()) {
+                    item {
+                        AdiGlassCard(
+                            accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+                            contentPadding = 12.dp
+                        ) {
+                            Text("رمز دعوة المجموعة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = room.inviteCode,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = {
+                                    clipboard.setText(AnnotatedString(room.inviteCode))
+                                    Toast.makeText(context, "تم نسخ رمز المجموعة", Toast.LENGTH_SHORT).show()
+                                }) {
+                                    Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("نسخ")
+                                }
+                                TextButton(onClick = shareGroupInvite) {
+                                    Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("مشاركة")
+                                }
+                                if (isAdmin) {
+                                    TextButton(onClick = onRegenerateInvite) {
+                                        Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("تجديد")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isAdmin && invitableFriends.isNotEmpty()) {
+                    item {
+                        Text("إضافة أصدقائك للمجموعة", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    items(invitableFriends, key = { "add_${it.friendUid}" }) { friend ->
+                        AdiGlassCard(contentPadding = 10.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ConnectAvatar(friend.displayName, friend.photoUrl, size = 36.dp)
+                                Text(friend.displayName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                OutlinedButton(onClick = { onAddFriendToGroup(friend) }) {
+                                    Icon(Icons.Default.PersonAdd, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("إضافة")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text("الأعضاء (${room.memberUids.size})", style = MaterialTheme.typography.titleMedium)
+                }
+
+                items(room.memberUids, key = { it }) { memberUid ->
+                    val info = room.memberInfo(memberUid)
+                    val memberIsOwner = room.isOwner(memberUid)
+                    val memberIsAdmin = room.isAdmin(memberUid)
+                    AdiGlassCard(contentPadding = 10.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ConnectAvatar(info.displayName, info.photoUrl, size = 38.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(info.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val roleText = when {
+                                    memberIsOwner -> "مؤسس"
+                                    memberIsAdmin -> "مشرف"
+                                    else -> "عضو"
+                                }
+                                AdiBadgePill(roleText, if (memberIsOwner) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
+                            }
+                            if (isAdmin && !memberIsOwner && memberUid != currentUserId) {
+                                IconButton(onClick = { onToggleAdmin(memberUid, !memberIsAdmin) }) {
+                                    Icon(
+                                        Icons.Default.AdminPanelSettings,
+                                        contentDescription = if (memberIsAdmin) "إزالة الإشراف" else "ترقية لمشرف",
+                                        tint = if (memberIsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { onRemoveMember(memberUid) }) {
+                                    Icon(Icons.Default.PersonRemove, contentDescription = "إزالة العضو", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    if (!isOwner) {
+                        OutlinedButton(
+                            onClick = {
+                                showManageSheet = false
+                                confirmLeaveGroup = true
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("مغادرة المجموعة")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                showManageSheet = false
+                                confirmDeleteRoom = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Delete, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حذف المجموعة نهائياً")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    reportingMessage?.let { msg ->
+        ReportMessageDialog(
+            messagePreview = msg.text,
+            onSubmit = { reason, details ->
+                onReportMessage(room.id, msg.senderId, msg.id, reason, details)
+                reportingMessage = null
+            },
+            onDismiss = { reportingMessage = null }
+        )
+    }
+
+    if (confirmLeaveGroup) {
+        AlertDialog(
+            onDismissRequest = { confirmLeaveGroup = false },
+            title = { Text("مغادرة المجموعة؟") },
+            text = { Text("ستفقد صلاحية الوصول إلى رسائل «${room.title}» حتى تنضم مجدداً.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmLeaveGroup = false
+                        onLeaveGroup()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("مغادرة") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLeaveGroup = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (confirmDeleteRoom) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteRoom = false },
+            title = { Text(if (isGroupLike) "حذف الغرفة نهائياً؟" else "حذف المحادثة؟") },
+            text = { Text("سيتم حذف هذه المحادثة من Firestore ولا يمكن التراجع.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteRoom = false
+                        onDeleteRoom()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("حذف") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteRoom = false }) { Text("إلغاء") } }
+        )
+    }
+}

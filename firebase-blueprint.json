@@ -99,12 +99,129 @@
         "userId": { "type": "string" },
         "title": { "type": "string" },
         "message": { "type": "string" },
-        "category": { "type": "string", "enum": ["SYSTEM", "SECURITY", "LAB", "VAULT"] },
+        "category": { "type": "string", "enum": ["SYSTEM", "SECURITY", "LAB", "VAULT", "CONNECT"] },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "title", "message", "category", "read", "createdAt", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Private list entry of users blocked by the authenticated owner under users/{userId}/blocked_users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "blockedUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "blockedUid", "displayName", "photoUrl", "reason", "createdAt", "updatedAt"]
+    },
+    "ConnectProfile": {
+      "title": "ConnectProfile",
+      "description": "Non-PII public chat identity (displayName, codename, photoUrl, inviteCode) readable by signed-in users via exact UID get only.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "codename": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "codename", "photoUrl", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "ConnectInvite": {
+      "title": "ConnectInvite",
+      "description": "Exact-code invite pointer for adding friends or joining private ADI CONNECT groups.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["USER", "GROUP"] },
+        "targetId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "displayTitle": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["inviteCode", "targetType", "targetId", "creatorId", "displayTitle", "photoUrl", "active", "createdAt", "updatedAt"]
+    },
+    "ConnectRoom": {
+      "title": "ConnectRoom",
+      "description": "Private 1:1 chat or private group room accessible strictly by memberUids.",
+      "type": "object",
+      "properties": {
+        "roomType": { "type": "string", "enum": ["DIRECT", "GROUP"] },
+        "title": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "memberProfiles": { "type": "object" },
+        "inviteCode": { "type": "string" },
+        "directKey": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageSenderName": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Optional timestamp via FieldValue.serverTimestamp()" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["roomType", "title", "photoUrl", "ownerId", "memberUids", "adminUids", "memberProfiles", "inviteCode", "directKey", "lastMessageText", "lastMessageSenderId", "lastMessageSenderName", "createdAt", "updatedAt"]
+    },
+    "ConnectMessage": {
+      "title": "ConnectMessage",
+      "description": "Real-time message inside a private room with denormalized memberUids for secure zero-lookup list queries.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderPhotoUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "SYSTEM"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["roomId", "senderId", "senderName", "senderPhotoUrl", "text", "messageType", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ConnectBlock": {
+      "title": "ConnectBlock",
+      "description": "Server-enforced block relationship document keyed by blockerId__blockedId.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string" },
+        "blockedId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt", "updatedAt"]
+    },
+    "ConnectReport": {
+      "title": "ConnectReport",
+      "description": "Immutable abuse report submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reportedUserId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "messagePreview": { "type": "string" },
+        "reason": { "type": "string", "enum": ["SPAM", "HARASSMENT", "HATE", "SCAM", "OTHER"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["reporterId", "reportedUserId", "roomId", "messageId", "messagePreview", "reason", "details", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -135,6 +252,34 @@
     "/users/{userId}/notifications/{notifId}": {
       "schema": { "$ref": "AdiNotification" },
       "description": "Notification Center entries strictly isolated to userId."
+    },
+    "/users/{userId}/blocked_users/{blockedUid}": {
+      "schema": { "$ref": "BlockedUser" },
+      "description": "User-private list of blocked accounts."
+    },
+    "/connect_profiles/{userId}": {
+      "schema": { "$ref": "ConnectProfile" },
+      "description": "Non-PII public chat identity for ADI CONNECT."
+    },
+    "/connect_invites/{inviteCode}": {
+      "schema": { "$ref": "ConnectInvite" },
+      "description": "Exact-code invite lookup documents for friends and private groups."
+    },
+    "/connect_rooms/{roomId}": {
+      "schema": { "$ref": "ConnectRoom" },
+      "description": "Private 1:1 chats and groups readable strictly by memberUids."
+    },
+    "/connect_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "ConnectMessage" },
+      "description": "Real-time messages strictly scoped to room memberUids."
+    },
+    "/connect_blocks/{blockKey}": {
+      "schema": { "$ref": "ConnectBlock" },
+      "description": "Server-enforced block pairs preventing direct messages between blocked users."
+    },
+    "/connect_reports/{reportId}": {
+      "schema": { "$ref": "ConnectReport" },
+      "description": "Immutable abuse reports created by signed-in users."
     }
   }
 }

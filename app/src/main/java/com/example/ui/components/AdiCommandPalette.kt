@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Science
@@ -66,6 +67,7 @@ fun AdiCommandPaletteSheet(
 
     val allEntries = remember(tasks, vaultItems, creativeEntries) {
         buildList {
+            add(CommandEntry("mod_connect", "الاتصال الآمن ADI CONNECT", "محادثات خاصة ومجموعات فورية", "وحدة", Icons.Default.Forum) { onOpenModule(AdiModule.CONNECT) })
             add(CommandEntry("mod_personal", "المساحة الشخصية", "مؤقت التركيز والمهام اليومية", "وحدة", Icons.Default.SpaceDashboard) { onOpenModule(AdiModule.PERSONAL_SPACE) })
             add(CommandEntry("mod_vault", "الخزنة الرقمية", "الملاحظات والروابط والملفات", "وحدة", Icons.Default.FolderSpecial) { onOpenModule(AdiModule.DIGITAL_VAULT) })
             add(CommandEntry("mod_creative", "مختبر الإبداع", "توليد أفكار ومحتوى عبر Gemini", "وحدة", Icons.Default.AutoAwesome) { onOpenModule(AdiModule.CREATIVE_LAB) })

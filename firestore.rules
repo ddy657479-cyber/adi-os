@@ -20,6 +20,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -41,7 +49,12 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    // Validation blueprints
+    function isNotBlockedPair(uidA, uidB) {
+      return !exists(/databases/$(database)/documents/connect_blocks/$(uidA + '__' + uidB)) &&
+             !exists(/databases/$(database)/documents/connect_blocks/$(uidB + '__' + uidA));
+    }
+
+    // --- Existing ADI OS Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
              data.userId is string &&
@@ -96,11 +109,171 @@ service cloud.firestore {
       return data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
-             data.category in ['SYSTEM', 'SECURITY', 'LAB', 'VAULT'] &&
+             data.category in ['SYSTEM', 'SECURITY', 'LAB', 'VAULT', 'CONNECT'] &&
              data.read is bool;
     }
 
-    // Strict per-user isolation root
+    // --- ADI CONNECT Validation Blueprints ---
+    function isValidBlockedUser(data, userId, blockedUid) {
+      return data.userId == userId &&
+             data.blockedUid == blockedUid &&
+             data.blockedUid != userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.photoUrl is string && data.photoUrl.size() <= 1000 &&
+             data.reason is string && data.reason.size() <= 200;
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidPrivacyLevel(p) {
+      return p in ['EVERYONE', 'FRIENDS', 'NOBODY'];
+    }
+
+    function isValidConnectProfile(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.codename is string && data.codename.size() >= 1 && data.codename.size() <= 30 &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000 &&
+             isValidInviteCode(data.inviteCode) &&
+             (!('username' in data) || data.username == '' || isValidUsername(data.username)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 60)) &&
+             (!('online' in data) || data.online is bool) &&
+             (!('lastSeenAt' in data) || data.lastSeenAt == null || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
+             (!('showOnlineStatus' in data) || data.showOnlineStatus is bool) &&
+             (!('showLastSeen' in data) || data.showLastSeen is bool) &&
+             (!('messagePrivacy' in data) || isValidPrivacyLevel(data.messagePrivacy)) &&
+             (!('photoPrivacy' in data) || isValidPrivacyLevel(data.photoPrivacy)) &&
+             (!('bioPrivacy' in data) || isValidPrivacyLevel(data.bioPrivacy)) &&
+             (!('notifyMessages' in data) || data.notifyMessages is bool) &&
+             (!('notifyFriendRequests' in data) || data.notifyFriendRequests is bool) &&
+             (!('notifyGroups' in data) || data.notifyGroups is bool);
+    }
+
+    function isValidUsernameDoc(data, username) {
+      return data.username == username &&
+             isValidUsername(username) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000;
+    }
+
+    function isValidFriendRequest(data, reqId) {
+      return data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+             data.fromUid != data.toUid &&
+             reqId == data.fromUid + '__' + data.toUid &&
+             data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+             data.fromUsername is string && data.fromUsername.size() <= 24 &&
+             data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 45000 &&
+             data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60 &&
+             data.toUsername is string && data.toUsername.size() <= 24 &&
+             data.toPhotoUrl is string && data.toPhotoUrl.size() <= 45000 &&
+             data.status in ['PENDING', 'ACCEPTED', 'DECLINED'];
+    }
+
+    function isValidFriendEntry(data, userId, friendUid) {
+      return data.userId == userId &&
+             data.friendUid == friendUid &&
+             data.friendUid != userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.username is string && data.username.size() <= 24 &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000;
+    }
+
+    function isValidConnectInvite(data, inviteCode) {
+      return data.inviteCode == inviteCode &&
+             isValidInviteCode(inviteCode) &&
+             data.targetType in ['USER', 'GROUP'] &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 260 &&
+             data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             data.displayTitle is string && data.displayTitle.size() >= 1 && data.displayTitle.size() <= 80 &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000 &&
+             data.active is bool;
+    }
+
+    function isValidConnectRoom(data) {
+      return data.roomType in ['DIRECT', 'GROUP', 'PUBLIC'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             data.memberUids[0] is string &&
+             data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 25 &&
+             data.adminUids[0] is string &&
+             data.memberProfiles is map && data.memberProfiles.size() <= 100 &&
+             data.inviteCode is string && data.inviteCode.size() <= 24 &&
+             data.directKey is string && data.directKey.size() <= 260 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 200 &&
+             data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
+             data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 60 &&
+             (!('lastMessageAt' in data) || data.lastMessageAt == null || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
+             (!('pinnedMessageId' in data) || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessageText' in data) || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 200)) &&
+             (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60)) &&
+             (!('lastReadAt' in data) || (data.lastReadAt is map && data.lastReadAt.size() <= 100));
+    }
+
+    function isValidConnectMessage(data, roomId) {
+      return data.roomId == roomId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 45000 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             data.messageType in ['TEXT', 'SYSTEM', 'STICKER', 'VOICE'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             data.memberUids[0] is string &&
+             (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+             (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 200)) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
+             (!('edited' in data) || data.edited is bool) &&
+             (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() <= 64)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (!('hasVoiceData' in data) || data.hasVoiceData is bool);
+    }
+
+    function isValidVoiceNote(data, roomId, messageId) {
+      return data.roomId == roomId &&
+             data.messageId == messageId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.mimeType in ['audio/mp4', 'audio/m4a', 'audio/aac'] &&
+             data.audioBase64 is string && data.audioBase64.size() >= 10 && data.audioBase64.size() <= 350000 &&
+             data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 60 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             data.memberUids[0] is string;
+    }
+
+    function isValidTypingStatus(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.typing is bool &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidConnectBlock(data, blockKey) {
+      return data.blockerId is string && data.blockerId.size() >= 1 && data.blockerId.size() <= 128 &&
+             data.blockedId is string && data.blockedId.size() >= 1 && data.blockedId.size() <= 128 &&
+             data.blockerId != data.blockedId &&
+             blockKey == data.blockerId + '__' + data.blockedId;
+    }
+
+    function isValidConnectReport(data) {
+      return data.reporterId is string && data.reporterId.size() >= 1 && data.reporterId.size() <= 128 &&
+             data.reportedUserId is string && data.reportedUserId.size() >= 1 && data.reportedUserId.size() <= 128 &&
+             data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 260 &&
+             data.messageId is string && data.messageId.size() <= 128 &&
+             data.messagePreview is string && data.messagePreview.size() <= 500 &&
+             data.reason in ['SPAM', 'HARASSMENT', 'HATE', 'SCAM', 'OTHER'] &&
+             data.details is string && data.details.size() <= 500 &&
+             data.status == 'OPEN';
+    }
+
+    // =========================================================================
+    // STRICT PER-USER ISOLATION ROOT (EXISTING ADI OS MODULES)
+    // =========================================================================
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -246,6 +419,413 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(notifId);
       }
+
+      // 7. BLOCKED USERS (Private to owner)
+      match /blocked_users/{blockedUid} {
+        allow get: if isOwner(userId) && isValidId(blockedUid);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(blockedUid) &&
+                         incoming().keys().hasAll(['userId', 'blockedUid', 'displayName', 'photoUrl', 'reason', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'blockedUid', 'displayName', 'photoUrl', 'reason', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidBlockedUser(incoming(), userId, blockedUid);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(blockedUid) &&
+                         isValidBlockedUser(incoming(), userId, blockedUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().blockedUid == existing().blockedUid &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'reason', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(blockedUid);
+      }
+
+      // 8. FRIENDS LIST (Private to owner; reciprocal create only when friend request exists)
+      match /friends/{friendUid} {
+        allow get: if isOwner(userId) && isValidId(friendUid);
+        allow list: if isOwner(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(friendUid) &&
+                         incoming().keys().hasAll(['userId', 'friendUid', 'displayName', 'username', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'friendUid', 'displayName', 'username', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidFriendEntry(incoming(), userId, friendUid) &&
+                         (
+                           request.auth.uid == userId ||
+                           (request.auth.uid == friendUid &&
+                             exists(/databases/$(database)/documents/connect_friend_requests/$(userId + '__' + friendUid)))
+                         );
+
+        allow update: if isOwner(userId) &&
+                         isValidId(friendUid) &&
+                         isValidFriendEntry(incoming(), userId, friendUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().friendUid == existing().friendUid &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(friendUid);
+      }
+    }
+
+    // =========================================================================
+    // ADI CONNECT — REAL-TIME PRIVATE CHAT, GROUPS, INVITES, BLOCKS, REPORTS
+    // =========================================================================
+
+    // Non-PII public chat identity (no email/phone). Lookup strictly by exact UID (no list scraping).
+    match /connect_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidConnectProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidConnectProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // Unique @username reservation documents (prevents duplicates atomically; zero list scraping)
+    match /connect_usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       !exists(/databases/$(database)/documents/connect_usernames/$(username)) &&
+                       incoming().keys().hasAll(['username', 'userId', 'displayName', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['username', 'userId', 'displayName', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidUsernameDoc(incoming(), username) &&
+                       incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().username == existing().username &&
+                       isValidUsernameDoc(incoming(), username) &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidUsername(username) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    // Friend requests (exact key: fromUid__toUid; visible only to sender & recipient)
+    match /connect_friend_requests/{reqId} {
+      allow get: if isSignedIn() && isValidRoomId(reqId) &&
+                    (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidRoomId(reqId) &&
+                       incoming().keys().hasAll(['fromUid', 'toUid', 'fromName', 'fromUsername', 'fromPhotoUrl', 'toName', 'toUsername', 'toPhotoUrl', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromUsername', 'fromPhotoUrl', 'toName', 'toUsername', 'toPhotoUrl', 'status', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidFriendRequest(incoming(), reqId) &&
+                       incoming().fromUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       isNotBlockedPair(incoming().fromUid, incoming().toUid);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomId(reqId) &&
+                       isValidFriendRequest(incoming(), reqId) &&
+                       incoming().fromUid == existing().fromUid &&
+                       incoming().toUid == existing().toUid &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       (
+                         (existing().toUid == request.auth.uid &&
+                           existing().status == 'PENDING' &&
+                           incoming().status in ['ACCEPTED', 'DECLINED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (existing().fromUid == request.auth.uid &&
+                           existing().status == 'DECLINED' &&
+                           incoming().status == 'PENDING' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fromName', 'fromUsername', 'fromPhotoUrl', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidRoomId(reqId) &&
+                       (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // Exact-code invite lookup documents (no global listing; only creator can list own invites)
+    match /connect_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if isSignedIn() && resource.data.creatorId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().keys().hasAll(['inviteCode', 'targetType', 'targetId', 'creatorId', 'displayTitle', 'photoUrl', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['inviteCode', 'targetType', 'targetId', 'creatorId', 'displayTitle', 'photoUrl', 'active', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidConnectInvite(incoming(), inviteCode) &&
+                       incoming().creatorId == request.auth.uid &&
+                       (
+                         (incoming().targetType == 'USER' && incoming().targetId == request.auth.uid) ||
+                         (incoming().targetType == 'GROUP' &&
+                           exists(/databases/$(database)/documents/connect_rooms/$(incoming().targetId)) &&
+                           request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(incoming().targetId)).data.adminUids)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       isValidConnectInvite(incoming(), inviteCode) &&
+                       existing().creatorId == request.auth.uid &&
+                       incoming().creatorId == existing().creatorId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().targetType == existing().targetType &&
+                       incoming().targetId == existing().targetId &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayTitle', 'photoUrl', 'active', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       existing().creatorId == request.auth.uid;
+    }
+
+    // Private 1:1 chats, private groups, and discoverable public rooms
+    match /connect_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomId(roomId) &&
+                    (request.auth.uid in existing().memberUids || existing().roomType == 'PUBLIC');
+      allow list: if isSignedIn() &&
+                     (request.auth.uid in resource.data.memberUids || resource.data.roomType == 'PUBLIC');
+
+      allow create: if isSignedIn() &&
+                       isValidRoomId(roomId) &&
+                       incoming().keys().hasAll(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidConnectRoom(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       request.auth.uid in incoming().adminUids &&
+                       (
+                         (incoming().roomType == 'DIRECT' &&
+                           incoming().memberUids.size() == 2 &&
+                           incoming().memberUids[0] != incoming().memberUids[1] &&
+                           incoming().directKey == roomId &&
+                           incoming().inviteCode == '' &&
+                           isNotBlockedPair(incoming().memberUids[0], incoming().memberUids[1])) ||
+                         (incoming().roomType in ['GROUP', 'PUBLIC'] &&
+                           incoming().memberUids.size() >= 1 &&
+                           incoming().directKey == '')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidRoomId(roomId) &&
+                       isValidConnectRoom(incoming()) &&
+                       incoming().roomType == existing().roomType &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().directKey == existing().directKey &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       (
+                         // Action 1: Member updates last message summary when sending a message
+                         (request.auth.uid in existing().memberUids &&
+                           incoming().lastMessageSenderId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'])) ||
+                         // Action 2: Member refreshes memberProfiles cache or read receipts
+                         (request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles', 'lastReadAt', 'updatedAt'])) ||
+                         // Action 2b: Pin / unpin message (DM participants or group/public admins)
+                         ((existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids ||
+                             existing().roomType in ['GROUP', 'PUBLIC'] && request.auth.uid in existing().adminUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'updatedAt'])) ||
+                         // Action 3: Group/Public Admin manages title, photo, inviteCode, members, admins
+                         (existing().roomType in ['GROUP', 'PUBLIC'] &&
+                           request.auth.uid in existing().adminUids &&
+                           existing().ownerId in incoming().memberUids &&
+                           existing().ownerId in incoming().adminUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'photoUrl', 'inviteCode', 'memberUids', 'adminUids', 'memberProfiles', 'updatedAt'])) ||
+                         // Action 4: Non-owner member leaves group/public room (can only remove self)
+                         (existing().roomType in ['GROUP', 'PUBLIC'] &&
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().ownerId &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           !(request.auth.uid in incoming().adminUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().memberUids.hasOnly(existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'adminUids', 'memberProfiles', 'updatedAt'])) ||
+                         // Action 5: Join GROUP via active invite code
+                         (existing().roomType == 'GROUP' &&
+                           isValidInviteCode(existing().inviteCode) &&
+                           exists(/databases/$(database)/documents/connect_invites/$(existing().inviteCode)) &&
+                           get(/databases/$(database)/documents/connect_invites/$(existing().inviteCode)).data.active == true &&
+                           get(/databases/$(database)/documents/connect_invites/$(existing().inviteCode)).data.targetType == 'GROUP' &&
+                           get(/databases/$(database)/documents/connect_invites/$(existing().inviteCode)).data.targetId == roomId &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           existing().memberUids.hasOnly(incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedAt'])) ||
+                         // Action 6: Join PUBLIC room freely (self-add only)
+                         (existing().roomType == 'PUBLIC' &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           existing().memberUids.hasOnly(incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberProfiles', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidRoomId(roomId) &&
+                       (
+                         (existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids) ||
+                         (existing().roomType in ['GROUP', 'PUBLIC'] && request.auth.uid == existing().ownerId)
+                       );
+
+      // Real-time messages (denormalized memberUids for fast zero-get() list queries)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidConnectMessage(incoming(), roomId) &&
+                         incoming().senderId == request.auth.uid &&
+                         exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         (
+                           get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] ||
+                           isNotBlockedPair(incoming().memberUids[0], incoming().memberUids[1])
+                         );
+
+        // Sender may edit own TEXT message only
+        allow update: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         existing().senderId == request.auth.uid &&
+                         existing().messageType == 'TEXT' &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().messageType == existing().messageType &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().edited == true &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 2000 &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         (
+                           existing().senderId == request.auth.uid ||
+                           (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                             request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)
+                         );
+      }
+
+      // Protected voice note payloads (strictly memberUids-gated, no listing)
+      match /voice_notes/{messageId} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['roomId', 'messageId', 'senderId', 'mimeType', 'audioBase64', 'durationSec', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'messageId', 'senderId', 'mimeType', 'audioBase64', 'durationSec', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidVoiceNote(incoming(), roomId, messageId) &&
+                         incoming().senderId == request.auth.uid &&
+                         exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         (
+                           get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] ||
+                           isNotBlockedPair(incoming().memberUids[0], incoming().memberUids[1])
+                         );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         (
+                           existing().senderId == request.auth.uid ||
+                           (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                             request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)
+                         );
+      }
+
+      // Live typing indicator (denormalized memberUids for fast zero-get() list queries)
+      match /typing/{userId} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(userId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidRoomId(roomId) &&
+                                 incoming().keys().hasAll(['userId', 'displayName', 'typing', 'memberUids', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'displayName', 'typing', 'memberUids', 'updatedAt']) &&
+                                 isValidTypingStatus(incoming(), userId) &&
+                                 exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                                 request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids;
+
+        allow delete: if isOwner(userId) && isValidRoomId(roomId);
+      }
+    }
+
+    // Server-enforced block pairs (key: blockerId__blockedId)
+    match /connect_blocks/{blockKey} {
+      allow get: if isSignedIn() && isValidRoomId(blockKey) &&
+                    (existing().blockerId == request.auth.uid || existing().blockedId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.blockerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomId(blockKey) &&
+                       incoming().keys().hasAll(['blockerId', 'blockedId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['blockerId', 'blockedId', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidConnectBlock(incoming(), blockKey) &&
+                       incoming().blockerId == request.auth.uid;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidRoomId(blockKey) &&
+                       existing().blockerId == request.auth.uid;
+    }
+
+    // Immutable abuse reports
+    match /connect_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && existing().reporterId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll(['reporterId', 'reportedUserId', 'roomId', 'messageId', 'messagePreview', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reportedUserId', 'roomId', 'messageId', 'messagePreview', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       isValidConnectReport(incoming()) &&
+                       incoming().reporterId == request.auth.uid;
+
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

@@ -1,0 +1,1088 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.core.ConnectSticker
+import com.example.core.ConnectStickers
+import com.example.core.ConnectVoiceRecorder
+import com.example.core.RecordedVoiceClip
+import com.example.core.RoomThemeConfig
+import com.example.core.VoicePlaybackState
+import com.example.data.ConnectMessage
+import com.example.data.ConnectMessageType
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import java.io.File
+import kotlin.math.abs
+
+private val QuickEmojis = listOf(
+    "😄", "❤️", "🔥", "👍", "😎", "👋", "👏", "🤝", "💯", "✨",
+    "🎮", "👑", "😈", "🎉", "🙏", "😅", "🚀", "💪", "🫡", "💚", "💜"
+)
+
+private val WaveformHeights = listOf(
+    0.35f, 0.65f, 0.45f, 0.9f, 0.55f, 0.8f, 0.4f, 1.0f, 0.7f, 0.5f,
+    0.85f, 0.45f, 0.75f, 0.6f, 0.95f, 0.4f, 0.7f, 0.55f, 0.85f, 0.35f
+)
+
+@Composable
+internal fun ConnectChatWallpaper(
+    themeConfig: RoomThemeConfig,
+    modifier: Modifier = Modifier
+) {
+    val previewWallpaper = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_connect_wallpaper)
+    } else null
+    val emerald = MaterialTheme.colorScheme.primary
+    val violet = MaterialTheme.colorScheme.secondary
+    val customFile = themeConfig.wallpaperPath?.let { File(it) }?.takeIf { it.exists() }
+    val imageModel: Any = customFile ?: R.drawable.img_connect_wallpaper
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AsyncImage(
+            model = imageModel,
+            contentDescription = null,
+            placeholder = previewWallpaper,
+            error = previewWallpaper,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = (themeConfig.dimAlpha + 0.08f).coerceAtMost(0.92f)),
+                            Color.Black.copy(alpha = themeConfig.dimAlpha),
+                            Color.Black.copy(alpha = (themeConfig.dimAlpha + 0.12f).coerceAtMost(0.92f))
+                        )
+                    )
+                )
+        )
+        // Show subtle ADI OS crown watermark only on default wallpaper
+        if (customFile == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Canvas(modifier = Modifier.size(width = 110.dp, height = 56.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val crown = Path().apply {
+                        moveTo(w * 0.14f, h * 0.88f)
+                        lineTo(w * 0.08f, h * 0.34f)
+                        lineTo(w * 0.34f, h * 0.58f)
+                        lineTo(w * 0.50f, h * 0.12f)
+                        lineTo(w * 0.66f, h * 0.58f)
+                        lineTo(w * 0.92f, h * 0.34f)
+                        lineTo(w * 0.86f, h * 0.88f)
+                        close()
+                    }
+                    drawPath(path = crown, color = emerald.copy(alpha = 0.09f))
+                    drawPath(
+                        path = crown,
+                        brush = Brush.horizontalGradient(
+                            listOf(emerald.copy(alpha = 0.18f), violet.copy(alpha = 0.16f))
+                        ),
+                        style = Stroke(width = 2.5f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = "ADI",
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 6.sp
+                        ),
+                        color = emerald.copy(alpha = 0.09f)
+                    )
+                    Text(
+                        text = "OS",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 8.sp
+                        ),
+                        color = violet.copy(alpha = 0.10f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GlowingConnectAvatar(
+    displayName: String,
+    photoUrl: String,
+    size: Dp,
+    ringColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(size + 4.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(ringColor.copy(alpha = 0.38f), Color.Transparent)
+                )
+            )
+            .border(1.5.dp, ringColor.copy(alpha = 0.9f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        ConnectAvatar(
+            displayName = displayName,
+            photoUrl = photoUrl,
+            size = size,
+            accent = ringColor
+        )
+    }
+}
+
+@Composable
+internal fun ConnectChatHeader(
+    roomTitle: String,
+    roomPhoto: String,
+    subtitle: String,
+    isGroup: Boolean,
+    isMuted: Boolean,
+    onBack: () -> Unit,
+    onManageGroup: () -> Unit,
+    onShareInvite: (() -> Unit)?,
+    menuContent: @Composable () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val ringAccent = if (isGroup) primary else secondary
+
+    Surface(
+        color = Color.Black.copy(alpha = 0.90f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("connect_chat_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "رجوع",
+                        tint = primary
+                    )
+                }
+
+                GlowingConnectAvatar(
+                    displayName = roomTitle,
+                    photoUrl = roomPhoto,
+                    size = 42.dp,
+                    ringColor = ringAccent
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = isGroup, onClick = onManageGroup)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = roomTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = "محادثة موثقة",
+                            tint = primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        if (isMuted) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = "الإشعارات مكتومة",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(primary)
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isGroup) {
+                    IconButton(
+                        onClick = onManageGroup,
+                        modifier = Modifier.testTag("connect_manage_group_button")
+                    ) {
+                        Icon(Icons.Default.Group, contentDescription = "إدارة المجموعة", tint = primary)
+                    }
+                } else if (onShareInvite != null) {
+                    IconButton(onClick = onShareInvite) {
+                        Icon(Icons.Default.Share, contentDescription = "مشاركة", tint = primary)
+                    }
+                }
+
+                menuContent()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                primary.copy(alpha = 0.08f),
+                                primary.copy(alpha = 0.68f),
+                                secondary.copy(alpha = 0.45f),
+                                primary.copy(alpha = 0.08f)
+                            )
+                        )
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PinnedMessageBanner(
+    text: String,
+    pinnedBy: String,
+    onDismiss: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.Black.copy(alpha = 0.80f))
+            .border(
+                1.dp,
+                Brush.horizontalGradient(
+                    listOf(primary.copy(alpha = 0.72f), MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ),
+                RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.PushPin,
+                contentDescription = "رسالة مثبتة",
+                tint = primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (pinnedBy.isNotBlank()) "رسالة مثبتة · $pinnedBy" else "رسالة مثبتة:",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = primary
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("connect_pinned_dismiss")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "إخفاء أو إلغاء التثبيت",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun ConnectMessageBubble(
+    msg: ConnectMessage,
+    isMine: Boolean,
+    isGroup: Boolean,
+    timestampText: String,
+    isSent: Boolean,
+    isRead: Boolean,
+    playbackState: VoicePlaybackState,
+    onToggleVoicePlay: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val msgType = ConnectMessageType.fromRaw(msg.messageType)
+    val senderAccent = if (abs(msg.senderId.hashCode()) % 2 == 0) primary else secondary
+    val incomingRing = if (isGroup) senderAccent else secondary
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.Start else Arrangement.End,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (!isMine) {
+            GlowingConnectAvatar(
+                displayName = msg.senderName,
+                photoUrl = msg.senderPhotoUrl,
+                size = 34.dp,
+                ringColor = incomingRing
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+
+        val bubbleShape = RoundedCornerShape(
+            topStart = 18.dp,
+            topEnd = 18.dp,
+            bottomStart = if (isMine) 4.dp else 18.dp,
+            bottomEnd = if (isMine) 18.dp else 4.dp
+        )
+        val bubbleBackground = if (isMine) {
+            Brush.linearGradient(
+                colors = listOf(
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                    Color(0xE6071813)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+                    Color(0xE60A0D12)
+                )
+            )
+        }
+        val bubbleBorder = if (isMine) {
+            primary.copy(alpha = 0.88f)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+        }
+
+        Box(
+            modifier = Modifier
+                .widthIn(min = 104.dp, max = 282.dp)
+                .clip(bubbleShape)
+                .background(bubbleBackground)
+                .border(if (isMine) 1.2.dp else 1.dp, bubbleBorder, bubbleShape)
+                .combinedClickable(onClick = {}, onLongClick = onLongClick)
+                .padding(horizontal = 13.dp, vertical = 9.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!isMine && isGroup && msg.senderName.isNotBlank()) {
+                    Text(
+                        text = msg.senderName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = senderAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Quoted Reply preview inside bubble
+                if (msg.replyToText.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .border(1.dp, (if (isMine) primary else secondary).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isMine) primary else secondary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = msg.replyToText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                when (msgType) {
+                    ConnectMessageType.STICKER -> {
+                        val sticker = ConnectStickers.byId(msg.stickerId)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(text = sticker?.emoji ?: "✨", fontSize = 54.sp)
+                            Text(
+                                text = sticker?.labelAr ?: msg.text,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = sticker?.let { Color(it.accentHex) } ?: primary
+                            )
+                        }
+                    }
+                    ConnectMessageType.VOICE -> {
+                        val voiceKey = "msg_${msg.id}"
+                        val isActive = playbackState.activeKey == voiceKey
+                        val isPlaying = isActive && playbackState.isPlaying
+                        val progress = if (isActive && playbackState.durationMs > 0) {
+                            (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        val shownSec = if (isActive && playbackState.positionMs > 0) {
+                            playbackState.positionMs / 1000
+                        } else msg.audioDurationSec
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isMine) primary else secondary)
+                                    .clickable(onClick = onToggleVoicePlay),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "إيقاف" else "تشغيل الرسالة الصوتية",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .width(138.dp)
+                                        .height(26.dp)
+                                ) {
+                                    val barCount = WaveformHeights.size
+                                    val step = size.width / barCount
+                                    val barW = (step * 0.56f).coerceAtLeast(3f)
+                                    WaveformHeights.forEachIndexed { idx, frac ->
+                                        val activeBar = (idx.toFloat() / barCount) <= progress
+                                        val barH = (size.height * frac).coerceAtLeast(6f)
+                                        val top = (size.height - barH) / 2f
+                                        val barColor = if (activeBar || isPlaying) {
+                                            if (idx % 2 == 0) primary else secondary
+                                        } else {
+                                            if (idx % 2 == 0) primary.copy(alpha = 0.42f) else secondary.copy(alpha = 0.42f)
+                                        }
+                                        drawRoundRect(
+                                            color = barColor,
+                                            topLeft = Offset(idx * step, top),
+                                            size = Size(barW, barH),
+                                            cornerRadius = CornerRadius(4f, 4f)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Mic,
+                                        null,
+                                        tint = if (isMine) primary else secondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = ConnectVoiceRecorder.formatDuration(shownSec),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                // Meta row: edited flag, timestamp, sent/read receipts
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (msg.edited) {
+                        Text(
+                            text = "معدّلة",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
+                    }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = timestampText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
+                        )
+                    }
+                    if (isMine) {
+                        Icon(
+                            imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
+                            contentDescription = when {
+                                isRead -> "تمت القراءة"
+                                isSent -> "تم الإرسال والاستلام"
+                                else -> "جاري الإرسال"
+                            },
+                            tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConnectComposerBar(
+    draft: String,
+    showEmojiPicker: Boolean,
+    replyTarget: ConnectMessage?,
+    editTarget: ConnectMessage?,
+    isRecording: Boolean,
+    recordingSeconds: Int,
+    previewClip: RecordedVoiceClip?,
+    previewPlaying: Boolean,
+    busy: Boolean,
+    onDraftChange: (String) -> Unit,
+    onToggleEmoji: () -> Unit,
+    onSelectSticker: (ConnectSticker) -> Unit,
+    onCancelReplyOrEdit: () -> Unit,
+    onQuickPlus: () -> Unit,
+    onStartRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onTogglePreviewPlay: () -> Unit,
+    onDiscardPreview: () -> Unit,
+    onSendPreview: () -> Unit,
+    onSendText: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val canSend = draft.isNotBlank()
+    var pickerTab by remember { mutableIntStateOf(0) } // 0 = emoji, 1 = stickers
+
+    Surface(
+        color = Color.Black.copy(alpha = 0.92f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                primary.copy(alpha = 0.45f),
+                                secondary.copy(alpha = 0.35f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            // Reply or Edit context banner
+            AnimatedVisibility(
+                visible = replyTarget != null || editTarget != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                val isEditing = editTarget != null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.95f))
+                        .border(1.dp, (if (isEditing) secondary else primary).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isEditing) Icons.Default.Edit else Icons.AutoMirrored.Filled.Reply,
+                        contentDescription = null,
+                        tint = if (isEditing) secondary else primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isEditing) "تعديل الرسالة" else "الرد على ${replyTarget?.senderName.orEmpty()}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isEditing) secondary else primary
+                        )
+                        Text(
+                            text = (editTarget?.text ?: replyTarget?.text).orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onCancelReplyOrEdit) {
+                        Icon(Icons.Default.Close, contentDescription = "إلغاء", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            // Emoji & Sticker picker
+            AnimatedVisibility(
+                visible = showEmojiPicker && !isRecording && previewClip == null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = pickerTab == 0,
+                            onClick = { pickerTab = 0 },
+                            label = { Text("رموز تعبيرية") }
+                        )
+                        FilterChip(
+                            selected = pickerTab == 1,
+                            onClick = { pickerTab = 1 },
+                            label = { Text("ملصقات ADI") }
+                        )
+                    }
+                    if (pickerTab == 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            QuickEmojis.forEach { emoji ->
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                                        .clickable { onDraftChange((draft + emoji).take(2000)) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = emoji, fontSize = 20.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ConnectStickers.all.forEach { sticker ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
+                                        .border(1.dp, Color(sticker.accentHex).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                        .clickable { onSelectSticker(sticker) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(sticker.emoji, fontSize = 28.sp)
+                                    Text(
+                                        sticker.labelAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(sticker.accentHex)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main composer row (recording / preview / text+mic+send)
+            when {
+                isRecording -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IconButton(onClick = onCancelRecording) {
+                            Icon(Icons.Default.Delete, contentDescription = "إلغاء التسجيل", tint = MaterialTheme.colorScheme.error)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f))
+                                .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
+                                )
+                                Text("جاري التسجيل...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                            }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = "${ConnectVoiceRecorder.formatDuration(recordingSeconds)} / 0:25",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onStopRecording,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(primary)
+                                .testTag("connect_stop_recording_button")
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = "إيقاف ومعاينة", tint = Color.Black)
+                        }
+                    }
+                }
+
+                previewClip != null -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(onClick = onDiscardPreview) {
+                            Icon(Icons.Default.Delete, contentDescription = "حذف التسجيل", tint = MaterialTheme.colorScheme.error)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .border(1.dp, secondary.copy(alpha = 0.72f), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(onClick = onTogglePreviewPlay) {
+                                Icon(
+                                    imageVector = if (previewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (previewPlaying) "إيقاف المعاينة" else "معاينة التسجيل",
+                                    tint = secondary
+                                )
+                            }
+                            Text(
+                                text = "معاينة التسجيل (${ConnectVoiceRecorder.formatDuration(previewClip.durationSec)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        IconButton(
+                            onClick = onSendPreview,
+                            enabled = !busy,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .shadow(10.dp, CircleShape, ambientColor = primary, spotColor = primary)
+                                .clip(CircleShape)
+                                .background(primary)
+                                .testTag("connect_send_voice_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال الصوتية", tint = Color.Black)
+                        }
+                    }
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(primary.copy(alpha = 0.12f))
+                                .border(1.2.dp, primary.copy(alpha = 0.65f), CircleShape)
+                                .clickable(onClick = onQuickPlus)
+                                .testTag("connect_quick_action_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "خيارات سريعة", tint = primary, modifier = Modifier.size(22.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (canSend || showEmojiPicker) primary.copy(alpha = 0.72f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(26.dp)
+                                )
+                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        text = if (editTarget != null) "عدّل الرسالة..." else "اكتب رسالتك...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    )
+                                }
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { onDraftChange(it.take(2000)) },
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    ),
+                                    cursorBrush = SolidColor(primary),
+                                    maxLines = 4,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("connect_message_input")
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleEmoji,
+                                modifier = Modifier.testTag("connect_emoji_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.EmojiEmotions,
+                                    contentDescription = "الرموز والملصقات",
+                                    tint = if (showEmojiPicker) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (canSend || editTarget != null) {
+                            IconButton(
+                                onClick = onSendText,
+                                enabled = canSend,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .then(
+                                        if (canSend) Modifier.shadow(10.dp, CircleShape, ambientColor = primary, spotColor = primary)
+                                        else Modifier
+                                    )
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSend) Brush.linearGradient(listOf(primary, primary.copy(alpha = 0.85f)))
+                                        else SolidColor(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    )
+                                    .testTag("connect_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "إرسال",
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        } else {
+                            // Mic button: tap or long-press starts recording
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .shadow(8.dp, CircleShape, ambientColor = secondary, spotColor = secondary)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(secondary, primary.copy(alpha = 0.85f))))
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onTap = { onStartRecording() },
+                                            onLongPress = { onStartRecording() }
+                                        )
+                                    }
+                                    .testTag("connect_mic_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "تسجيل رسالة صوتية",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

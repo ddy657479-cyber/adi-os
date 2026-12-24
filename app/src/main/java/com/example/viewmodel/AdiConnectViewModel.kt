@@ -1,0 +1,920 @@
+package com.example.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AdiSoundEngine
+import com.example.core.ConnectLocalStore
+import com.example.core.ConnectMediaHelper
+import com.example.core.ConnectNotificationHelper
+import com.example.core.ConnectQrHelper
+import com.example.core.ConnectSticker
+import com.example.core.ConnectVoicePlayer
+import com.example.core.ConnectVoiceRecorder
+import com.example.core.RecordedVoiceClip
+import com.example.core.RoomThemeConfig
+import com.example.core.VoicePlaybackState
+import com.example.data.AdiRepository
+import com.example.data.BlockedUser
+import com.example.data.ConnectFriend
+import com.example.data.ConnectFriendRequest
+import com.example.data.ConnectMessage
+import com.example.data.ConnectMessageType
+import com.example.data.ConnectProfile
+import com.example.data.ConnectReport
+import com.example.data.ConnectRepository
+import com.example.data.ConnectRoom
+import com.example.data.ConnectRoomType
+import com.example.data.ConnectSocialRepository
+import com.example.data.FriendRequestStatus
+import com.example.data.NotificationCategory
+import com.example.data.PrivacyLevel
+import com.example.data.ReportReason
+import com.example.data.TypingStatus
+import com.example.data.UiState
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class AdiConnectViewModel(
+    private val appContext: Context,
+    private val connectRepo: ConnectRepository,
+    private val socialRepo: ConnectSocialRepository,
+    private val localStore: ConnectLocalStore,
+    private val adiRepo: AdiRepository,
+    private val soundEngine: AdiSoundEngine,
+    val currentUserId: String,
+    private val defaultDisplayName: String,
+    private val defaultPhotoUrl: String
+) : ViewModel() {
+
+    private companion object {
+        const val TAG = "AdiConnectVM"
+        const val STOP_TIMEOUT_MS = 5000L
+    }
+
+    private fun <T> Flow<T>.asUiState(): StateFlow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Connect stream error", root)
+                emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل بيانات المحادثات."))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    private val _myProfile = MutableStateFlow(
+        ConnectProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            displayName = defaultDisplayName.ifBlank { "مستكشف ADI" },
+            codename = "ADI-${currentUserId.take(5).uppercase()}",
+            photoUrl = defaultPhotoUrl,
+            inviteCode = ""
+        )
+    )
+    val myProfile: StateFlow<ConnectProfile> = _myProfile.asStateFlow()
+
+    val roomsState: StateFlow<UiState<List<ConnectRoom>>> =
+        connectRepo.observeRooms(currentUserId).asUiState()
+
+    val publicRoomsState: StateFlow<UiState<List<ConnectRoom>>> =
+        socialRepo.observePublicRooms(currentUserId).asUiState()
+
+    val friendsState: StateFlow<UiState<List<ConnectFriend>>> =
+        socialRepo.observeFriends(currentUserId).asUiState()
+
+    val friendRequestsState: StateFlow<UiState<List<ConnectFriendRequest>>> =
+        socialRepo.observeFriendRequests(currentUserId).asUiState()
+
+    val blockedUsersState: StateFlow<UiState<List<BlockedUser>>> =
+        connectRepo.observeBlockedUsers(currentUserId).asUiState()
+
+    val reportsState: StateFlow<UiState<List<ConnectReport>>> =
+        connectRepo.observeReports(currentUserId).asUiState()
+
+    private val _selectedRoomId = MutableStateFlow<String?>(null)
+    val selectedRoomId: StateFlow<String?> = _selectedRoomId.asStateFlow()
+
+    private val _messagesState = MutableStateFlow<UiState<List<ConnectMessage>>>(UiState.Success(emptyList()))
+    val messagesState: StateFlow<UiState<List<ConnectMessage>>> = _messagesState.asStateFlow()
+
+    private val _typingUsers = MutableStateFlow<List<TypingStatus>>(emptyList())
+    val typingUsers: StateFlow<List<TypingStatus>> = _typingUsers.asStateFlow()
+
+    private val _unreadRoomIds = MutableStateFlow<Set<String>>(emptySet())
+    val unreadRoomIds: StateFlow<Set<String>> = _unreadRoomIds.asStateFlow()
+
+    private val _mutedRoomIds = MutableStateFlow(localStore.getMutedRoomIds())
+    val mutedRoomIds: StateFlow<Set<String>> = _mutedRoomIds.asStateFlow()
+
+    private val _roomThemeVersion = MutableStateFlow(0)
+    val roomThemeVersion: StateFlow<Int> = _roomThemeVersion.asStateFlow()
+
+    private val _searchResult = MutableStateFlow<ConnectProfile?>(null)
+    val searchResult: StateFlow<ConnectProfile?> = _searchResult.asStateFlow()
+
+    private val _searching = MutableStateFlow(false)
+    val searching: StateFlow<Boolean> = _searching.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _feedback = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val feedback: SharedFlow<String> = _feedback.asSharedFlow()
+
+    val voicePlayer = ConnectVoicePlayer()
+    val voiceRecorder = ConnectVoiceRecorder(appContext)
+    val voicePlaybackState: StateFlow<VoicePlaybackState> = voicePlayer.state
+
+    private var messageListenerJob: Job? = null
+    private var typingListenerJob: Job? = null
+    private var typingResetJob: Job? = null
+    private var playbackProgressJob: Job? = null
+    private var lastTypingSent = false
+    private var lastSeenRoomTimestamps = mutableMapOf<String, Long>()
+    private var knownRoomIds = mutableSetOf<String>()
+    private var roomsBaselineLoaded = false
+    private var knownRequestIds = mutableSetOf<String>()
+    private var requestsBaselineLoaded = false
+
+    init {
+        viewModelScope.launch {
+            connectRepo.ensureConnectProfile(
+                userId = currentUserId,
+                displayName = defaultDisplayName,
+                codename = "ADI-${currentUserId.take(5).uppercase()}",
+                photoUrl = defaultPhotoUrl
+            ).onSuccess { _myProfile.value = it }
+                .onFailure { emitFeedback("تعذر تهيئة ملف الاتصال: ${it.localizedMessage ?: "خطأ"}") }
+        }
+
+        // Observe own connect profile updates
+        viewModelScope.launch {
+            connectRepo.observeConnectProfile(currentUserId)
+                .catch { error ->
+                    val fs = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fs == null && error is CancellationException) throw error
+                }
+                .collect { profile ->
+                    if (profile != null) _myProfile.value = profile
+                }
+        }
+
+        // Watch incoming messages AND newly added groups
+        viewModelScope.launch {
+            roomsState.collect { state ->
+                if (state !is UiState.Success) return@collect
+                val rooms = state.data
+                if (!roomsBaselineLoaded) {
+                    rooms.forEach { room ->
+                        lastSeenRoomTimestamps[room.id] = room.lastMessageAt?.toDate()?.time ?: 0L
+                        knownRoomIds.add(room.id)
+                    }
+                    roomsBaselineLoaded = true
+                    return@collect
+                }
+                val prof = _myProfile.value
+                rooms.forEach { room ->
+                    val isNewRoom = room.id !in knownRoomIds
+                    if (isNewRoom) {
+                        knownRoomIds.add(room.id)
+                        val rType = ConnectRoomType.fromRaw(room.roomType)
+                        if ((rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC) &&
+                            room.ownerId != currentUserId &&
+                            prof.notifyGroups &&
+                            localStore.getNotifyGroups() &&
+                            !localStore.isRoomMuted(room.id)
+                        ) {
+                            val title = room.displayTitleFor(currentUserId)
+                            ConnectNotificationHelper.showMessageNotification(
+                                context = appContext,
+                                roomId = room.id,
+                                title = "تمت إضافتك لمجموعة جديدة",
+                                body = title
+                            )
+                            adiRepo.addNotification(
+                                userId = currentUserId,
+                                title = "إضافة لمجموعة جديدة",
+                                message = "تمت إضافتك إلى «$title»",
+                                category = NotificationCategory.CONNECT
+                            )
+                        }
+                    }
+
+                    val msgTime = room.lastMessageAt?.toDate()?.time ?: 0L
+                    val prevTime = lastSeenRoomTimestamps[room.id] ?: 0L
+                    if (msgTime > prevTime) {
+                        lastSeenRoomTimestamps[room.id] = msgTime
+                        val fromOther = room.lastMessageSenderId.isNotBlank() &&
+                            room.lastMessageSenderId != currentUserId
+                        if (fromOther && _selectedRoomId.value != room.id) {
+                            _unreadRoomIds.value = _unreadRoomIds.value + room.id
+                            if (prof.notifyMessages &&
+                                localStore.getNotifyMessages() &&
+                                !localStore.isRoomMuted(room.id)
+                            ) {
+                                soundEngine.playPulse()
+                                val notifTitle = room.displayTitleFor(currentUserId)
+                                val senderPrefix = if (ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT &&
+                                    room.lastMessageSenderName.isNotBlank()
+                                ) {
+                                    "${room.lastMessageSenderName}: "
+                                } else ""
+                                val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
+                                ConnectNotificationHelper.showMessageNotification(
+                                    context = appContext,
+                                    roomId = room.id,
+                                    title = notifTitle,
+                                    body = body
+                                )
+                                adiRepo.addNotification(
+                                    userId = currentUserId,
+                                    title = "رسالة جديدة من $notifTitle",
+                                    message = body.take(200),
+                                    category = NotificationCategory.CONNECT
+                                )
+                            }
+                        } else if (fromOther && _selectedRoomId.value == room.id) {
+                            markRoomRead(room.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Watch incoming friend requests for notifications
+        viewModelScope.launch {
+            friendRequestsState.collect { state ->
+                if (state !is UiState.Success) return@collect
+                val reqs = state.data
+                if (!requestsBaselineLoaded) {
+                    reqs.forEach { knownRequestIds.add(it.id) }
+                    requestsBaselineLoaded = true
+                    return@collect
+                }
+                val prof = _myProfile.value
+                reqs.forEach { req ->
+                    if (req.id !in knownRequestIds) {
+                        knownRequestIds.add(req.id)
+                        if (req.toUid == currentUserId &&
+                            FriendRequestStatus.fromRaw(req.status) == FriendRequestStatus.PENDING &&
+                            prof.notifyFriendRequests &&
+                            localStore.getNotifyFriendRequests()
+                        ) {
+                            soundEngine.playPulse()
+                            ConnectNotificationHelper.showMessageNotification(
+                                context = appContext,
+                                roomId = "",
+                                title = "طلب صداقة جديد",
+                                body = "أرسل لك ${req.fromName} طلب صداقة داخل ADI CONNECT"
+                            )
+                            adiRepo.addNotification(
+                                userId = currentUserId,
+                                title = "طلب صداقة جديد",
+                                message = "أرسل لك ${req.fromName} طلب صداقة",
+                                category = NotificationCategory.CONNECT
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Keep voice player progress fresh while playing
+        playbackProgressJob = viewModelScope.launch {
+            while (true) {
+                delay(250L)
+                voicePlayer.refreshProgress()
+            }
+        }
+    }
+
+    fun getRoomTheme(roomId: String): RoomThemeConfig = localStore.getRoomTheme(roomId)
+
+    fun saveRoomWallpaper(roomId: String, uri: Uri, dimAlpha: Float) {
+        viewModelScope.launch {
+            ConnectMediaHelper.saveRoomWallpaper(appContext, roomId, uri)
+                .onSuccess { path ->
+                    localStore.setRoomTheme(roomId, path, dimAlpha)
+                    _roomThemeVersion.value++
+                    emitFeedback("تم تطبيق خلفية المحادثة وحفظها.")
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر حفظ خلفية المحادثة.")
+                }
+        }
+    }
+
+    fun updateRoomDimOnly(roomId: String, dimAlpha: Float) {
+        val cur = localStore.getRoomTheme(roomId)
+        localStore.setRoomTheme(roomId, cur.wallpaperPath, dimAlpha)
+        _roomThemeVersion.value++
+    }
+
+    fun clearRoomWallpaper(roomId: String) {
+        localStore.clearRoomWallpaper(roomId)
+        _roomThemeVersion.value++
+        emitFeedback("تمت إزالة الخلفية المخصصة.")
+    }
+
+    fun toggleRoomMute(roomId: String) {
+        val nextMuted = !localStore.isRoomMuted(roomId)
+        localStore.setRoomMuted(roomId, nextMuted)
+        _mutedRoomIds.value = localStore.getMutedRoomIds()
+        emitFeedback(if (nextMuted) "تم كتم إشعارات هذه المحادثة." else "تم تفعيل إشعارات هذه المحادثة.")
+    }
+
+    fun setPresence(online: Boolean) {
+        viewModelScope.launch {
+            socialRepo.setPresence(currentUserId, online)
+        }
+    }
+
+    fun markRoomRead(roomId: String) {
+        viewModelScope.launch {
+            connectRepo.markRoomRead(currentUserId, roomId)
+        }
+    }
+
+    fun syncProfileIdentity(displayName: String, codename: String, photoUrl: String) {
+        val cur = _myProfile.value
+        val preserveCustomPhoto = cur.photoUrl.startsWith("data:image/")
+        val nextPhoto = if (preserveCustomPhoto) cur.photoUrl else photoUrl
+        if (cur.displayName == displayName && cur.codename == codename && cur.photoUrl == nextPhoto) return
+        viewModelScope.launch {
+            connectRepo.ensureConnectProfile(
+                userId = currentUserId,
+                displayName = displayName,
+                codename = codename,
+                photoUrl = nextPhoto
+            ).onSuccess { _myProfile.value = it }
+        }
+    }
+
+    fun updateProfileDetails(
+        displayName: String,
+        rawUsername: String,
+        bio: String,
+        statusText: String,
+        photoUrl: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            val result = socialRepo.updateProfileDetails(
+                userId = currentUserId,
+                currentProfile = _myProfile.value,
+                displayName = displayName,
+                rawUsername = rawUsername,
+                bio = bio,
+                statusText = statusText,
+                photoUrl = photoUrl
+            )
+            _busy.value = false
+            result.onSuccess { updated ->
+                _myProfile.value = updated
+                soundEngine.playSuccess()
+                emitFeedback("تم حفظ الملف الشخصي بنجاح.")
+                onDone()
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر حفظ الملف الشخصي.")
+            }
+        }
+    }
+
+    fun updatePrivacyAndNotifications(
+        showOnline: Boolean,
+        showLastSeen: Boolean,
+        messagePrivacy: PrivacyLevel,
+        photoPrivacy: PrivacyLevel,
+        bioPrivacy: PrivacyLevel,
+        notifyMessages: Boolean,
+        notifyFriendRequests: Boolean,
+        notifyGroups: Boolean
+    ) {
+        localStore.setNotificationPrefs(notifyMessages, notifyFriendRequests, notifyGroups)
+        viewModelScope.launch {
+            socialRepo.updatePrivacyAndNotifications(
+                userId = currentUserId,
+                showOnlineStatus = showOnline,
+                showLastSeen = showLastSeen,
+                messagePrivacy = messagePrivacy,
+                photoPrivacy = photoPrivacy,
+                bioPrivacy = bioPrivacy,
+                notifyMessages = notifyMessages,
+                notifyFriendRequests = notifyFriendRequests,
+                notifyGroups = notifyGroups
+            ).onSuccess {
+                soundEngine.playSuccess()
+                emitFeedback("تم تحديث إعدادات الخصوصية والإشعارات.")
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر حفظ الإعدادات.")
+            }
+        }
+    }
+
+    fun searchUsername(rawUsername: String) {
+        viewModelScope.launch {
+            _searching.value = true
+            _searchError.value = null
+            _searchResult.value = null
+            socialRepo.searchByUsername(rawUsername)
+                .onSuccess { _searchResult.value = it }
+                .onFailure { _searchError.value = it.localizedMessage ?: "لم يُعثر على الحساب." }
+            _searching.value = false
+        }
+    }
+
+    fun handleQrPayload(rawPayload: String) {
+        val target = ConnectQrHelper.parseQrTarget(rawPayload)
+        if (target == null) {
+            emitFeedback("رمز QR غير صالح لـ ADI CONNECT.")
+            return
+        }
+        val (kind, value) = target
+        if (kind == "USERNAME") {
+            viewModelScope.launch {
+                socialRepo.searchByUsername(value)
+                    .onSuccess { profile ->
+                        if (profile.userId == currentUserId) {
+                            emitFeedback("هذا رمز QR الخاص بحسابك.")
+                        } else {
+                            sendFriendRequest(profile)
+                        }
+                    }
+                    .onFailure { emitFeedback(it.localizedMessage ?: "تعذر العثور على المستخدم.") }
+            }
+        } else {
+            redeemInvite(value)
+        }
+    }
+
+    fun sendFriendRequest(target: ConnectProfile) {
+        viewModelScope.launch {
+            socialRepo.sendFriendRequest(currentUserId, _myProfile.value, target)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("تم إرسال طلب الصداقة إلى ${target.displayName}.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال طلب الصداقة.") }
+        }
+    }
+
+    fun acceptFriendRequest(req: ConnectFriendRequest) {
+        viewModelScope.launch {
+            socialRepo.acceptFriendRequest(currentUserId, req, _myProfile.value)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("أصبح ${req.fromName} ضمن أصدقائك!")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر قبول الطلب.") }
+        }
+    }
+
+    fun declineOrCancelFriendRequest(req: ConnectFriendRequest) {
+        viewModelScope.launch {
+            socialRepo.declineOrCancelFriendRequest(currentUserId, req)
+                .onSuccess { emitFeedback("تم تحديث الطلب.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تنفيذ العملية.") }
+        }
+    }
+
+    fun removeFriend(friendUid: String) {
+        viewModelScope.launch {
+            socialRepo.removeFriend(currentUserId, friendUid)
+                .onSuccess { emitFeedback("تمت إزالة الصديق من القائمة.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر الإزالة.") }
+        }
+    }
+
+    fun openChatWithFriend(friend: ConnectFriend) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = socialRepo.openOrCreateDirectChatWithFriend(
+                userId = currentUserId,
+                myProfile = _myProfile.value,
+                peerUid = friend.friendUid,
+                peerName = friend.displayName,
+                peerPhotoUrl = friend.photoUrl,
+                peerCodename = if (friend.username.isNotBlank()) "@${friend.username}" else "ADI"
+            )
+            _busy.value = false
+            result.onSuccess { roomId -> openRoom(roomId) }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر فتح المحادثة.") }
+        }
+    }
+
+    fun openRoom(roomId: String) {
+        if (_selectedRoomId.value == roomId) return
+        _selectedRoomId.value = roomId
+        _unreadRoomIds.value = _unreadRoomIds.value - roomId
+        _messagesState.value = UiState.Loading
+        _typingUsers.value = emptyList()
+        markRoomRead(roomId)
+
+        messageListenerJob?.cancel()
+        messageListenerJob = viewModelScope.launch {
+            connectRepo.observeMessages(currentUserId, roomId)
+                .catch { error ->
+                    val fs = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fs == null && error is CancellationException) throw error
+                    _messagesState.value = UiState.Error(
+                        fs?.localizedMessage ?: error.localizedMessage ?: "تعذر تحميل الرسائل."
+                    )
+                }
+                .collect { msgs ->
+                    _messagesState.value = UiState.Success(msgs)
+                }
+        }
+
+        typingListenerJob?.cancel()
+        typingListenerJob = viewModelScope.launch {
+            connectRepo.observeTyping(currentUserId, roomId)
+                .catch { /* keep quiet if room closes */ }
+                .collect { list -> _typingUsers.value = list }
+        }
+    }
+
+    fun closeRoom() {
+        voicePlayer.stop()
+        voiceRecorder.cancelRecording()
+        messageListenerJob?.cancel()
+        typingListenerJob?.cancel()
+        typingResetJob?.cancel()
+        messageListenerJob = null
+        typingListenerJob = null
+        _selectedRoomId.value = null
+        _typingUsers.value = emptyList()
+        _messagesState.value = UiState.Success(emptyList())
+    }
+
+    fun updateTyping(room: ConnectRoom, isTyping: Boolean) {
+        typingResetJob?.cancel()
+        if (isTyping != lastTypingSent) {
+            lastTypingSent = isTyping
+            viewModelScope.launch {
+                connectRepo.setTyping(currentUserId, room, _myProfile.value.displayName, isTyping)
+            }
+        }
+        if (isTyping) {
+            typingResetJob = viewModelScope.launch {
+                delay(3500L)
+                lastTypingSent = false
+                connectRepo.setTyping(currentUserId, room, _myProfile.value.displayName, false)
+            }
+        }
+    }
+
+    fun redeemInvite(rawCodeOrLink: String, onOpened: (String) -> Unit = {}) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            val result = connectRepo.redeemInviteCode(currentUserId, rawCodeOrLink, _myProfile.value)
+            _busy.value = false
+            result.onSuccess { (roomId, msg) ->
+                soundEngine.playSuccess()
+                emitFeedback(msg)
+                openRoom(roomId)
+                onOpened(roomId)
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر استخدام رمز الدعوة.")
+            }
+        }
+    }
+
+    fun createGroupOrPublicRoom(
+        title: String,
+        photoUrl: String,
+        isPublic: Boolean,
+        onCreated: (String) -> Unit = {}
+    ) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            val result = if (isPublic) {
+                socialRepo.createPublicRoom(currentUserId, title, photoUrl, _myProfile.value)
+            } else {
+                connectRepo.createGroup(currentUserId, title, photoUrl, _myProfile.value)
+            }
+            _busy.value = false
+            result.onSuccess { roomId ->
+                soundEngine.playSuccess()
+                emitFeedback(if (isPublic) "تم إنشاء الغرفة العامة بنجاح." else "تم إنشاء المجموعة الخاصة بنجاح.")
+                openRoom(roomId)
+                onCreated(roomId)
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر الإنشاء.")
+            }
+        }
+    }
+
+    fun joinPublicRoom(room: ConnectRoom) {
+        viewModelScope.launch {
+            _busy.value = true
+            socialRepo.joinPublicRoom(currentUserId, room, _myProfile.value)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    openRoom(room.id)
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر الانضمام للغرفة.") }
+            _busy.value = false
+        }
+    }
+
+    fun addFriendToGroup(room: ConnectRoom, friend: ConnectFriend) {
+        viewModelScope.launch {
+            socialRepo.addFriendToGroup(currentUserId, room, friend)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("تمت إضافة ${friend.displayName} للمجموعة.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إضافة الصديق.") }
+        }
+    }
+
+    fun updateGroupPhoto(room: ConnectRoom, photoUrl: String) {
+        viewModelScope.launch {
+            socialRepo.updateGroupPhoto(currentUserId, room, photoUrl)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("تم تحديث صورة المجموعة.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تحديث الصورة.") }
+        }
+    }
+
+    fun sendMessage(
+        room: ConnectRoom,
+        text: String,
+        replyTo: ConnectMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        soundEngine.playTap()
+        updateTyping(room, false)
+        viewModelScope.launch {
+            connectRepo.sendMessage(
+                userId = currentUserId,
+                room = room,
+                myProfile = _myProfile.value,
+                text = clean,
+                messageType = ConnectMessageType.TEXT,
+                replyTo = replyTo
+            )
+                .onSuccess { onSent() }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال الرسالة.") }
+        }
+    }
+
+    fun sendSticker(
+        room: ConnectRoom,
+        sticker: ConnectSticker,
+        replyTo: ConnectMessage? = null
+    ) {
+        soundEngine.playTap()
+        viewModelScope.launch {
+            connectRepo.sendMessage(
+                userId = currentUserId,
+                room = room,
+                myProfile = _myProfile.value,
+                text = "${sticker.emoji} ${sticker.labelAr}",
+                messageType = ConnectMessageType.STICKER,
+                stickerId = sticker.id,
+                replyTo = replyTo
+            ).onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال الملصق.") }
+        }
+    }
+
+    fun sendVoiceClip(
+        room: ConnectRoom,
+        clip: RecordedVoiceClip,
+        replyTo: ConnectMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val encoded = voiceRecorder.encodeClipToBase64(clip.file)
+            encoded.onSuccess { base64 ->
+                connectRepo.sendVoiceMessage(
+                    userId = currentUserId,
+                    room = room,
+                    myProfile = _myProfile.value,
+                    audioBase64 = base64,
+                    durationSec = clip.durationSec,
+                    replyTo = replyTo
+                ).onSuccess {
+                    soundEngine.playSuccess()
+                    runCatching { clip.file.delete() }
+                    onSent()
+                }.onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر إرسال الرسالة الصوتية.")
+                }
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "التسجيل الصوتي أكبر من الحد المسموح.")
+            }
+            _busy.value = false
+        }
+    }
+
+    fun togglePlayVoiceMessage(roomId: String, msg: ConnectMessage) {
+        val key = "msg_${msg.id}"
+        val cached = java.io.File(appContext.cacheDir, "voice_cache/$key.m4a")
+        if (cached.exists() && cached.length() > 100L) {
+            voicePlayer.togglePlay(key, cached)
+            return
+        }
+        viewModelScope.launch {
+            connectRepo.fetchVoiceNoteBase64(roomId, msg.id)
+                .onSuccess { base64 ->
+                    val file = ConnectVoiceRecorder.writeBase64ToCache(appContext, key, base64)
+                    voicePlayer.togglePlay(key, file)
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر تحميل الرسالة الصوتية.")
+                }
+        }
+    }
+
+    fun editMessage(roomId: String, messageId: String, newText: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            connectRepo.editMessage(currentUserId, roomId, messageId, newText)
+                .onSuccess {
+                    emitFeedback("تم تعديل الرسالة.")
+                    onDone()
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تعديل الرسالة.") }
+        }
+    }
+
+    fun pinMessage(room: ConnectRoom, msg: ConnectMessage) {
+        viewModelScope.launch {
+            connectRepo.pinMessage(currentUserId, room, msg.id, msg.text, _myProfile.value.displayName)
+                .onSuccess { emitFeedback("تم تثبيت الرسالة للجميع.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تثبيت الرسالة.") }
+        }
+    }
+
+    fun unpinMessage(roomId: String) {
+        viewModelScope.launch {
+            connectRepo.unpinMessage(currentUserId, roomId)
+                .onSuccess { emitFeedback("تم إلغاء تثبيت الرسالة.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إلغاء التثبيت.") }
+        }
+    }
+
+    fun deleteMessage(roomId: String, messageId: String) {
+        viewModelScope.launch {
+            connectRepo.deleteMessage(currentUserId, roomId, messageId)
+                .onSuccess { emitFeedback("تم حذف الرسالة.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "لا يمكنك حذف هذه الرسالة.") }
+        }
+    }
+
+    fun updateGroupTitle(room: ConnectRoom, newTitle: String) {
+        viewModelScope.launch {
+            connectRepo.updateGroupTitle(currentUserId, room, newTitle)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("تم تحديث اسم المجموعة.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تعديل الاسم.") }
+        }
+    }
+
+    fun regenerateGroupInvite(room: ConnectRoom) {
+        viewModelScope.launch {
+            connectRepo.regenerateGroupInvite(currentUserId, room)
+                .onSuccess { code ->
+                    soundEngine.playSuccess()
+                    emitFeedback("تم إنشاء رمز دعوة جديد: $code")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تجديد رمز الدعوة.") }
+        }
+    }
+
+    fun toggleAdmin(room: ConnectRoom, targetUid: String, makeAdmin: Boolean) {
+        viewModelScope.launch {
+            connectRepo.toggleMemberAdmin(currentUserId, room, targetUid, makeAdmin)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback(if (makeAdmin) "تمت ترقية العضو إلى مشرف." else "تمت إزالة صلاحية الإشراف.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تحديث الصلاحية.") }
+        }
+    }
+
+    fun removeMember(room: ConnectRoom, targetUid: String) {
+        viewModelScope.launch {
+            connectRepo.removeMember(currentUserId, room, targetUid)
+                .onSuccess { emitFeedback("تمت إزالة العضو من المجموعة.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إزالة العضو.") }
+        }
+    }
+
+    fun leaveGroup(room: ConnectRoom) {
+        viewModelScope.launch {
+            connectRepo.leaveGroup(currentUserId, room)
+                .onSuccess {
+                    closeRoom()
+                    emitFeedback("غادرت المجموعة.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر مغادرة المجموعة.") }
+        }
+    }
+
+    fun deleteRoom(room: ConnectRoom) {
+        viewModelScope.launch {
+            connectRepo.deleteRoom(currentUserId, room)
+                .onSuccess {
+                    closeRoom()
+                    emitFeedback("تم حذف المحادثة بنجاح.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "ليست لديك صلاحية حذف هذه المحادثة.") }
+        }
+    }
+
+    fun blockUser(targetUid: String, displayName: String, photoUrl: String, reason: String) {
+        viewModelScope.launch {
+            connectRepo.blockUser(currentUserId, targetUid, displayName, photoUrl, reason)
+                .onSuccess {
+                    soundEngine.playTap()
+                    emitFeedback("تم حظر $displayName ومنع التواصل المباشر.")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر حظر المستخدم.") }
+        }
+    }
+
+    fun unblockUser(targetUid: String) {
+        viewModelScope.launch {
+            connectRepo.unblockUser(currentUserId, targetUid)
+                .onSuccess { emitFeedback("تم إلغاء الحظر.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إلغاء الحظر.") }
+        }
+    }
+
+    fun reportMessage(
+        roomId: String,
+        reportedUserId: String,
+        messageId: String,
+        messagePreview: String,
+        reason: ReportReason,
+        details: String
+    ) {
+        viewModelScope.launch {
+            connectRepo.reportMessage(
+                userId = currentUserId,
+                roomId = roomId,
+                reportedUserId = reportedUserId,
+                messageId = messageId,
+                messagePreview = messagePreview,
+                reason = reason,
+                details = details
+            ).onSuccess {
+                soundEngine.playSuccess()
+                emitFeedback("تم إرسال البلاغ وحفظه للمراجعة.")
+            }.onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال البلاغ.") }
+        }
+    }
+
+    private fun emitFeedback(text: String) {
+        _feedback.tryEmit(text)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voicePlayer.stop()
+        voiceRecorder.cancelRecording()
+        playbackProgressJob?.cancel()
+        messageListenerJob?.cancel()
+        typingListenerJob?.cancel()
+        typingResetJob?.cancel()
+    }
+}

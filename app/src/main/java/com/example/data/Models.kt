@@ -78,7 +78,8 @@ enum class NotificationCategory(val labelAr: String) {
     SYSTEM("النظام"),
     SECURITY("الأمان"),
     LAB("المختبر"),
-    VAULT("الخزنة");
+    VAULT("الخزنة"),
+    CONNECT("الاتصال");
 
     companion object {
         fun fromRaw(raw: String?): NotificationCategory =
@@ -88,6 +89,7 @@ enum class NotificationCategory(val labelAr: String) {
 
 enum class AdiModule(val titleAr: String, val codeEn: String) {
     DASHBOARD("لوحة التحكم", "COMMAND DECK"),
+    CONNECT("الاتصال الآمن", "ADI CONNECT"),
     PERSONAL_SPACE("المساحة الشخصية", "PERSONAL SPACE"),
     DIGITAL_VAULT("الخزنة الرقمية", "DIGITAL VAULT"),
     CREATIVE_LAB("مختبر الإبداع", "CREATIVE LAB"),

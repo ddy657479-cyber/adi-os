@@ -1,0 +1,986 @@
+package com.example.data
+
+import com.example.core.ConnectNotificationHelper
+import com.example.core.OperationType
+import com.example.core.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class ConnectRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun requireUserId(expectedUserId: String? = null): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("يجب تسجيل الدخول عبر Google لاستخدام ADI CONNECT.")
+        if (expectedUserId != null && uid != expectedUserId) {
+            throw IllegalStateException("تغيّرت الجلسة الحالية؛ أُوقفت العملية لحماية المحادثات.")
+        }
+        return uid
+    }
+
+    private fun <T> Flow<T>.guardStream(op: OperationType, path: String, uid: String): Flow<T> =
+        this.catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val ex = firestoreError ?: (error as? Exception)
+            if (ex != null && auth.currentUser?.uid == uid) {
+                handleFirestoreError(ex, op, path)
+            }
+            throw error
+        }
+
+    // --- Public Chat Profile & Personal Invite Code ---
+    fun observeConnectProfile(userId: String): Flow<ConnectProfile?> = flow {
+        val uid = requireUserId(userId)
+        val path = "connect_profiles/$uid"
+        emitAll(
+            db.collection("connect_profiles").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .guardStream(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun ensureConnectProfile(
+        userId: String,
+        displayName: String,
+        codename: String,
+        photoUrl: String
+    ): Result<ConnectProfile> {
+        val path = "connect_profiles/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val safeName = displayName.trim().ifBlank { "مستكشف ADI" }.take(60)
+            val safeCode = codename.trim().ifBlank { "ADI-${uid.take(5).uppercase()}" }.take(30)
+            val safePhoto = photoUrl.trim().take(1000)
+
+            val docRef = db.collection("connect_profiles").document(uid)
+            val snap = docRef.get().await()
+            val inviteCode: String
+            if (!snap.exists()) {
+                inviteCode = ConnectNotificationHelper.generateInviteCode("ADI")
+                val payload = mapOf(
+                    "userId" to uid,
+                    "displayName" to safeName,
+                    "codename" to safeCode,
+                    "photoUrl" to safePhoto,
+                    "inviteCode" to inviteCode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val existing = snap.toObject(ConnectProfile::class.java)
+                val keepExistingPhoto = existing?.photoUrl?.startsWith("data:image/") == true
+                val finalPhoto = if (keepExistingPhoto) existing!!.photoUrl else safePhoto
+                inviteCode = existing?.inviteCode?.takeIf { it.length >= 6 }
+                    ?: ConnectNotificationHelper.generateInviteCode("ADI")
+                if (existing?.displayName != safeName ||
+                    existing.codename != safeCode ||
+                    existing.photoUrl != finalPhoto ||
+                    existing.inviteCode != inviteCode
+                ) {
+                    docRef.update(
+                        mapOf(
+                            "displayName" to safeName,
+                            "codename" to safeCode,
+                            "photoUrl" to finalPhoto.take(45_000),
+                            "inviteCode" to inviteCode,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            // Ensure personal invite lookup doc exists & stays synced
+            val inviteRef = db.collection("connect_invites").document(inviteCode)
+            val inviteSnap = inviteRef.get().await()
+            if (!inviteSnap.exists()) {
+                inviteRef.set(
+                    mapOf(
+                        "inviteCode" to inviteCode,
+                        "targetType" to ConnectInviteType.USER.name,
+                        "targetId" to uid,
+                        "creatorId" to uid,
+                        "displayTitle" to safeName.take(80),
+                        "photoUrl" to safePhoto,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                inviteRef.update(
+                    mapOf(
+                        "displayTitle" to safeName.take(80),
+                        "photoUrl" to safePhoto,
+                        "active" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val finalSnap = runCatching { docRef.get().await() }.getOrNull()
+            val finalProfile = finalSnap?.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(
+                finalProfile ?: ConnectProfile(
+                    id = uid,
+                    userId = uid,
+                    displayName = safeName,
+                    codename = safeCode,
+                    photoUrl = safePhoto,
+                    inviteCode = inviteCode
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Rooms & Real-Time Messages ---
+    fun observeRooms(userId: String): Flow<List<ConnectRoom>> = flow {
+        val uid = requireUserId(userId)
+        val path = "connect_rooms"
+        emitAll(
+            db.collection("connect_rooms")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .guardStream(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeMessages(userId: String, roomId: String): Flow<List<ConnectMessage>> = flow {
+        val uid = requireUserId(userId)
+        val path = "connect_rooms/$roomId/messages"
+        emitAll(
+            db.collection("connect_rooms").document(roomId).collection("messages")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConnectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .guardStream(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeBlockedUsers(userId: String): Flow<List<BlockedUser>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/blocked_users"
+        emitAll(
+            db.collection("users").document(uid).collection("blocked_users")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(BlockedUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .guardStream(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeReports(userId: String): Flow<List<ConnectReport>> = flow {
+        val uid = requireUserId(userId)
+        val path = "connect_reports"
+        emitAll(
+            db.collection("connect_reports")
+                .whereEqualTo("reporterId", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ConnectReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .guardStream(OperationType.LIST, path, uid)
+        )
+    }
+
+    // --- Join by Invite Code / Link (Direct Friend OR Private Group) ---
+    suspend fun redeemInviteCode(
+        userId: String,
+        rawCodeOrLink: String,
+        myProfile: ConnectProfile
+    ): Result<Pair<String, String>> {
+        val cleanCode = ConnectNotificationHelper.extractInviteCode(rawCodeOrLink)
+        val path = "connect_invites/$cleanCode"
+        return try {
+            val uid = requireUserId(userId)
+            require(cleanCode.length in 6..24) { "رمز الدعوة غير صالح. مثال: ADI-9K4M2P" }
+            val inviteSnap = db.collection("connect_invites").document(cleanCode).get().await()
+            if (!inviteSnap.exists()) {
+                return Result.failure(IllegalArgumentException("لم يُعثر على رمز الدعوة هذا. تحقق من الرمز وحاول مجدداً."))
+            }
+            val invite = inviteSnap.toObject(ConnectInvite::class.java)
+                ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات الدعوة."))
+            if (!invite.active) {
+                return Result.failure(IllegalStateException("انتهت صلاحية رمز الدعوة هذا."))
+            }
+
+            when (ConnectInviteType.fromRaw(invite.targetType)) {
+                ConnectInviteType.USER -> {
+                    val peerUid = invite.targetId
+                    if (peerUid == uid) {
+                        return Result.failure(IllegalArgumentException("هذا رمز الدعوة الخاص بك! شاركه مع صديقك ليضيفك."))
+                    }
+                    // Check blocks in both directions
+                    val peerSnap = db.collection("connect_profiles").document(peerUid).get().await()
+                    val peerProfile = peerSnap.toObject(ConnectProfile::class.java)
+                    val peerName = peerProfile?.displayName?.ifBlank { invite.displayTitle } ?: invite.displayTitle
+                    val peerPhoto = peerProfile?.photoUrl ?: invite.photoUrl
+                    val peerCode = peerProfile?.codename.orEmpty()
+
+                    val sorted = listOf(uid, peerUid).sorted()
+                    val roomId = "${sorted[0]}__${sorted[1]}"
+                    val roomRef = db.collection("connect_rooms").document(roomId)
+
+                    val existingRoom = try {
+                        roomRef.get().await()
+                    } catch (_: FirebaseFirestoreException) {
+                        null
+                    }
+                    if (existingRoom == null || !existingRoom.exists()) {
+                        val memberProfiles = mapOf(
+                            uid to mapOf(
+                                "displayName" to myProfile.displayName.take(60),
+                                "photoUrl" to myProfile.photoUrl.take(1000),
+                                "codename" to myProfile.codename.take(30)
+                            ),
+                            peerUid to mapOf(
+                                "displayName" to peerName.take(60),
+                                "photoUrl" to peerPhoto.take(1000),
+                                "codename" to peerCode.take(30)
+                            )
+                        )
+                        roomRef.set(
+                            mapOf(
+                                "roomType" to ConnectRoomType.DIRECT.name,
+                                "title" to peerName.take(80).ifBlank { "محادثة خاصة" },
+                                "photoUrl" to peerPhoto.take(1000),
+                                "ownerId" to uid,
+                                "memberUids" to sorted,
+                                "adminUids" to sorted,
+                                "memberProfiles" to memberProfiles,
+                                "inviteCode" to "",
+                                "directKey" to roomId,
+                                "lastMessageText" to "",
+                                "lastMessageSenderId" to "",
+                                "lastMessageSenderName" to "",
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    Result.success(roomId to "تم فتح المحادثة الخاصة مع $peerName.")
+                }
+
+                ConnectInviteType.GROUP -> {
+                    val groupId = invite.targetId
+                    val roomRef = db.collection("connect_rooms").document(groupId)
+                    val myInfo = mapOf(
+                        "displayName" to myProfile.displayName.take(60),
+                        "photoUrl" to myProfile.photoUrl.take(1000),
+                        "codename" to myProfile.codename.take(30)
+                    )
+                    try {
+                        roomRef.update(
+                            mapOf(
+                                "memberUids" to FieldValue.arrayUnion(uid),
+                                "memberProfiles.$uid" to myInfo,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } catch (e: FirebaseFirestoreException) {
+                        // Already a member? Verify via get
+                        val check = runCatching { roomRef.get().await() }.getOrNull()
+                        if (check == null || !check.exists()) throw e
+                    }
+                    Result.success(groupId to "انضممت إلى المجموعة «${invite.displayTitle}» بنجاح.")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Create Private Group ---
+    suspend fun createGroup(
+        userId: String,
+        title: String,
+        photoUrl: String,
+        myProfile: ConnectProfile
+    ): Result<String> {
+        var path = "connect_rooms"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            require(cleanTitle.isNotEmpty()) { "يرجى إدخال اسم المجموعة." }
+            val safeTitle = cleanTitle.take(80)
+            val safePhoto = photoUrl.trim().take(45_000)
+            val inviteCode = ConnectNotificationHelper.generateInviteCode("GRP")
+
+            val roomRef = db.collection("connect_rooms").document()
+            path = roomRef.path
+            val roomId = roomRef.id
+
+            val memberProfiles = mapOf(
+                uid to mapOf(
+                    "displayName" to myProfile.displayName.take(60),
+                    "photoUrl" to myProfile.photoUrl.take(45_000),
+                    "codename" to myProfile.handleDisplay.take(30)
+                )
+            )
+
+            roomRef.set(
+                mapOf(
+                    "roomType" to ConnectRoomType.GROUP.name,
+                    "title" to safeTitle,
+                    "photoUrl" to safePhoto,
+                    "ownerId" to uid,
+                    "memberUids" to listOf(uid),
+                    "adminUids" to listOf(uid),
+                    "memberProfiles" to memberProfiles,
+                    "inviteCode" to inviteCode,
+                    "directKey" to "",
+                    "lastMessageText" to "تم إنشاء المجموعة الخاصة",
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60),
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Create invite lookup doc after room exists (rules verify admin membership via get())
+            db.collection("connect_invites").document(inviteCode).set(
+                mapOf(
+                    "inviteCode" to inviteCode,
+                    "targetType" to ConnectInviteType.GROUP.name,
+                    "targetId" to roomId,
+                    "creatorId" to uid,
+                    "displayTitle" to safeTitle,
+                    "photoUrl" to safePhoto,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Record initial system message
+            roomRef.collection("messages").document().set(
+                mapOf(
+                    "roomId" to roomId,
+                    "senderId" to uid,
+                    "senderName" to myProfile.displayName.take(60),
+                    "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                    "text" to "تم إنشاء المجموعة الخاصة «$safeTitle». شارك رمز الدعوة لإضافة الأعضاء.",
+                    "messageType" to ConnectMessageType.SYSTEM.name,
+                    "memberUids" to listOf(uid),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(roomId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Send Message (TEXT / STICKER / with Reply) ---
+    suspend fun sendMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        text: String,
+        messageType: ConnectMessageType = ConnectMessageType.TEXT,
+        stickerId: String = "",
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/messages"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanText = text.trim()
+            require(cleanText.isNotEmpty()) { "الرسالة فارغة." }
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال في هذه المحادثة." }
+
+            val safeText = cleanText.take(2000)
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document()
+            val payload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to safeText,
+                "messageType" to messageType.name,
+                "memberUids" to room.memberUids,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (stickerId.isNotBlank()) payload["stickerId"] = stickerId.take(64)
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                payload["replyToId"] = replyTo.id.take(128)
+                payload["replyToText"] = replyTo.text.take(200)
+                payload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val summary = if (messageType == ConnectMessageType.STICKER) "ملصق: $safeText" else safeText
+            val batch = db.batch()
+            batch.set(msgRef, payload)
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to summary.take(200),
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Send Real Voice Message (atomic message + protected voice_notes payload) ---
+    suspend fun sendVoiceMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        audioBase64: String,
+        durationSec: Int,
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/voice_notes"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
+            val safeDur = durationSec.coerceIn(1, 60)
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document()
+            val voiceRef = roomRef.collection("voice_notes").document(msgRef.id)
+
+            val msgPayload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to "رسالة صوتية (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})",
+                "messageType" to ConnectMessageType.VOICE.name,
+                "memberUids" to room.memberUids,
+                "audioDurationSec" to safeDur,
+                "hasVoiceData" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                msgPayload["replyToId"] = replyTo.id.take(128)
+                msgPayload["replyToText"] = replyTo.text.take(200)
+                msgPayload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.set(
+                voiceRef,
+                mapOf(
+                    "roomId" to room.id,
+                    "messageId" to msgRef.id,
+                    "senderId" to uid,
+                    "mimeType" to "audio/mp4",
+                    "audioBase64" to audioBase64,
+                    "durationSec" to safeDur,
+                    "memberUids" to room.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to "رسالة صوتية (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})",
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchVoiceNoteBase64(roomId: String, messageId: String): Result<String> = try {
+        requireUserId()
+        val snap = db.collection("connect_rooms").document(roomId)
+            .collection("voice_notes").document(messageId).get().await()
+        val b64 = snap.getString("audioBase64").orEmpty()
+        require(b64.isNotBlank()) { "المقطع الصوتي غير متاح." }
+        Result.success(b64)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "connect_rooms/$roomId/voice_notes/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun editMessage(userId: String, roomId: String, messageId: String, newText: String): Result<Unit> =
+        try {
+            requireUserId(userId)
+            val safeText = newText.trim().take(2000)
+            require(safeText.isNotEmpty()) { "النص فارغ." }
+            db.collection("connect_rooms").document(roomId)
+                .collection("messages").document(messageId)
+                .update(
+                    mapOf(
+                        "text" to safeText,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId/messages/$messageId")
+            Result.failure(e)
+        }
+
+    suspend fun pinMessage(
+        userId: String,
+        room: ConnectRoom,
+        messageId: String,
+        messageText: String,
+        pinnedByName: String
+    ): Result<Unit> = try {
+        requireUserId(userId)
+        db.collection("connect_rooms").document(room.id).update(
+            mapOf(
+                "pinnedMessageId" to messageId.take(128),
+                "pinnedMessageText" to messageText.trim().take(200),
+                "pinnedByName" to pinnedByName.trim().take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/${room.id}")
+        Result.failure(e)
+    }
+
+    suspend fun unpinMessage(userId: String, roomId: String): Result<Unit> = try {
+        requireUserId(userId)
+        db.collection("connect_rooms").document(roomId).update(
+            mapOf(
+                "pinnedMessageId" to "",
+                "pinnedMessageText" to "",
+                "pinnedByName" to "",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId")
+        Result.failure(e)
+    }
+
+    suspend fun markRoomRead(userId: String, roomId: String) {
+        runCatching {
+            val uid = requireUserId(userId)
+            db.collection("connect_rooms").document(roomId).update(
+                mapOf(
+                    "lastReadAt.$uid" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    fun observeTyping(userId: String, roomId: String): Flow<List<TypingStatus>> = flow {
+        val uid = requireUserId(userId)
+        emitAll(
+            db.collection("connect_rooms").document(roomId).collection("typing")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    val nowMs = System.currentTimeMillis()
+                    snap.toObjects(TypingStatus::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { status ->
+                            status.userId != uid &&
+                                status.typing &&
+                                (nowMs - (status.updatedAt?.toDate()?.time ?: 0L)) < 8_000L
+                        }
+                }
+                .guardStream(OperationType.LIST, "connect_rooms/$roomId/typing", uid)
+        )
+    }
+
+    suspend fun setTyping(userId: String, room: ConnectRoom, displayName: String, typing: Boolean) {
+        runCatching {
+            val uid = requireUserId(userId)
+            if (uid !in room.memberUids) return@runCatching
+            db.collection("connect_rooms").document(room.id)
+                .collection("typing").document(uid)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to displayName.take(60).ifBlank { "مستخدم ADI" },
+                        "typing" to typing,
+                        "memberUids" to room.memberUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
+    }
+
+    suspend fun deleteMessage(userId: String, roomId: String, messageId: String): Result<Unit> {
+        val path = "connect_rooms/$roomId/messages/$messageId"
+        return try {
+            requireUserId(userId)
+            db.collection("connect_rooms").document(roomId).collection("messages").document(messageId)
+                .delete()
+                .await()
+            runCatching {
+                db.collection("connect_rooms").document(roomId).collection("voice_notes").document(messageId)
+                    .delete()
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Group Management (Admins & Owner) ---
+    suspend fun updateGroupTitle(userId: String, room: ConnectRoom, newTitle: String): Result<Unit> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            val safeTitle = newTitle.trim().take(80)
+            require(safeTitle.isNotEmpty() && room.isAdmin(uid)) { "يتطلب صلاحية مشرف لتعديل اسم المجموعة." }
+            db.collection("connect_rooms").document(room.id)
+                .update(mapOf("title" to safeTitle, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            if (room.inviteCode.length >= 6) {
+                runCatching {
+                    db.collection("connect_invites").document(room.inviteCode)
+                        .update(mapOf("displayTitle" to safeTitle, "updatedAt" to FieldValue.serverTimestamp()))
+                        .await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun regenerateGroupInvite(userId: String, room: ConnectRoom): Result<String> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.isAdmin(uid)) { "يتطلب صلاحية مشرف لتجديد رمز الدعوة." }
+            val newCode = ConnectNotificationHelper.generateInviteCode("GRP")
+            // Deactivate old code if owned by current admin
+            if (room.inviteCode.length >= 6) {
+                runCatching {
+                    db.collection("connect_invites").document(room.inviteCode)
+                        .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                        .await()
+                }
+            }
+            db.collection("connect_invites").document(newCode).set(
+                mapOf(
+                    "inviteCode" to newCode,
+                    "targetType" to ConnectInviteType.GROUP.name,
+                    "targetId" to room.id,
+                    "creatorId" to uid,
+                    "displayTitle" to room.title.take(80).ifBlank { "مجموعة خاصة" },
+                    "photoUrl" to room.photoUrl.take(45_000),
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            db.collection("connect_rooms").document(room.id)
+                .update(mapOf("inviteCode" to newCode, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleMemberAdmin(
+        userId: String,
+        room: ConnectRoom,
+        targetUid: String,
+        makeAdmin: Boolean
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.isAdmin(uid)) { "يتطلب صلاحية مشرف لإدارة الصلاحيات." }
+            require(targetUid != room.ownerId) { "لا يمكن تغيير صلاحيات مؤسس المجموعة." }
+            val updatedAdmins = if (makeAdmin) {
+                (room.adminUids + targetUid).distinct()
+            } else {
+                room.adminUids.filter { it != targetUid || it == room.ownerId }
+            }
+            db.collection("connect_rooms").document(room.id)
+                .update(mapOf("adminUids" to updatedAdmins, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeMember(userId: String, room: ConnectRoom, targetUid: String): Result<Unit> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.isAdmin(uid)) { "يتطلب صلاحية مشرف لإزالة عضو." }
+            require(targetUid != room.ownerId) { "لا يمكن إزالة مؤسس المجموعة." }
+            val updatedMembers = room.memberUids.filter { it != targetUid }
+            val updatedAdmins = room.adminUids.filter { it != targetUid || it == room.ownerId }
+            val updatedProfiles = room.memberProfiles.filterKeys { it != targetUid }
+            db.collection("connect_rooms").document(room.id)
+                .update(
+                    mapOf(
+                        "memberUids" to updatedMembers,
+                        "adminUids" to updatedAdmins,
+                        "memberProfiles" to updatedProfiles,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveGroup(userId: String, room: ConnectRoom): Result<Unit> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(!room.isOwner(uid)) { "بصفتك مؤسس المجموعة، يمكنك حذف المجموعة بدلاً من المغادرة." }
+            val updatedMembers = room.memberUids.filter { it != uid }
+            val updatedAdmins = room.adminUids.filter { it != uid }
+            val updatedProfiles = room.memberProfiles.filterKeys { it != uid }
+            db.collection("connect_rooms").document(room.id)
+                .update(
+                    mapOf(
+                        "memberUids" to updatedMembers,
+                        "adminUids" to updatedAdmins,
+                        "memberProfiles" to updatedProfiles,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRoom(userId: String, room: ConnectRoom): Result<Unit> {
+        val path = "connect_rooms/${room.id}"
+        return try {
+            val uid = requireUserId(userId)
+            val isDirect = ConnectRoomType.fromRaw(room.roomType) == ConnectRoomType.DIRECT
+            require(isDirect && uid in room.memberUids || room.isOwner(uid)) {
+                "فقط مؤسس المجموعة يمكنه حذف المجموعة بالكامل."
+            }
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            // Best-effort cleanup of own/admin-deletable messages
+            runCatching {
+                val msgs = roomRef.collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .limit(100)
+                    .get()
+                    .await()
+                val batch = db.batch()
+                msgs.documents.forEach { batch.delete(it.reference) }
+                if (!msgs.isEmpty) batch.commit().await()
+            }
+            if (!isDirect && room.inviteCode.length >= 6) {
+                runCatching {
+                    db.collection("connect_invites").document(room.inviteCode)
+                        .delete()
+                        .await()
+                }
+            }
+            roomRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Blocking & Reporting ---
+    suspend fun blockUser(
+        userId: String,
+        targetUid: String,
+        displayName: String,
+        photoUrl: String,
+        reason: String
+    ): Result<Unit> {
+        val path = "users/$userId/blocked_users/$targetUid"
+        return try {
+            val uid = requireUserId(userId)
+            require(targetUid.isNotBlank() && targetUid != uid) { "لا يمكنك حظر نفسك." }
+            val safeName = displayName.trim().ifBlank { "مستخدم ADI" }.take(60)
+            val batch = db.batch()
+            batch.set(
+                db.collection("users").document(uid).collection("blocked_users").document(targetUid),
+                mapOf(
+                    "userId" to uid,
+                    "blockedUid" to targetUid,
+                    "displayName" to safeName,
+                    "photoUrl" to photoUrl.trim().take(1000),
+                    "reason" to reason.trim().take(200),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("connect_blocks").document("${uid}__${targetUid}"),
+                mapOf(
+                    "blockerId" to uid,
+                    "blockedId" to targetUid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unblockUser(userId: String, targetUid: String): Result<Unit> {
+        val path = "users/$userId/blocked_users/$targetUid"
+        return try {
+            val uid = requireUserId(userId)
+            val batch = db.batch()
+            batch.delete(db.collection("users").document(uid).collection("blocked_users").document(targetUid))
+            batch.delete(db.collection("connect_blocks").document("${uid}__${targetUid}"))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportMessage(
+        userId: String,
+        roomId: String,
+        reportedUserId: String,
+        messageId: String,
+        messagePreview: String,
+        reason: ReportReason,
+        details: String
+    ): Result<Unit> {
+        var path = "connect_reports"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = db.collection("connect_reports").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "reporterId" to uid,
+                    "reportedUserId" to reportedUserId.take(128),
+                    "roomId" to roomId.take(260),
+                    "messageId" to messageId.take(128),
+                    "messagePreview" to messagePreview.trim().take(500),
+                    "reason" to reason.name,
+                    "details" to details.trim().take(500),
+                    "status" to "OPEN",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,10 +14,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -43,21 +48,29 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.ConnectLocalStore
+import com.example.core.ConnectNotificationHelper
 import com.example.core.adiSignOut
 import com.example.core.configureAppCheck
 import com.example.data.AdiModule
 import com.example.data.AdiRepository
+import com.example.data.ConnectRepository
+import com.example.data.ConnectSocialRepository
 import com.example.data.ThemeAccent
 import com.example.data.UiState
 import com.example.data.VaultCategory
 import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.adiDockItems
+import com.example.ui.screens.AdiConnectScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreativeLabScreen
 import com.example.ui.screens.DashboardScreen
@@ -69,6 +82,7 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SystemSettingsScreen
 import com.example.ui.screens.UserProfileScreen
 import com.example.ui.theme.AdiOsTheme
+import com.example.viewmodel.AdiConnectViewModel
 import com.example.viewmodel.AdiOsViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -76,24 +90,70 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenRoomId = mutableStateOf<String?>(null)
+    private val pendingInviteCode = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Step 1: Configure App Check with launch intent before UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
+        ConnectNotificationHelper.ensureChannel(this)
+        handleIncomingIntent(intent)
 
         enableEdgeToEdge()
 
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                AdiOsRoot()
+                AdiOsRoot(
+                    pendingOpenRoomId = pendingOpenRoomId.value,
+                    pendingInviteCode = pendingInviteCode.value,
+                    onConsumeOpenRoom = { pendingOpenRoomId.value = null },
+                    onConsumeInviteCode = { pendingInviteCode.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val roomId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID)
+        if (!roomId.isNullOrBlank()) {
+            pendingOpenRoomId.value = roomId
+        }
+        val dataUri = intent.data
+        val isUserQr = dataUri != null &&
+            dataUri.scheme.equals("adiconnect", ignoreCase = true) &&
+            dataUri.host.equals("user", ignoreCase = true)
+        if (isUserQr) {
+            pendingInviteCode.value = dataUri.toString()
+            return
+        }
+        val extraInvite = intent.getStringExtra(ConnectNotificationHelper.EXTRA_INVITE_CODE)
+        val uriInvite = dataUri?.takeIf {
+            it.scheme.equals("adiconnect", ignoreCase = true) &&
+                it.host.equals("invite", ignoreCase = true)
+        }?.toString()
+        val parsedCode = ConnectNotificationHelper.extractInviteCode(extraInvite ?: uriInvite)
+        if (parsedCode.isNotBlank()) {
+            pendingInviteCode.value = parsedCode
         }
     }
 }
 
 @Composable
-private fun AdiOsRoot() {
+private fun AdiOsRoot(
+    pendingOpenRoomId: String?,
+    pendingInviteCode: String?,
+    onConsumeOpenRoom: () -> Unit,
+    onConsumeInviteCode: () -> Unit
+) {
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -121,7 +181,11 @@ private fun AdiOsRoot() {
                     userId = user.uid,
                     displayName = user.displayName ?: "مستكشف ADI",
                     email = user.email,
-                    photoUrl = user.photoUrl?.toString()
+                    photoUrl = user.photoUrl?.toString(),
+                    pendingOpenRoomId = pendingOpenRoomId,
+                    pendingInviteCode = pendingInviteCode,
+                    onConsumeOpenRoom = onConsumeOpenRoom,
+                    onConsumeInviteCode = onConsumeInviteCode
                 )
             }
         }
@@ -133,7 +197,11 @@ private fun AdiAuthenticatedShell(
     userId: String,
     displayName: String,
     email: String?,
-    photoUrl: String?
+    photoUrl: String?,
+    pendingOpenRoomId: String?,
+    pendingInviteCode: String?,
+    onConsumeOpenRoom: () -> Unit,
+    onConsumeInviteCode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,6 +226,28 @@ private fun AdiAuthenticatedShell(
         }
     )
 
+    val connectVm: AdiConnectViewModel = viewModel(
+        key = "connect_$userId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                AdiConnectViewModel(
+                    appContext = app.applicationContext,
+                    connectRepo = ConnectRepository(db),
+                    socialRepo = ConnectSocialRepository(db),
+                    localStore = ConnectLocalStore(app.applicationContext),
+                    adiRepo = AdiRepository(db),
+                    soundEngine = vm.soundEngine,
+                    currentUserId = userId,
+                    defaultDisplayName = displayName,
+                    defaultPhotoUrl = photoUrl.orEmpty()
+                )
+            }
+        }
+    )
+
     val profileState by vm.profileState.collectAsStateWithLifecycle()
     val tasksState by vm.tasksState.collectAsStateWithLifecycle()
     val vaultState by vm.vaultState.collectAsStateWithLifecycle()
@@ -170,6 +260,24 @@ private fun AdiAuthenticatedShell(
     val activeAmbient by vm.activeAmbient.collectAsStateWithLifecycle()
     val timerState by vm.focusTimer.collectAsStateWithLifecycle()
 
+    val connectProfile by connectVm.myProfile.collectAsStateWithLifecycle()
+    val connectRoomsState by connectVm.roomsState.collectAsStateWithLifecycle()
+    val connectPublicRoomsState by connectVm.publicRoomsState.collectAsStateWithLifecycle()
+    val connectFriendsState by connectVm.friendsState.collectAsStateWithLifecycle()
+    val connectFriendRequestsState by connectVm.friendRequestsState.collectAsStateWithLifecycle()
+    val connectSelectedRoomId by connectVm.selectedRoomId.collectAsStateWithLifecycle()
+    val connectMessagesState by connectVm.messagesState.collectAsStateWithLifecycle()
+    val connectTypingUsers by connectVm.typingUsers.collectAsStateWithLifecycle()
+    val connectBlockedState by connectVm.blockedUsersState.collectAsStateWithLifecycle()
+    val connectUnreadRoomIds by connectVm.unreadRoomIds.collectAsStateWithLifecycle()
+    val connectMutedRoomIds by connectVm.mutedRoomIds.collectAsStateWithLifecycle()
+    val connectThemeVersion by connectVm.roomThemeVersion.collectAsStateWithLifecycle()
+    val connectSearchResult by connectVm.searchResult.collectAsStateWithLifecycle()
+    val connectSearching by connectVm.searching.collectAsStateWithLifecycle()
+    val connectSearchError by connectVm.searchError.collectAsStateWithLifecycle()
+    val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
+    val connectBusy by connectVm.busy.collectAsStateWithLifecycle()
+
     val profile = (profileState as? UiState.Success)?.data
     val tasks = (tasksState as? UiState.Success)?.data.orEmpty()
     val vaultItems = (vaultState as? UiState.Success)?.data.orEmpty()
@@ -177,6 +285,10 @@ private fun AdiAuthenticatedShell(
     val mediaItems = (mediaItemsState as? UiState.Success)?.data.orEmpty()
     val secretLogs = (secretLogsState as? UiState.Success)?.data.orEmpty()
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val connectRooms = (connectRoomsState as? UiState.Success)?.data.orEmpty()
+    val connectFriends = (connectFriendsState as? UiState.Success)?.data.orEmpty()
+    val connectFriendRequests = (connectFriendRequestsState as? UiState.Success)?.data.orEmpty()
+    val connectBlockedUsers = (connectBlockedState as? UiState.Success)?.data.orEmpty()
 
     val activeAccent = ThemeAccent.fromRaw(profile?.themeAccent)
     val motionReduced = profile?.motionReduced ?: false
@@ -184,8 +296,52 @@ private fun AdiAuthenticatedShell(
     var currentModule by remember { mutableStateOf(AdiModule.DASHBOARD) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    LaunchedEffect(profile?.displayName, profile?.codename, photoUrl) {
+        val syncedName = profile?.displayName?.takeIf { it.isNotBlank() } ?: displayName
+        val syncedCode = profile?.codename?.takeIf { it.isNotBlank() } ?: "ADI-${userId.take(5).uppercase()}"
+        connectVm.syncProfileIdentity(syncedName, syncedCode, photoUrl.orEmpty())
+    }
+
+    LaunchedEffect(pendingOpenRoomId) {
+        if (!pendingOpenRoomId.isNullOrBlank()) {
+            currentModule = AdiModule.CONNECT
+            connectVm.openRoom(pendingOpenRoomId)
+            onConsumeOpenRoom()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, connectVm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> connectVm.setPresence(true)
+                Lifecycle.Event.ON_STOP -> connectVm.setPresence(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(pendingInviteCode) {
+        if (!pendingInviteCode.isNullOrBlank()) {
+            currentModule = AdiModule.CONNECT
+            connectVm.closeRoom()
+            if (pendingInviteCode.startsWith("adiconnect://user/", ignoreCase = true)) {
+                connectVm.handleQrPayload(pendingInviteCode)
+                onConsumeInviteCode()
+            }
+        }
+    }
+
     LaunchedEffect(vm) {
         vm.messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(connectVm) {
+        connectVm.feedback.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
@@ -206,23 +362,38 @@ private fun AdiAuthenticatedShell(
         AdiAmbientBackground(motionReduced = motionReduced) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 840.dp
+                val isConnectFullScreen = currentModule == AdiModule.CONNECT
 
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (isWide) {
+                    if (isWide && !isConnectFullScreen) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
                             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
                         ) {
                             adiDockItems.forEach { item ->
                                 val selected = currentModule == item.module
+                                val showBadge = item.module == AdiModule.CONNECT && connectUnreadRoomIds.isNotEmpty()
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { selectModule(item.module) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.iconSelected else item.iconUnselected,
-                                            contentDescription = item.label
-                                        )
+                                        BadgedBox(
+                                            badge = {
+                                                if (showBadge) {
+                                                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                                        Text(
+                                                            text = if (connectUnreadRoomIds.size > 9) "9+" else "${connectUnreadRoomIds.size}",
+                                                            color = MaterialTheme.colorScheme.onPrimary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) item.iconSelected else item.iconUnselected,
+                                                contentDescription = item.label
+                                            )
+                                        }
                                     },
                                     label = { Text(item.label) }
                                 )
@@ -232,11 +403,17 @@ private fun AdiAuthenticatedShell(
 
                     Scaffold(
                         containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets.safeDrawing,
+                        contentWindowInsets = if (isConnectFullScreen) {
+                            WindowInsets.safeDrawing.exclude(WindowInsets.ime)
+                        } else {
+                            WindowInsets.safeDrawing
+                        },
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
-                                modifier = Modifier.padding(bottom = if (isWide) 12.dp else 82.dp)
+                                modifier = Modifier.padding(
+                                    bottom = if (isWide || (isConnectFullScreen && connectSelectedRoomId == null)) 12.dp else 82.dp
+                                )
                             )
                         }
                     ) { innerPadding ->
@@ -262,6 +439,8 @@ private fun AdiAuthenticatedShell(
                                         creativeEntries = creativeEntries,
                                         mediaCount = mediaItems.size,
                                         secretLogCount = secretLogs.size,
+                                        connectRoomCount = connectRooms.size,
+                                        connectUnreadCount = connectUnreadRoomIds.size,
                                         notifications = notifications,
                                         timerState = timerState,
                                         activeAmbient = activeAmbient,
@@ -355,13 +534,87 @@ private fun AdiAuthenticatedShell(
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
+                                    AdiModule.CONNECT -> AdiConnectScreen(
+                                        myProfile = connectProfile,
+                                        currentUserId = userId,
+                                        roomsState = connectRoomsState,
+                                        publicRoomsState = connectPublicRoomsState,
+                                        friends = connectFriends,
+                                        friendRequests = connectFriendRequests,
+                                        selectedRoomId = connectSelectedRoomId,
+                                        messagesState = connectMessagesState,
+                                        typingUsers = connectTypingUsers,
+                                        blockedUsers = connectBlockedUsers,
+                                        unreadRoomIds = connectUnreadRoomIds,
+                                        mutedRoomIds = connectMutedRoomIds,
+                                        roomThemeVersion = connectThemeVersion,
+                                        getRoomTheme = connectVm::getRoomTheme,
+                                        searchResult = connectSearchResult,
+                                        searching = connectSearching,
+                                        searchError = connectSearchError,
+                                        pendingInviteCode = pendingInviteCode,
+                                        busy = connectBusy,
+                                        voiceRecorder = connectVm.voiceRecorder,
+                                        voicePlayer = connectVm.voicePlayer,
+                                        voicePlaybackState = connectVoicePlayback,
+                                        onConsumePendingInvite = onConsumeInviteCode,
+                                        onOpenRoom = connectVm::openRoom,
+                                        onCloseRoom = connectVm::closeRoom,
+                                        onRedeemInvite = { code, onDone ->
+                                            connectVm.redeemInvite(code) { onDone() }
+                                        },
+                                        onCreateGroupOrPublic = { title, photo, isPublic, onDone ->
+                                            connectVm.createGroupOrPublicRoom(title, photo, isPublic) { onDone() }
+                                        },
+                                        onJoinPublicRoom = connectVm::joinPublicRoom,
+                                        onAddFriendToGroup = connectVm::addFriendToGroup,
+                                        onUpdateGroupPhoto = connectVm::updateGroupPhoto,
+                                        onUpdateProfile = { name, username, bio, status, photo, onDone ->
+                                            connectVm.updateProfileDetails(name, username, bio, status, photo, onDone)
+                                        },
+                                        onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
+                                        onSearchUsername = connectVm::searchUsername,
+                                        onHandleQrPayload = connectVm::handleQrPayload,
+                                        onSendFriendRequest = connectVm::sendFriendRequest,
+                                        onAcceptFriendRequest = connectVm::acceptFriendRequest,
+                                        onDeclineOrCancelRequest = connectVm::declineOrCancelFriendRequest,
+                                        onRemoveFriend = connectVm::removeFriend,
+                                        onOpenChatWithFriend = connectVm::openChatWithFriend,
+                                        onSendMessage = connectVm::sendMessage,
+                                        onSendSticker = connectVm::sendSticker,
+                                        onSendVoiceClip = connectVm::sendVoiceClip,
+                                        onTogglePlayVoice = connectVm::togglePlayVoiceMessage,
+                                        onEditMessage = connectVm::editMessage,
+                                        onPinMessage = connectVm::pinMessage,
+                                        onUnpinMessage = connectVm::unpinMessage,
+                                        onDeleteMessage = connectVm::deleteMessage,
+                                        onTypingChanged = connectVm::updateTyping,
+                                        onToggleMute = connectVm::toggleRoomMute,
+                                        onSaveWallpaper = connectVm::saveRoomWallpaper,
+                                        onUpdateWallpaperDim = connectVm::updateRoomDimOnly,
+                                        onResetWallpaper = connectVm::clearRoomWallpaper,
+                                        onReportMessage = connectVm::reportMessage,
+                                        onBlockUser = connectVm::blockUser,
+                                        onUnblockUser = connectVm::unblockUser,
+                                        onUpdateGroupTitle = connectVm::updateGroupTitle,
+                                        onRegenerateInvite = connectVm::regenerateGroupInvite,
+                                        onToggleAdmin = connectVm::toggleAdmin,
+                                        onRemoveMember = connectVm::removeMember,
+                                        onLeaveGroup = connectVm::leaveGroup,
+                                        onDeleteRoom = connectVm::deleteRoom,
+                                        onBack = {
+                                            connectVm.closeRoom()
+                                            selectModule(AdiModule.DASHBOARD)
+                                        }
+                                    )
                                 }
                             }
 
-                            if (!isWide) {
+                            if (!isWide && !isConnectFullScreen) {
                                 AdiBottomDock(
                                     currentModule = currentModule,
                                     onSelect = selectModule,
+                                    connectUnreadCount = connectUnreadRoomIds.size,
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
