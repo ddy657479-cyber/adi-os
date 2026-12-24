@@ -29,14 +29,14 @@ jobs:
 
       - name: Configure Android SDK (API 37)
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
-            echo "Android SDK root not found in environment!"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found ($SDK_ROOT)."
             exit 1
           fi
-          echo "Using SDK_ROOT=$SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Using SDK_ROOT=$SDK_ROOT"
 
           SDKMANAGER=""
           if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -48,18 +48,30 @@ jobs:
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" \
+              || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" \
+              || true
           else
-            echo "::warning::sdkmanager not found; relying on pre-installed SDK packages."
+            echo "::warning::sdkmanager not found; using pre-installed SDK packages."
           fi
 
-      - name: Prepare debug keystore
+          ls -la "$SDK_ROOT/platforms" || true
+          ls -la "$SDK_ROOT/build-tools" || true
+
+      - name: Prepare and verify debug keystore
         run: |
+          KEYSTORE_OK=0
           if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64"
-          else
-            echo "::warning::debug.keystore.base64 is missing! Generating a temporary keystore — Google Sign-In will fail with SHA-1 mismatch unless this SHA-1 is registered in Firebase."
+            if tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null; then
+              if keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                KEYSTORE_OK=1
+                echo "Restored and verified debug.keystore from debug.keystore.base64"
+              fi
+            fi
+          fi
+          if [ "$KEYSTORE_OK" -ne 1 ]; then
+            rm -f debug.keystore
+            echo "::warning::debug.keystore.base64 missing or invalid — generating temporary debug.keystore (Google Sign-In requires SHA-1 match in Firebase)."
             keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
@@ -72,33 +84,56 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
-      - name: Ensure .env and verify project files
+      - name: Verify project structure and .env
         run: |
-          ls -la
           if [ ! -f settings.gradle.kts ] || [ ! -f app/build.gradle.kts ]; then
-            echo "::error::Android project root files (settings.gradle.kts or app/build.gradle.kts) are missing."
+            ls -la
+            echo "::error::Missing settings.gradle.kts or app/build.gradle.kts at repository root."
             exit 1
           fi
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing; build continues with WARN strategy."
+            echo "::warning::app/google-services.json is missing — Firebase sign-in/database will be inactive in this APK."
           fi
 
-      - name: Run Unit Tests & Build Debug APK
+      - name: Build Debug APK
+        id: build_apk
         run: |
+          set -o pipefail
+          BUILD_CMD="gradle"
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
-          else
-            echo "gradlew not found — using pre-configured Gradle 9.3.1"
-            gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+            if ./gradlew --version >/dev/null 2>&1; then
+              BUILD_CMD="./gradlew"
+            fi
+          fi
+          echo "Using build command: $BUILD_CMD"
+          echo "BUILD_CMD=$BUILD_CMD" >> "$GITHUB_ENV"
+
+          if ! $BUILD_CMD :app:assembleDebug --no-daemon --no-configuration-cache 2>&1 | tee /tmp/apk-build.log; then
+            REASON=$(grep -m 1 -E "e: file:|What went wrong:|FAILURE:|Caused by:" /tmp/apk-build.log || tail -n 5 /tmp/apk-build.log | tr '\n' ' ')
+            echo "::error title=APK Build Failed::${REASON}"
+            grep -A 12 -E "FAILURE:|What went wrong:|e: file:|Caused by:" /tmp/apk-build.log | head -n 45 || true
+            exit 1
           fi
 
       - name: Upload Debug APK
+        if: steps.build_apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: ADI-OS-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Run Unit Tests
+        if: steps.build_apk.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! $BUILD_CMD :app:testDebugUnitTest --no-daemon --no-configuration-cache 2>&1 | tee /tmp/unit-test.log; then
+            REASON=$(grep -m 1 -E "FAILED|FAILURE:|What went wrong:|Caused by:" /tmp/unit-test.log || tail -n 5 /tmp/unit-test.log | tr '\n' ' ')
+            echo "::error title=Unit Tests Failed::${REASON}"
+            grep -A 12 -E "FAILED|FAILURE:|What went wrong:|Caused by:" /tmp/unit-test.log | head -n 45 || true
+            exit 1
+          fi
