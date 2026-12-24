@@ -84,7 +84,9 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
-      - name: Verify project structure and .env
+      - name: Verify project structure, .env, and Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f settings.gradle.kts ] || [ ! -f app/build.gradle.kts ]; then
             ls -la
@@ -94,9 +96,27 @@ jobs:
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing — Firebase sign-in/database will be inactive in this APK."
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON"
           fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error title=Missing google-services.json::app/google-services.json is missing! The Google Services Gradle plugin needs it to generate R.string.default_web_client_id (used in AdiAuthManager.kt). Upload app/google-services.json to the repository or set the GOOGLE_SERVICES_JSON GitHub Secret."
+            exit 1
+          fi
+          python3 -c "
+          import json, sys
+          data = json.load(open('app/google-services.json'))
+          clients = [c for c in data.get('client', []) if c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.aistudio.adios.vxkrqm']
+          if not clients:
+              print('::error::app/google-services.json does not contain package com.aistudio.adios.vxkrqm')
+              sys.exit(1)
+          web_clients = [o for o in clients[0].get('oauth_client', []) if o.get('client_type') == 3 and o.get('client_id')]
+          if not web_clients:
+              print('::error::app/google-services.json is missing oauth_client with client_type 3 (Web Client ID needed for default_web_client_id).')
+              sys.exit(1)
+          print('Verified Firebase google-services.json and Web Client ID (client_type 3).')
+          "
 
       - name: Build Debug APK
         id: build_apk
