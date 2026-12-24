@@ -54,10 +54,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.attemptAutoSignIn
+import com.example.core.getAppSigningSha1
 import com.example.core.onGoogleSignInClicked
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
@@ -236,8 +242,10 @@ fun AuthScreen(
                 }
 
                 if (errorMessage != null) {
+                    val clipboard = LocalClipboardManager.current
+                    val runtimeSha1 = remember(context) { getAppSigningSha1(context) }
                     Spacer(modifier = Modifier.height(14.dp))
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
@@ -249,6 +257,27 @@ fun AuthScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
+                        if (!runtimeSha1.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(runtimeSha1))
+                                    Toast.makeText(context, "تم نسخ SHA-1", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "نسخ SHA-1",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "نسخ بصمة SHA-1 لإضافتها في Firebase",
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
                     }
                 }
 

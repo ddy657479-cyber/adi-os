@@ -3,7 +3,10 @@ package com.example.core
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -31,6 +34,33 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String? = try {
+    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES
+        )
+    } else {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNATURES
+        )
+    }
+    val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+    } else {
+        pkgInfo.signatures?.firstOrNull()?.toByteArray()
+    }
+    certBytes?.let { bytes ->
+        MessageDigest.getInstance("SHA-1")
+            .digest(bytes)
+            .joinToString(":") { "%02X".format(it) }
+    }
+} catch (_: Exception) {
+    null
 }
 
 fun attemptAutoSignIn(
@@ -120,22 +150,27 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             val rawMsg = e.errorMessage?.toString().orEmpty().ifBlank { e.message.orEmpty() }
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: $rawMsg", e)
-            val looksLikeConfigError = rawMsg.contains("28444") ||
-                rawMsg.contains("Developer", ignoreCase = true) ||
-                rawMsg.contains("SHA", ignoreCase = true) ||
-                rawMsg.contains("client", ignoreCase = true) ||
-                rawMsg.contains("reauth", ignoreCase = true) ||
-                rawMsg.contains("10:") ||
-                rawMsg.contains("16:") ||
-                rawMsg.contains("mismatch", ignoreCase = true) ||
-                rawMsg.contains("network", ignoreCase = true)
-            if (looksLikeConfigError) {
-                onAuthError("رفضت خدمات Google التحقق من الحساب. غالباً بسبب عدم تطابق بصمة SHA-1 لنسخة التطبيق مع Firebase. التفاصيل: $rawMsg")
-            } else if (rawMsg.isNotBlank()) {
-                onAuthCancelled("لم يكتمل تسجيل الدخول ($rawMsg). إذا ظهر هذا بعد اختيار الحساب فتأكد من توقيع APK بمفتاح debug.keystore المسجل في Firebase.")
-            } else {
-                onAuthCancelled("لم يكتمل تسجيل الدخول. إذا أُغلقت النافذة مباشرة بعد اختيار الحساب فتأكد من تطابق بصمة SHA-1 مع Firebase.")
+            val sha1 = getAppSigningSha1(context)
+            val registeredSha1 = "F9:BF:7A:48:F4:64:A1:6F:40:A8:81:1F:BA:7C:F0:85:D3:43:59:9A"
+            val sha1Mismatch = sha1 != null && !sha1.equals(registeredSha1, ignoreCase = true)
+            Log.w("Auth", "Google Sign-In cancelled/dismissed: $rawMsg (sha1=$sha1 mismatch=$sha1Mismatch)", e)
+            when {
+                sha1Mismatch -> {
+                    onAuthError("مفتاح توقيع هذا الـ APK غير مسجّل في Firebase.\nبصمة هذه النسخة:\n$sha1")
+                }
+                rawMsg.contains("28444") || rawMsg.contains("Developer", ignoreCase = true) ||
+                    rawMsg.contains("SHA", ignoreCase = true) || rawMsg.contains("10:") -> {
+                    onAuthError("رفضت Google التحقق من التطبيق ($rawMsg).\nSHA-1: ${sha1 ?: "غير متاح"}")
+                }
+                else -> {
+                    val hint = buildString {
+                        append("لم يكتمل تسجيل الدخول")
+                        if (rawMsg.isNotBlank()) append(" ($rawMsg)")
+                        append(".")
+                        if (sha1 != null) append("\nSHA-1: $sha1")
+                    }
+                    onAuthCancelled(hint)
+                }
             }
         } catch (e: NoCredentialException) {
             Log.w("Auth", "No Google credentials available: ${e.message}", e)
