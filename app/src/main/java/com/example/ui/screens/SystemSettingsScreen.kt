@@ -24,18 +24,24 @@ import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
@@ -59,6 +65,7 @@ fun SystemSettingsScreen(
     onSelectAccent: (ThemeAccent) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
+    onTestSound: () -> Unit,
     onClearNotifications: () -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
@@ -68,6 +75,9 @@ fun SystemSettingsScreen(
     val activeAccent = ThemeAccent.fromRaw(profile?.themeAccent)
     val soundEnabled = profile?.soundEnabled ?: true
     val motionReduced = profile?.motionReduced ?: false
+
+    var confirmClearNotifications by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdiModuleTopBar(
@@ -151,6 +161,17 @@ fun SystemSettingsScreen(
                         testTag = "settings_sound_switch"
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    AdiGlowButton(
+                        text = "اختبار نغمة النظام",
+                        icon = Icons.Default.GraphicEq,
+                        secondaryStyle = true,
+                        enabled = soundEnabled,
+                        onClick = onTestSound,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_test_sound_button")
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     SettingSwitchRow(
                         icon = Icons.Default.Animation,
                         title = "تقليل الحركة المحيطية",
@@ -173,7 +194,8 @@ fun SystemSettingsScreen(
                         Text("الأمان والتكامل السحابي", style = MaterialTheme.typography.titleLarge)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    DiagnosticRow("المزوّد السحابي", "Firebase (Firestore + Auth + AI Logic)")
+                    DiagnosticRow("المزوّد السحابي", "Firebase (متصل ومفعّل)")
+                    DiagnosticRow("حالة Firepass", "غير متاح في هذه البيئة")
                     DiagnosticRow("عزل البيانات", "قواعد مالك الحساب فقط (/users/{uid})")
                     DiagnosticRow("معرّف الجلسة", "${currentUserId.take(8)}••••")
                     DiagnosticRow("قاعدة البيانات", databaseId.take(26) + "…")
@@ -195,21 +217,67 @@ fun SystemSettingsScreen(
                     text = "مسح جميع الإشعارات",
                     icon = Icons.Default.DeleteSweep,
                     secondaryStyle = true,
-                    onClick = onClearNotifications,
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = { confirmClearNotifications = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_clear_notifications_button")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 AdiGlowButton(
                     text = "تسجيل الخروج من الجلسة",
                     icon = Icons.AutoMirrored.Filled.Logout,
                     secondaryStyle = true,
-                    onClick = onSignOut,
+                    onClick = { confirmSignOut = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_sign_out_button")
                 )
             }
         }
+    }
+
+    if (confirmClearNotifications) {
+        AlertDialog(
+            onDismissRequest = { confirmClearNotifications = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("تأكيد مسح الإشعارات") },
+            text = { Text("هل تريد حذف جميع الإشعارات المحفوظة في مركز الإشعارات؟ لا يمكن التراجع عن هذا الإجراء.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearNotifications = false
+                        onClearNotifications()
+                    }
+                ) {
+                    Text("مسح الكل", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearNotifications = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("تسجيل الخروج") },
+            text = { Text("سيتم إنهاء جلستك الحالية وإيقاف الصوتيات المحيطية. ستبقى جميع بياناتك محفوظة بأمان في حسابك.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        onSignOut()
+                    }
+                ) {
+                    Text("تسجيل الخروج", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 

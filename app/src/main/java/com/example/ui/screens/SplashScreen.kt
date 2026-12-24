@@ -75,6 +75,12 @@ fun SplashScreen(
         animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
         label = "splash_pulse_val"
     )
+    val orbit by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Restart),
+        label = "splash_orbit_val"
+    )
 
     LaunchedEffect(Unit) {
         started = true
@@ -120,9 +126,9 @@ fun SplashScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Black.copy(alpha = 0.58f),
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+                            Color.Black.copy(alpha = 0.30f),
+                            Color.Black.copy(alpha = 0.56f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
                         )
                     )
                 )
@@ -137,7 +143,7 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AdiHexLogo(size = 118.dp, pulseProgress = pulse)
+            AdiHexLogo(size = 132.dp, pulseProgress = pulse, orbitAngle = orbit)
             Spacer(modifier = Modifier.height(24.dp))
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
@@ -171,6 +177,12 @@ fun SplashScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (progress >= 0.5f) {
+                Spacer(modifier = Modifier.height(20.dp))
+                androidx.compose.material3.TextButton(onClick = onFinished) {
+                    Text("دخول سريع", color = MaterialTheme.colorScheme.tertiary)
+                }
+            }
         }
     }
 }

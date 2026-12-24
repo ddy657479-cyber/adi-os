@@ -2,15 +2,20 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Science
@@ -51,9 +57,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,6 +81,23 @@ import com.example.data.AdiModule
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+private data class StarSeed(val x: Float, val y: Float, val r: Float, val alpha: Float, val speed: Float, val secondary: Boolean)
+
+private val ambientStars = listOf(
+    StarSeed(0.12f, 0.14f, 2.2f, 0.45f, 0.7f, false),
+    StarSeed(0.28f, 0.32f, 1.4f, 0.30f, 1.1f, true),
+    StarSeed(0.45f, 0.19f, 1.8f, 0.38f, 0.9f, false),
+    StarSeed(0.66f, 0.11f, 2.4f, 0.42f, 0.6f, true),
+    StarSeed(0.84f, 0.27f, 1.6f, 0.35f, 1.3f, false),
+    StarSeed(0.18f, 0.56f, 1.5f, 0.28f, 0.8f, true),
+    StarSeed(0.75f, 0.48f, 2.0f, 0.36f, 1.0f, false),
+    StarSeed(0.35f, 0.74f, 1.7f, 0.30f, 0.75f, false),
+    StarSeed(0.58f, 0.66f, 2.3f, 0.40f, 1.2f, true),
+    StarSeed(0.91f, 0.79f, 1.6f, 0.33f, 0.85f, false),
+    StarSeed(0.08f, 0.88f, 2.1f, 0.36f, 1.05f, true),
+    StarSeed(0.49f, 0.91f, 1.5f, 0.26f, 0.95f, false)
+)
 
 @Composable
 fun AdiAmbientBackground(
@@ -112,28 +137,42 @@ fun AdiAmbientBackground(
             // Top emerald nebula
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(primary.copy(alpha = 0.20f), Color.Transparent),
-                    center = Offset(w * (0.20f + 0.14f * phase), h * 0.08f),
-                    radius = w * 0.85f
+                    colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(w * (0.18f + 0.16f * phase), h * 0.07f),
+                    radius = w * 0.88f
                 ),
-                radius = w * 0.85f,
-                center = Offset(w * (0.20f + 0.14f * phase), h * 0.08f)
+                radius = w * 0.88f,
+                center = Offset(w * (0.18f + 0.16f * phase), h * 0.07f)
+            )
+
+            // Diagonal aurora sheen
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        primary.copy(alpha = 0.045f),
+                        secondary.copy(alpha = 0.04f),
+                        Color.Transparent
+                    ),
+                    start = Offset(0f, h * (0.15f + 0.2f * phase)),
+                    end = Offset(w, h * (0.65f - 0.15f * phase))
+                )
             )
 
             // Bottom subtle violet haze
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(secondary.copy(alpha = 0.15f), Color.Transparent),
-                    center = Offset(w * (0.85f - 0.18f * phase), h * 0.86f),
-                    radius = w * 0.78f
+                    colors = listOf(secondary.copy(alpha = 0.17f), Color.Transparent),
+                    center = Offset(w * (0.86f - 0.20f * phase), h * 0.86f),
+                    radius = w * 0.82f
                 ),
-                radius = w * 0.78f,
-                center = Offset(w * (0.85f - 0.18f * phase), h * 0.86f)
+                radius = w * 0.82f,
+                center = Offset(w * (0.86f - 0.20f * phase), h * 0.86f)
             )
 
-            // Subtle precision grid lines
+            // Precision glass grid
             val step = 72.dp.toPx()
-            val gridColor = primary.copy(alpha = 0.032f)
+            val gridColor = primary.copy(alpha = 0.030f)
             var x = 0f
             while (x < w) {
                 drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
@@ -144,6 +183,19 @@ fun AdiAmbientBackground(
                 drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
                 y += step
             }
+
+            // Drifting ambient starlight particles
+            ambientStars.forEach { star ->
+                val drift = sin((phase * 2.0 * PI * star.speed)).toFloat()
+                val px = (star.x + drift * 0.018f) * w
+                val py = (star.y - phase * 0.03f * star.speed) * h
+                val twinkle = 0.55f + 0.45f * cos(phase * 2.0 * PI * star.speed).toFloat()
+                drawCircle(
+                    color = (if (star.secondary) secondary else primary).copy(alpha = star.alpha * twinkle),
+                    radius = star.r.dp.toPx(),
+                    center = Offset(px, (py + h) % h)
+                )
+            }
         }
         content()
     }
@@ -153,6 +205,7 @@ fun AdiAmbientBackground(
 fun AdiHexLogo(
     size: Dp = 84.dp,
     pulseProgress: Float = 0.5f,
+    orbitAngle: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -162,21 +215,47 @@ fun AdiHexLogo(
     Canvas(modifier = modifier.size(size)) {
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
-        val r = this.size.minDimension * 0.44f
+        val r = this.size.minDimension * 0.42f
 
         // Outer ambient halo
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    primary.copy(alpha = 0.24f + 0.10f * pulseProgress),
-                    secondary.copy(alpha = 0.08f),
+                    primary.copy(alpha = 0.28f + 0.12f * pulseProgress),
+                    secondary.copy(alpha = 0.10f),
                     Color.Transparent
                 ),
                 center = Offset(cx, cy),
-                radius = r * 1.35f
+                radius = r * 1.45f
             ),
-            radius = r * 1.35f,
+            radius = r * 1.45f,
             center = Offset(cx, cy)
+        )
+
+        // Subtle orbital ring
+        val orbitR = r * 1.15f
+        drawCircle(
+            color = primary.copy(alpha = 0.18f),
+            radius = orbitR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.2f)
+        )
+        val dotRad = orbitAngle * (PI / 180.0)
+        drawCircle(
+            color = tertiary.copy(alpha = 0.9f),
+            radius = 3.2f,
+            center = Offset(
+                cx + orbitR * cos(dotRad).toFloat(),
+                cy + orbitR * sin(dotRad).toFloat()
+            )
+        )
+        drawCircle(
+            color = secondary.copy(alpha = 0.8f),
+            radius = 2.6f,
+            center = Offset(
+                cx + orbitR * cos(dotRad + PI).toFloat(),
+                cy + orbitR * sin(dotRad + PI).toFloat()
+            )
         )
 
         // Outer hexagon
@@ -189,10 +268,7 @@ fun AdiHexLogo(
             }
             close()
         }
-        drawPath(
-            path = hexPath,
-            color = primary.copy(alpha = 0.08f)
-        )
+        drawPath(path = hexPath, color = primary.copy(alpha = 0.09f))
         drawPath(
             path = hexPath,
             brush = Brush.linearGradient(
@@ -200,7 +276,7 @@ fun AdiHexLogo(
                 start = Offset(cx - r, cy - r),
                 end = Offset(cx + r, cy + r)
             ),
-            style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+            style = Stroke(width = 3.4f, cap = StrokeCap.Round)
         )
 
         // Inner delta A core
@@ -214,14 +290,13 @@ fun AdiHexLogo(
         drawPath(
             path = deltaPath,
             brush = Brush.verticalGradient(
-                colors = listOf(tertiary, primary.copy(alpha = 0.45f)),
+                colors = listOf(tertiary, primary.copy(alpha = 0.48f)),
                 startY = cy - innerR,
                 endY = cy + innerR
             ),
             style = Stroke(width = 4.2f, cap = StrokeCap.Round)
         )
 
-        // Core dot
         drawCircle(
             color = tertiary,
             radius = r * 0.13f,
@@ -240,26 +315,50 @@ fun AdiGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f)
-    val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+    val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (onClick != null && pressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "adi_card_scale"
+    )
 
     val cardModifier = modifier
+        .scale(scale)
         .clip(shape)
         .background(
             Brush.linearGradient(
-                colors = listOf(surfaceColor, MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f))
+                colors = listOf(
+                    surfaceColor,
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
+                )
             )
         )
         .border(
             BorderStroke(
                 1.dp,
                 Brush.linearGradient(
-                    colors = listOf(accentBorder.copy(alpha = 0.75f), highlight, accentBorder.copy(alpha = 0.35f))
+                    colors = listOf(
+                        accentBorder.copy(alpha = 0.80f),
+                        highlight,
+                        accentBorder.copy(alpha = 0.32f)
+                    )
                 )
             ),
             shape
         )
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(color = accentBorder),
+                    onClick = onClick
+                )
+            } else Modifier
+        )
         .padding(contentPadding)
 
     Column(modifier = cardModifier, content = content)
@@ -282,8 +381,8 @@ fun AdiModuleTopBar(
             onClick = onBack,
             modifier = Modifier
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), CircleShape)
                 .testTag("module_back_button")
         ) {
             Icon(
@@ -347,7 +446,7 @@ fun AdiGlowButton(
             .height(50.dp)
             .border(
                 width = 1.dp,
-                color = if (secondaryStyle) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f),
+                color = if (secondaryStyle) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
                 shape = RoundedCornerShape(16.dp)
             )
     ) {
@@ -382,7 +481,7 @@ fun AdiBadgePill(
         modifier = modifier
             .clip(RoundedCornerShape(50.dp))
             .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.40f), RoundedCornerShape(50.dp))
+            .border(1.dp, color.copy(alpha = 0.42f), RoundedCornerShape(50.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
@@ -395,6 +494,35 @@ fun AdiBadgePill(
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun AdiErrorBanner(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f))
+            .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.ErrorOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer
         )
     }
 }
@@ -421,7 +549,7 @@ fun AdiEmptyState(
                     .size(56.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), CircleShape),
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -472,10 +600,19 @@ fun AdiBottomDock(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
         shape = RoundedCornerShape(26.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        tonalElevation = 8.dp
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                colors = listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
+                )
+            )
+        ),
+        tonalElevation = 10.dp
     ) {
         Row(
             modifier = Modifier

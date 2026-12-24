@@ -7,7 +7,10 @@ enum class CipherAlgorithm(val labelAr: String) {
     BASE64_ENCODE("تشفير Base64"),
     BASE64_DECODE("فك Base64"),
     SHA256("بصمة SHA-256"),
+    HEX_ENCODE("تحويل Hex"),
+    HEX_DECODE("فك Hex"),
     CAESAR("إزاحة قيصر"),
+    ROT13("ROT13"),
     REVERSE("عكس النص")
 }
 
@@ -31,20 +34,38 @@ object AdiCipherEngine {
                     .digest(text.toByteArray(Charsets.UTF_8))
                 digest.joinToString("") { "%02x".format(it) }
             }
-            CipherAlgorithm.CAESAR -> {
-                val s = ((shift % 26) + 26) % 26
-                buildString {
-                    for (ch in text) {
-                        when (ch) {
-                            in 'a'..'z' -> append(('a' + (ch - 'a' + s) % 26))
-                            in 'A'..'Z' -> append(('A' + (ch - 'A' + s) % 26))
-                            in '0'..'9' -> append(('0' + (ch - '0' + shift.coerceAtLeast(0)) % 10))
-                            else -> append(ch)
-                        }
+            CipherAlgorithm.HEX_ENCODE -> {
+                text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+            }
+            CipherAlgorithm.HEX_DECODE -> {
+                try {
+                    val clean = text.replace(" ", "").replace(":", "")
+                    require(clean.length % 2 == 0)
+                    val bytes = ByteArray(clean.length / 2) { i ->
+                        clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
                     }
+                    String(bytes, Charsets.UTF_8)
+                } catch (_: Exception) {
+                    "تنسيق Hex غير صالح."
                 }
             }
+            CipherAlgorithm.CAESAR -> caesarShift(text, shift)
+            CipherAlgorithm.ROT13 -> caesarShift(text, 13)
             CipherAlgorithm.REVERSE -> text.reversed()
+        }
+    }
+
+    private fun caesarShift(text: String, shift: Int): String {
+        val s = ((shift % 26) + 26) % 26
+        return buildString {
+            for (ch in text) {
+                when (ch) {
+                    in 'a'..'z' -> append('a' + (ch - 'a' + s) % 26)
+                    in 'A'..'Z' -> append('A' + (ch - 'A' + s) % 26)
+                    in '0'..'9' -> append('0' + (ch - '0' + shift.coerceAtLeast(0)) % 10)
+                    else -> append(ch)
+                }
+            }
         }
     }
 }

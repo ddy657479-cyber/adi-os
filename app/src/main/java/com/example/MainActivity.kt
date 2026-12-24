@@ -54,6 +54,7 @@ import com.example.data.AdiModule
 import com.example.data.AdiRepository
 import com.example.data.ThemeAccent
 import com.example.data.UiState
+import com.example.data.VaultCategory
 import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.adiDockItems
@@ -256,12 +257,16 @@ private fun AdiAuthenticatedShell(
                                         profile = profile,
                                         displayNameFallback = displayName,
                                         photoUrl = photoUrl,
-                                        activeTaskCount = tasks.count { !it.done },
-                                        vaultCount = vaultItems.size,
-                                        creativeCount = creativeEntries.size,
+                                        tasks = tasks,
+                                        vaultItems = vaultItems,
+                                        creativeEntries = creativeEntries,
                                         mediaCount = mediaItems.size,
                                         secretLogCount = secretLogs.size,
                                         notifications = notifications,
+                                        timerState = timerState,
+                                        activeAmbient = activeAmbient,
+                                        onToggleTimer = vm::toggleFocusTimer,
+                                        onStopAmbient = { activeAmbient?.let(vm::toggleAmbient) },
                                         onOpenModule = selectModule,
                                         onMarkNotificationRead = vm::markNotificationRead,
                                         onMarkAllRead = { vm.markAllNotificationsRead(notifications) },
@@ -271,10 +276,13 @@ private fun AdiAuthenticatedShell(
                                     AdiModule.PERSONAL_SPACE -> PersonalSpaceScreen(
                                         tasks = tasks,
                                         timerState = timerState,
+                                        activeAmbient = activeAmbient,
+                                        onToggleAmbient = vm::toggleAmbient,
                                         onSelectDuration = vm::selectFocusDuration,
                                         onToggleTimer = vm::toggleFocusTimer,
                                         onResetTimer = vm::resetFocusTimer,
                                         onAddTask = vm::addTask,
+                                        onUpdateTask = vm::updateTask,
                                         onToggleTask = vm::toggleTaskDone,
                                         onDeleteTask = vm::deleteTask,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
@@ -291,6 +299,16 @@ private fun AdiAuthenticatedShell(
                                         savedEntries = creativeEntries,
                                         onGenerate = vm::generateCreative,
                                         onSaveEntry = vm::saveCreativeEntry,
+                                        onSaveToVault = { promptText, outputText ->
+                                            vm.saveVaultItem(
+                                                existingId = null,
+                                                title = promptText.take(60).ifBlank { "فكرة إبداعية" },
+                                                category = VaultCategory.NOTE,
+                                                content = outputText,
+                                                tag = "إبداع",
+                                                pinned = false
+                                            )
+                                        },
                                         onDeleteEntry = vm::deleteCreativeEntry,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -299,6 +317,7 @@ private fun AdiAuthenticatedShell(
                                         activeAmbient = activeAmbient,
                                         onToggleAmbient = vm::toggleAmbient,
                                         onAddMedia = vm::addMediaItem,
+                                        onUpdateMedia = vm::updateMediaItem,
                                         onDeleteMedia = vm::deleteMediaItem,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -331,6 +350,7 @@ private fun AdiAuthenticatedShell(
                                         onSelectAccent = vm::setThemeAccent,
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
+                                        onTestSound = vm::playSuccess,
                                         onClearNotifications = { vm.clearAllNotifications(notifications) },
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }

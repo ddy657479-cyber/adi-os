@@ -7,8 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -46,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,9 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.VaultCategory
 import com.example.data.VaultItem
@@ -65,6 +72,7 @@ import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiEmptyState
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiModuleTopBar
+import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @Composable
 fun DigitalVaultScreen(
@@ -81,7 +89,9 @@ fun DigitalVaultScreen(
 
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<VaultCategory?>(null) }
+    var pinnedOnly by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<VaultItem?>(null) }
+    var viewingItem by remember { mutableStateOf<VaultItem?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var prefillUri by remember { mutableStateOf("") }
 
@@ -95,15 +105,16 @@ fun DigitalVaultScreen(
         }
     }
 
-    val filtered = remember(items, query, selectedCategory) {
+    val filtered = remember(items, query, selectedCategory, pinnedOnly) {
         items.filter { item ->
             val catMatch = selectedCategory == null || item.category == selectedCategory?.name
+            val pinMatch = !pinnedOnly || item.pinned
             val q = query.trim().lowercase()
             val textMatch = q.isEmpty() ||
                 item.title.lowercase().contains(q) ||
                 item.content.lowercase().contains(q) ||
                 item.tag.lowercase().contains(q)
-            catMatch && textMatch
+            catMatch && pinMatch && textMatch
         }
     }
 
@@ -118,11 +129,7 @@ fun DigitalVaultScreen(
                         onClick = { docPicker.launch(arrayOf("*/*")) },
                         modifier = Modifier.testTag("vault_attach_file_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AttachFile,
-                            contentDescription = "إرفاق مرجع ملف",
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
+                        Icon(Icons.Default.AttachFile, "إرفاق مرجع ملف", tint = MaterialTheme.colorScheme.secondary)
                     }
                     IconButton(
                         onClick = {
@@ -135,11 +142,7 @@ fun DigitalVaultScreen(
                             .background(MaterialTheme.colorScheme.primary)
                             .testTag("vault_add_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "إضافة عنصر إلى الخزنة",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
+                        Icon(Icons.Default.Add, "إضافة عنصر إلى الخزنة", tint = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }
@@ -167,15 +170,25 @@ fun DigitalVaultScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
-                        selected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
+                        selected = selectedCategory == null && !pinnedOnly,
+                        onClick = {
+                            selectedCategory = null
+                            pinnedOnly = false
+                        },
                         label = { Text("الكل (${items.size})") }
                     )
+                    FilterChip(
+                        selected = pinnedOnly,
+                        onClick = { pinnedOnly = !pinnedOnly },
+                        leadingIcon = { Icon(Icons.Filled.PushPin, null, Modifier.size(16.dp)) },
+                        label = { Text("المثبّتة (${items.count { it.pinned }})") }
+                    )
                     VaultCategory.entries.forEach { cat ->
+                        val count = items.count { it.category == cat.name }
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                            label = { Text(cat.labelAr) }
+                            label = { Text("${cat.labelAr} ($count)") }
                         )
                     }
                 }
@@ -207,6 +220,7 @@ fun DigitalVaultScreen(
 
                     AdiGlassCard(
                         accentBorder = if (item.pinned) MaterialTheme.colorScheme.primary else accent.copy(alpha = 0.4f),
+                        onClick = { viewingItem = item },
                         contentPadding = 14.dp
                     ) {
                         Row(
@@ -228,13 +242,34 @@ fun DigitalVaultScreen(
 
                         if (item.content.isNotBlank()) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = item.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (cat == VaultCategory.SNIPPET) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = item.content,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = item.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         if (item.tag.isNotBlank()) {
@@ -242,23 +277,36 @@ fun DigitalVaultScreen(
                             AdiBadgePill("#${item.tag}", MaterialTheme.colorScheme.secondary)
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            if (cat == VaultCategory.LINK && item.content.startsWith("http")) {
+                            if ((cat == VaultCategory.LINK && item.content.startsWith("http")) ||
+                                (cat == VaultCategory.FILE_REF && item.content.isNotBlank())
+                            ) {
                                 IconButton(
                                     onClick = {
                                         try {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.content.trim())))
                                         } catch (_: Exception) {
-                                            Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "تعذر فتح المرجع.", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = "فتح الرابط", tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Default.OpenInNew, "فتح", tint = MaterialTheme.colorScheme.primary)
                                 }
+                            }
+                            IconButton(
+                                onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "${item.title}\n\n${item.content}")
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "مشاركة العنصر"))
+                                }
+                            ) {
+                                Icon(Icons.Default.Share, "مشاركة", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(
                                 onClick = {
@@ -266,7 +314,7 @@ fun DigitalVaultScreen(
                                     Toast.makeText(context, "تم النسخ إلى الحافظة", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "نسخ المحتوى", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.ContentCopy, "نسخ المحتوى", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { onTogglePin(item) }) {
                                 Icon(
@@ -282,16 +330,52 @@ fun DigitalVaultScreen(
                                     showEditor = true
                                 }
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.Edit, "تعديل", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { onDeleteItem(item.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f))
+                                Icon(Icons.Default.Delete, "حذف", tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f))
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    viewingItem?.let { item ->
+        val cat = VaultCategory.fromRaw(item.category)
+        AlertDialog(
+            onDismissRequest = { viewingItem = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text(item.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdiBadgePill(cat.labelAr, MaterialTheme.colorScheme.primary)
+                    if (cat == VaultCategory.SNIPPET) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = item.content,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    } else {
+                        Text(item.content.ifBlank { "بدون محتوى إضافي." }, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(item.content.ifBlank { item.title }))
+                        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("نسخ", color = MaterialTheme.colorScheme.primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewingItem = null }) { Text("إغلاق") }
+            }
+        )
     }
 
     if (showEditor) {
@@ -319,46 +403,17 @@ fun DigitalVaultScreen(
             title = { Text(if (current == null) "إضافة إلى الخزنة" else "تعديل العنصر") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it.take(120) },
-                        label = { Text("العنوان") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("العنوان") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VaultCategory.entries.forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.labelAr) }
-                            )
+                            FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat.labelAr) })
                         }
                     }
-                    OutlinedTextField(
-                        value = content,
-                        onValueChange = { content = it.take(4000) },
-                        label = { Text("المحتوى أو الرابط") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tag,
-                        onValueChange = { tag = it.take(40) },
-                        label = { Text("وسم اختياري") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = content, onValueChange = { content = it.take(4000) }, label = { Text("المحتوى أو الرابط") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tag, onValueChange = { tag = it.take(40) }, label = { Text("وسم اختياري") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (current == null) {
-                        OutlinedButton(
-                            onClick = { docPicker.launch(arrayOf("*/*")) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        OutlinedButton(onClick = { docPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("اختيار ملف من الجهاز")
                         }
@@ -373,9 +428,7 @@ fun DigitalVaultScreen(
                             showEditor = false
                         }
                     }
-                ) {
-                    Text("حفظ", color = MaterialTheme.colorScheme.primary)
-                }
+                ) { Text("حفظ", color = MaterialTheme.colorScheme.primary) }
             },
             dismissButton = {
                 TextButton(onClick = { showEditor = false }) { Text("إلغاء") }

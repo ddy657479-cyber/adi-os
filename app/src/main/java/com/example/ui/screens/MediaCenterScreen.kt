@@ -7,9 +7,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,12 +40,14 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +62,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +80,8 @@ import com.example.ui.components.AdiEmptyState
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiModuleTopBar
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun MediaCenterScreen(
@@ -72,6 +89,7 @@ fun MediaCenterScreen(
     activeAmbient: AmbientTrack?,
     onToggleAmbient: (AmbientTrack) -> Unit,
     onAddMedia: (String, MediaKind, String, String) -> Unit,
+    onUpdateMedia: (String, String, String) -> Unit,
     onDeleteMedia: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -80,6 +98,13 @@ fun MediaCenterScreen(
     val context = LocalContext.current
     var showAddUrlDialog by remember { mutableStateOf(false) }
     var previewItem by remember { mutableStateOf<MediaItem?>(null) }
+    var editingItem by remember { mutableStateOf<MediaItem?>(null) }
+    var selectedKindFilter by remember { mutableStateOf<MediaKind?>(null) }
+
+    val filteredMedia = remember(mediaItems, selectedKindFilter) {
+        if (selectedKindFilter == null) mediaItems
+        else mediaItems.filter { MediaKind.fromRaw(it.mediaType) == selectedKindFilter }
+    }
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPicker = rememberLauncherForActivityResult(
@@ -125,22 +150,46 @@ fun MediaCenterScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Ambient Sound Synthesizer
+            // Ambient Sound Synthesizer + Live Equalizer
             item {
+                val primary = MaterialTheme.colorScheme.primary
+                val secondary = MaterialTheme.colorScheme.secondary
+                val eqPhase = if (activeAmbient == null) {
+                    0f
+                } else {
+                    val infinite = rememberInfiniteTransition(label = "media_eq")
+                    val anim by infinite.animateFloat(
+                        initialValue = 0f,
+                        targetValue = (2 * PI).toFloat(),
+                        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+                        label = "media_eq_phase"
+                    )
+                    anim
+                }
+
                 AdiGlassCard(
                     accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
                     contentPadding = 16.dp
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Text(
-                            text = "مولّد الترددات المحيطية",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = secondary)
+                            Text(
+                                text = "مولّد الترددات المحيطية",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (activeAmbient != null) {
+                            AdiBadgePill("بث حي", primary)
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -148,6 +197,42 @@ fun MediaCenterScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // Animated equalizer visualizer
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
+                            .border(1.dp, (if (activeAmbient != null) primary else MaterialTheme.colorScheme.outline).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val bars = 24
+                            val gap = 4.dp.toPx()
+                            val barW = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(2f)
+                            val maxH = size.height
+                            for (i in 0 until bars) {
+                                val factor = if (activeAmbient == null) {
+                                    0.14f + 0.08f * sin(i * 0.8f).let { kotlin.math.abs(it) }
+                                } else {
+                                    val wave = (sin(eqPhase + i * 0.55f) + 1f) * 0.5f
+                                    val harmonic = (sin(eqPhase * 2f - i * 0.35f) + 1f) * 0.5f
+                                    (0.18f + 0.82f * (wave * 0.65f + harmonic * 0.35f)).coerceIn(0.18f, 1f)
+                                }
+                                val barH = maxH * factor
+                                drawRoundRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(secondary.copy(alpha = 0.9f), primary.copy(alpha = 0.85f))
+                                    ),
+                                    topLeft = Offset(i * (barW + gap), (maxH - barH) / 2f),
+                                    size = Size(barW, barH),
+                                    cornerRadius = CornerRadius(4f, 4f)
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     AmbientTrack.entries.forEach { track ->
                         val playing = activeAmbient == track
@@ -220,25 +305,50 @@ fun MediaCenterScreen(
                 }
             }
 
-            // Gallery Header
+            // Gallery Header + Filters
             item {
                 Text(
-                    text = "مكتبتك المحفوظة (${mediaItems.size})",
+                    text = "مكتبتك المحفوظة (${filteredMedia.size}/${mediaItems.size})",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                if (mediaItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedKindFilter == null,
+                            onClick = { selectedKindFilter = null },
+                            label = { Text("الكل (${mediaItems.size})") }
+                        )
+                        MediaKind.entries.forEach { kind ->
+                            val count = mediaItems.count { MediaKind.fromRaw(it.mediaType) == kind }
+                            FilterChip(
+                                selected = selectedKindFilter == kind,
+                                onClick = { selectedKindFilter = if (selectedKindFilter == kind) null else kind },
+                                label = { Text("${kind.labelAr} ($count)") }
+                            )
+                        }
+                    }
+                }
             }
 
-            if (mediaItems.isEmpty()) {
+            if (filteredMedia.isEmpty()) {
                 item {
                     AdiEmptyState(
                         icon = Icons.Default.AddPhotoAlternate,
-                        title = "المكتبة فارغة حالياً",
-                        subtitle = "استورد صورة أو فيديو عبر منتقي الوسائط الآمن بدون أذونات تخزين أو أضف رابطاً صوتياً."
+                        title = if (mediaItems.isEmpty()) "المكتبة فارغة حالياً" else "لا توجد عناصر من هذا النوع",
+                        subtitle = if (mediaItems.isEmpty()) {
+                            "استورد صورة أو فيديو عبر منتقي الوسائط الآمن بدون أذونات تخزين أو أضف رابطاً صوتياً."
+                        } else {
+                            "جرّب اختيار تصفية أخرى لعرض وسائطك المحفوظة."
+                        }
                     )
                 }
             } else {
-                items(mediaItems.chunked(2)) { pair ->
+                items(filteredMedia.chunked(2)) { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -275,29 +385,38 @@ fun MediaCenterScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = { onDeleteMedia(item.id) }) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "حذف الوسائط",
-                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    AdiBadgePill(kind.labelAr, MaterialTheme.colorScheme.secondary)
+                                    Row {
+                                        IconButton(onClick = { editingItem = item }) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "تعديل الوسائط",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = { onDeleteMedia(item.id) }) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "حذف الوسائط",
+                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                AdiBadgePill(kind.labelAr, MaterialTheme.colorScheme.secondary)
                             }
                         }
                         if (pair.size == 1) {
@@ -360,6 +479,50 @@ fun MediaCenterScreen(
         )
     }
 
+    editingItem?.let { item ->
+        var editTitle by remember(item.id) { mutableStateOf(item.title) }
+        var editCaption by remember(item.id) { mutableStateOf(item.caption) }
+
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("تعديل بيانات الوسائط") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it.take(120) },
+                        label = { Text("العنوان") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editCaption,
+                        onValueChange = { editCaption = it.take(300) },
+                        label = { Text("الوصف") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (editTitle.isNotBlank()) {
+                            onUpdateMedia(item.id, editTitle.trim(), editCaption.trim())
+                            editingItem = null
+                        }
+                    }
+                ) {
+                    Text("حفظ", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingItem = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
     previewItem?.let { item ->
         AlertDialog(
             onDismissRequest = { previewItem = null },
@@ -400,7 +563,10 @@ fun MediaCenterScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { previewItem = null }) { Text("إغلاق") }
+                TextButton(onClick = {
+                    editingItem = item
+                    previewItem = null
+                }) { Text("تعديل") }
             }
         )
     }

@@ -115,6 +115,15 @@ fun SecretLabScreen(
     // Radar state
     var lastPulseLabel by remember { mutableStateOf("المس الرادار لإرسال نبضة إحداثيات") }
     var pulsePoint by remember { mutableStateOf<Offset?>(null) }
+    var pulseCount by remember { mutableStateOf(0) }
+    var lastFrequencyHz by remember { mutableStateOf(0) }
+
+    // Log filter state
+    var logFilter by remember { mutableStateOf<ExperimentType?>(null) }
+    val filteredLogs = remember(logs, logFilter) {
+        if (logFilter == null) logs
+        else logs.filter { ExperimentType.fromRaw(it.experimentType) == logFilter }
+    }
 
     val previewArt = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_adi_secret)
@@ -322,6 +331,26 @@ fun SecretLabScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            val quickOraclePrompts = remember {
+                                listOf(
+                                    "حلّل مفارقة الذكاء والإبداع البشري",
+                                    "اقترح 3 فرضيات لتطوير ADI OS",
+                                    "استراتيجية تركيز عميق في 15 دقيقة"
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                quickOraclePrompts.forEach { preset ->
+                                    FilterChip(
+                                        selected = oraclePrompt == preset,
+                                        onClick = { oraclePrompt = preset },
+                                        label = { Text(preset) }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = oraclePrompt,
                                 onValueChange = { oraclePrompt = it.take(200) },
@@ -381,10 +410,39 @@ fun SecretLabScreen(
                             accentBorder = primary.copy(alpha = 0.5f),
                             contentPadding = 16.dp
                         ) {
-                            Text("رادار الإشارات التفاعلي", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("رادار الإشارات التفاعلي", style = MaterialTheme.typography.titleMedium)
+                                AdiBadgePill("نبضات: $pulseCount", secondary)
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(lastPulseLabel, style = MaterialTheme.typography.bodyMedium, color = primary)
+                            if (lastFrequencyHz > 0) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = "RESONANCE: ${lastFrequencyHz} Hz · ACTIVE ECHO",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = secondary
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
+                            val echoPhase = if (motionReduced) {
+                                0.5f
+                            } else {
+                                val echoInf = rememberInfiniteTransition(label = "echo")
+                                val anim by echoInf.animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 1f,
+                                    animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+                                    label = "echo_phase"
+                                )
+                                anim
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -395,13 +453,16 @@ fun SecretLabScreen(
                                     .pointerInput(Unit) {
                                         detectTapGestures { offset ->
                                             pulsePoint = offset
+                                            pulseCount += 1
                                             val nx = ((offset.x / size.width) * 100).toInt()
                                             val ny = ((offset.y / size.height) * 100).toInt()
-                                            val msg = "نبضة عند الإحداثيات ($nx, $ny)"
+                                            val freq = 140 + nx * 3 + ny * 2
+                                            lastFrequencyHz = freq
+                                            val msg = "نبضة عند الإحداثيات ($nx, $ny) · تردد ${freq}Hz"
                                             lastPulseLabel = msg
                                             onRecordExperiment(
                                                 "SIGNAL ($nx,$ny)",
-                                                "تم رصد تفاعل رادار عند النقطة النسبية X=$nx% Y=$ny%",
+                                                "تم رصد تفاعل رادار عند X=$nx% Y=$ny% بتردد رنين ${freq}Hz",
                                                 ExperimentType.SIGNAL
                                             )
                                         }
@@ -434,7 +495,13 @@ fun SecretLabScreen(
                                     )
 
                                     pulsePoint?.let { pt ->
-                                        drawCircle(secondary.copy(alpha = 0.35f), radius = 26f, center = pt)
+                                        drawCircle(
+                                            color = secondary.copy(alpha = (1f - echoPhase) * 0.65f),
+                                            radius = 12f + echoPhase * 52f,
+                                            center = pt,
+                                            style = Stroke(width = 2.5f)
+                                        )
+                                        drawCircle(secondary.copy(alpha = 0.35f), radius = 24f, center = pt)
                                         drawCircle(primary, radius = 8f, center = pt)
                                     }
                                 }
@@ -444,25 +511,50 @@ fun SecretLabScreen(
                 }
             }
 
-            // Immutable Experiment Log
+            // Immutable Experiment Log + Filters
             item {
                 Text(
-                    text = "سجل التجارب المحفوظ (${logs.size})",
+                    text = "سجل التجارب المحفوظ (${filteredLogs.size}/${logs.size})",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                if (logs.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = logFilter == null,
+                            onClick = { logFilter = null },
+                            label = { Text("الكل (${logs.size})") }
+                        )
+                        ExperimentType.entries.forEach { type ->
+                            val count = logs.count { ExperimentType.fromRaw(it.experimentType) == type }
+                            FilterChip(
+                                selected = logFilter == type,
+                                onClick = { logFilter = if (logFilter == type) null else type },
+                                label = { Text("${type.labelAr} ($count)") }
+                            )
+                        }
+                    }
+                }
             }
 
-            if (logs.isEmpty()) {
+            if (filteredLogs.isEmpty()) {
                 item {
                     AdiEmptyState(
                         icon = Icons.Default.Science,
-                        title = "لا توجد تجارب مسجلة",
-                        subtitle = "احفظ عمليات التشفير أو أسئلة الأوراكل أو نبضات الرادار لتظهر هنا."
+                        title = if (logs.isEmpty()) "لا توجد تجارب مسجلة" else "لا توجد سجلات مطابقة",
+                        subtitle = if (logs.isEmpty()) {
+                            "احفظ عمليات التشفير أو أسئلة الأوراكل أو نبضات الرادار لتظهر هنا."
+                        } else {
+                            "اختر نوعاً آخر لعرض السجلات المحفوظة."
+                        }
                     )
                 }
             } else {
-                items(logs, key = { it.id }) { log ->
+                items(filteredLogs, key = { it.id }) { log ->
                     val type = ExperimentType.fromRaw(log.experimentType)
                     AdiGlassCard(contentPadding = 12.dp) {
                         Row(

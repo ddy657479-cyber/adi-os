@@ -218,6 +218,37 @@ class AdiRepository(
         }
     }
 
+    suspend fun updateTask(
+        userId: String,
+        taskId: String,
+        title: String,
+        notes: String,
+        priority: TaskPriority
+    ): Result<Unit> {
+        val path = "users/$userId/personal_tasks/$taskId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            require(taskId.isNotBlank() && cleanTitle.isNotEmpty()) { "يرجى إدخال عنوان صالح." }
+            db.collection("users").document(uid).collection("personal_tasks").document(taskId)
+                .update(
+                    mapOf(
+                        "title" to cleanTitle.take(120),
+                        "notes" to notes.trim().take(400),
+                        "priority" to priority.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteTask(userId: String, taskId: String): Result<Unit> =
         deleteSubDoc(userId, "personal_tasks", taskId)
 
@@ -381,6 +412,35 @@ class AdiRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMediaItem(
+        userId: String,
+        mediaId: String,
+        title: String,
+        caption: String
+    ): Result<Unit> {
+        val path = "users/$userId/media_items/$mediaId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            require(mediaId.isNotBlank() && cleanTitle.isNotEmpty()) { "العنوان مطلوب." }
+            db.collection("users").document(uid).collection("media_items").document(mediaId)
+                .update(
+                    mapOf(
+                        "title" to cleanTitle.take(120),
+                        "caption" to caption.trim().take(300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

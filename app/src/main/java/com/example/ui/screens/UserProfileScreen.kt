@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +27,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,8 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
@@ -63,6 +73,12 @@ private data class AchievementItem(
     val icon: ImageVector
 )
 
+private data class ActivityBar(
+    val label: String,
+    val value: Int,
+    val useSecondary: Boolean = false
+)
+
 @Composable
 fun UserProfileScreen(
     profile: UserProfile?,
@@ -79,6 +95,7 @@ fun UserProfileScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var codename by remember(profile?.codename) { mutableStateOf(profile?.codename ?: "ADI-USER") }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
@@ -89,20 +106,56 @@ fun UserProfileScreen(
     val level = (totalXp / 150) + 1
     val levelProgress = (totalXp % 150) / 150f
 
-    val achievements = remember(completedTasks, vaultCount, creativeCount, secretLogCount) {
+    val achievements = remember(completedTasks, vaultCount, creativeCount, mediaCount, secretLogCount, totalXp) {
         listOf(
             AchievementItem("منظّم النواة", "أنجز 3 مهام داخل المساحة الشخصية", completedTasks >= 3, Icons.Default.CheckCircle),
             AchievementItem("حارس الخزنة", "احفظ 3 عناصر داخل الخزنة الرقمية", vaultCount >= 3, Icons.Default.FolderSpecial),
             AchievementItem("صانع الأفكار", "ولّد واحفظ أول محتوى في مختبر الإبداع", creativeCount >= 1, Icons.Default.AutoAwesome),
-            AchievementItem("عالم المختبر", "سجّل تجربتين في المختبر السري", secretLogCount >= 2, Icons.Default.Science)
+            AchievementItem("منسّق الوسائط", "أضف 2 من الصور أو الروابط الصوتية", mediaCount >= 2, Icons.Default.PermMedia),
+            AchievementItem("عالم المختبر", "سجّل تجربتين في المختبر السري", secretLogCount >= 2, Icons.Default.Science),
+            AchievementItem("أسطورة ADI", "اجمع 300 نقطة خبرة XP عبر وحدات النظام", totalXp >= 300, Icons.Default.WorkspacePremium)
         )
+    }
+
+    val activityBars = remember(completedTasks, vaultCount, creativeCount, mediaCount, secretLogCount) {
+        listOf(
+            ActivityBar("المهام المنجزة", completedTasks, false),
+            ActivityBar("الخزنة الرقمية", vaultCount, true),
+            ActivityBar("مختبر الإبداع", creativeCount, false),
+            ActivityBar("مركز الوسائط", mediaCount, true),
+            ActivityBar("المختبر السري", secretLogCount, false)
+        )
+    }
+    val maxBarValue = remember(activityBars) { activityBars.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1 }
+
+    val shareProfileCard: () -> Unit = {
+        val text = buildString {
+            appendLine("هوية ADI OS")
+            appendLine("الاسم: ${profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI"}")
+            appendLine("الرمز: ${profile?.codename ?: "ADI-USER"}")
+            appendLine("المستوى: $level ($totalXp XP)")
+            appendLine("الإنجازات المفتوحة: ${achievements.count { it.unlocked }}/${achievements.size}")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "مشاركة بطاقة الملف الشخصي"))
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdiModuleTopBar(
             titleAr = "الملف الشخصي",
             codeEn = "USER PROFILE",
-            onBack = onBack
+            onBack = onBack,
+            trailing = {
+                IconButton(
+                    onClick = shareProfileCard,
+                    modifier = Modifier.testTag("profile_share_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "مشاركة البطاقة", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
         )
 
         LazyColumn(
@@ -193,6 +246,60 @@ fun UserProfileScreen(
                 }
             }
 
+            // Activity Distribution Bar Chart (Canvas)
+            item {
+                val primary = MaterialTheme.colorScheme.primary
+                val secondary = MaterialTheme.colorScheme.secondary
+                val tertiary = MaterialTheme.colorScheme.tertiary
+                val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+
+                AdiGlassCard(
+                    accentBorder = secondary.copy(alpha = 0.45f),
+                    contentPadding = 16.dp
+                ) {
+                    Text("توزيع نشاطك عبر الوحدات", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    activityBars.forEach { bar ->
+                        val ratio = (bar.value.toFloat() / maxBarValue.toFloat()).coerceIn(0f, 1f)
+                        Column(modifier = Modifier.padding(vertical = 5.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(bar.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    text = "${bar.value}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (bar.useSecondary) secondary else primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                            ) {
+                                drawRoundRect(
+                                    color = track,
+                                    size = Size(size.width, size.height),
+                                    cornerRadius = CornerRadius(12f, 12f)
+                                )
+                                if (ratio > 0f) {
+                                    drawRoundRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = if (bar.useSecondary) listOf(secondary.copy(alpha = 0.7f), secondary)
+                                            else listOf(primary.copy(alpha = 0.7f), tertiary)
+                                        ),
+                                        size = Size((size.width * ratio).coerceAtLeast(10f), size.height),
+                                        cornerRadius = CornerRadius(12f, 12f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Editable Profile Form
             item {
                 AdiGlassCard(contentPadding = 16.dp) {
@@ -235,9 +342,16 @@ fun UserProfileScreen(
 
             // Achievements
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.EmojiEvents, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("الإنجازات المحققة", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.EmojiEvents, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("الإنجازات المحققة", style = MaterialTheme.typography.titleLarge)
+                    }
+                    AdiBadgePill("${achievements.count { it.unlocked }}/${achievements.size}", MaterialTheme.colorScheme.primary)
                 }
             }
             items(achievements) { ach ->

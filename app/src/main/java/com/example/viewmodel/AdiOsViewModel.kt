@@ -143,6 +143,7 @@ class AdiOsViewModel(
     }
 
     fun playTap() = soundEngine.playTap()
+    fun playSuccess() = soundEngine.playSuccess()
 
     // --- Focus Timer ---
     fun selectFocusDuration(minutes: Int) {
@@ -270,6 +271,17 @@ class AdiOsViewModel(
         }
     }
 
+    fun updateTask(taskId: String, title: String, notes: String, priority: TaskPriority) {
+        viewModelScope.launch {
+            repository.updateTask(currentUserId, taskId, title, notes, priority)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitMessage("تم تحديث المهمة.")
+                }
+                .onFailure { emitMessage(it.localizedMessage ?: "تعذر تحديث المهمة.") }
+        }
+    }
+
     fun deleteTask(taskId: String) {
         soundEngine.playTap()
         viewModelScope.launch {
@@ -380,6 +392,17 @@ class AdiOsViewModel(
                     emitMessage("تمت إضافة الوسائط بنجاح.")
                 }
                 .onFailure { emitMessage(it.localizedMessage ?: "تعذر حفظ الوسائط.") }
+        }
+    }
+
+    fun updateMediaItem(mediaId: String, title: String, caption: String) {
+        viewModelScope.launch {
+            repository.updateMediaItem(currentUserId, mediaId, title, caption)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    emitMessage("تم تحديث بيانات الوسائط.")
+                }
+                .onFailure { emitMessage(it.localizedMessage ?: "تعذر تحديث العنصر.") }
         }
     }
 
