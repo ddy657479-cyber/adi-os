@@ -14,14 +14,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
 
       - name: Configure Android SDK (API 37)
         run: |
@@ -49,9 +53,6 @@ jobs:
             echo "::warning::sdkmanager not found; relying on pre-installed SDK packages."
           fi
 
-          ls -la "$SDK_ROOT/platforms" || true
-          ls -la "$SDK_ROOT/build-tools" || true
-
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
@@ -70,8 +71,13 @@ jobs:
             echo "Generated temporary debug.keystore"
           fi
 
-      - name: Ensure .env and check Firebase config
+      - name: Ensure .env and verify project files
         run: |
+          ls -la
+          if [ ! -f settings.gradle.kts ] || [ ! -f app/build.gradle.kts ]; then
+            echo "::error::Android project root files (settings.gradle.kts or app/build.gradle.kts) are missing."
+            exit 1
+          fi
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
@@ -81,12 +87,13 @@ jobs:
 
       - name: Run Unit Tests & Build Debug APK
         run: |
-          if [ ! -f ./gradlew ]; then
-            echo "::error::gradlew file is missing from the repository root."
-            exit 1
+          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          else
+            echo "gradlew not found — using pre-configured Gradle 9.3.1"
+            gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
           fi
-          chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
