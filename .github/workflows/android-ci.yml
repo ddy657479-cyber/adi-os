@@ -23,15 +23,42 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK (API 37)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK root not found in environment!"
+            exit 1
+          fi
+          echo "Using SDK_ROOT=$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
+          else
+            echo "::warning::sdkmanager not found; relying on pre-installed SDK packages."
+          fi
+
+          ls -la "$SDK_ROOT/platforms" || true
+          ls -la "$SDK_ROOT/build-tools" || true
 
       - name: Prepare debug keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
+          if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
           else
-            keytool -genkeypair -v \
+            keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -40,22 +67,26 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated temporary debug.keystore"
           fi
 
-      - name: Ensure .env exists
+      - name: Ensure .env and check Firebase config
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing; build continues with WARN strategy."
+          fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
-
-      - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
-
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Run Unit Tests & Build Debug APK
+        run: |
+          if [ ! -f ./gradlew ]; then
+            echo "::error::gradlew file is missing from the repository root."
+            exit 1
+          fi
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
