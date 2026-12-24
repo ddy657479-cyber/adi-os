@@ -1,0 +1,502 @@
+package com.example.data
+
+import com.example.core.OperationType
+import com.example.core.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class AdiRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun requireUserId(expectedUserId: String? = null): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("يجب تسجيل الدخول عبر Google للوصول إلى البيانات.")
+        if (expectedUserId != null && uid != expectedUserId) {
+            throw IllegalStateException("تغيّرت جلسة المستخدم الحالية؛ تم رفض العملية لحماية البيانات.")
+        }
+        return uid
+    }
+
+    private fun <T> observeSubcollection(
+        userId: String,
+        subcollection: String,
+        clazz: Class<T>,
+        sorter: (List<T>) -> List<T>
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/$subcollection"
+        emitAll(
+            db.collection("users").document(uid).collection(subcollection)
+                .snapshots()
+                .map { snapshot ->
+                    val list = snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    sorter(list)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // --- Profile & Bootstrapping ---
+    fun observeProfile(userId: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureProfileInitialized(
+        userId: String,
+        defaultDisplayName: String
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
+                val codename = "ADI-${uid.take(5).uppercase()}"
+                val payload = mapOf(
+                    "userId" to uid,
+                    "displayName" to safeName,
+                    "codename" to codename,
+                    "bio" to "أستكشف إمكانيات ADI OS الرقمية.",
+                    "themeAccent" to ThemeAccent.EMERALD.name,
+                    "soundEnabled" to true,
+                    "motionReduced" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                addNotification(
+                    userId = uid,
+                    title = "مرحباً بك في ADI OS",
+                    message = "تم تفعيل مساحتك السحابية المعزولة وحمايتها بقواعد أمان Firestore.",
+                    category = NotificationCategory.SECURITY
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfile(
+        userId: String,
+        displayName: String? = null,
+        codename: String? = null,
+        bio: String? = null,
+        themeAccent: ThemeAccent? = null,
+        soundEnabled: Boolean? = null,
+        motionReduced: Boolean? = null
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["displayName"] = it.take(60) }
+            codename?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["codename"] = it.take(30) }
+            bio?.trim()?.let { updates["bio"] = it.take(240) }
+            themeAccent?.let { updates["themeAccent"] = it.name }
+            soundEnabled?.let { updates["soundEnabled"] = it }
+            motionReduced?.let { updates["motionReduced"] = it }
+
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 1. PERSONAL SPACE ---
+    fun observeTasks(userId: String): Flow<List<PersonalTask>> =
+        observeSubcollection(userId, "personal_tasks", PersonalTask::class.java) { list ->
+            list.sortedWith(
+                compareBy<PersonalTask> { it.done }
+                    .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+            )
+        }
+
+    suspend fun addTask(
+        userId: String,
+        title: String,
+        notes: String,
+        priority: TaskPriority
+    ): Result<Unit> {
+        var path = "users/$userId/personal_tasks"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            require(cleanTitle.isNotEmpty()) { "يرجى إدخال عنوان المهمة." }
+            val docRef = db.collection("users").document(uid).collection("personal_tasks").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "title" to cleanTitle.take(120),
+                    "notes" to notes.trim().take(400),
+                    "priority" to priority.name,
+                    "done" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleTaskDone(userId: String, taskId: String, done: Boolean): Result<Unit> {
+        val path = "users/$userId/personal_tasks/$taskId"
+        return try {
+            val uid = requireUserId(userId)
+            require(taskId.isNotBlank())
+            db.collection("users").document(uid).collection("personal_tasks").document(taskId)
+                .update(mapOf("done" to done, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTask(userId: String, taskId: String): Result<Unit> =
+        deleteSubDoc(userId, "personal_tasks", taskId)
+
+    // --- 2. DIGITAL VAULT ---
+    fun observeVaultItems(userId: String): Flow<List<VaultItem>> =
+        observeSubcollection(userId, "vault_items", VaultItem::class.java) { list ->
+            list.sortedWith(
+                compareByDescending<VaultItem> { it.pinned }
+                    .thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            )
+        }
+
+    suspend fun saveVaultItem(
+        userId: String,
+        existingId: String?,
+        title: String,
+        category: VaultCategory,
+        content: String,
+        tag: String,
+        pinned: Boolean
+    ): Result<Unit> {
+        var path = "users/$userId/vault_items"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim()
+            require(cleanTitle.isNotEmpty()) { "يرجى إدخال عنوان العنصر." }
+            val col = db.collection("users").document(uid).collection("vault_items")
+            if (existingId.isNullOrBlank()) {
+                val docRef = col.document()
+                path = docRef.path
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to cleanTitle.take(120),
+                        "category" to category.name,
+                        "content" to content.trim().take(4000),
+                        "tag" to tag.trim().take(40),
+                        "pinned" to pinned,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val docRef = col.document(existingId)
+                path = docRef.path
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle.take(120),
+                        "category" to category.name,
+                        "content" to content.trim().take(4000),
+                        "tag" to tag.trim().take(40),
+                        "pinned" to pinned,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleVaultPinned(userId: String, itemId: String, pinned: Boolean): Result<Unit> {
+        val path = "users/$userId/vault_items/$itemId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("vault_items").document(itemId)
+                .update(mapOf("pinned" to pinned, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVaultItem(userId: String, itemId: String): Result<Unit> =
+        deleteSubDoc(userId, "vault_items", itemId)
+
+    // --- 3. CREATIVE LAB ---
+    fun observeCreativeEntries(userId: String): Flow<List<CreativeEntry>> =
+        observeSubcollection(userId, "creative_entries", CreativeEntry::class.java) { list ->
+            list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }
+
+    suspend fun saveCreativeEntry(
+        userId: String,
+        prompt: String,
+        output: String,
+        mode: CreativeMode
+    ): Result<Unit> {
+        var path = "users/$userId/creative_entries"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanPrompt = prompt.trim()
+            val cleanOutput = output.trim()
+            require(cleanPrompt.isNotEmpty() && cleanOutput.isNotEmpty()) { "المحتوى غير مكتمل للحفظ." }
+            val docRef = db.collection("users").document(uid).collection("creative_entries").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "prompt" to cleanPrompt.take(1000),
+                    "output" to cleanOutput.take(8000),
+                    "mode" to mode.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCreativeEntry(userId: String, entryId: String): Result<Unit> =
+        deleteSubDoc(userId, "creative_entries", entryId)
+
+    // --- 4. MEDIA CENTER ---
+    fun observeMediaItems(userId: String): Flow<List<MediaItem>> =
+        observeSubcollection(userId, "media_items", MediaItem::class.java) { list ->
+            list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }
+
+    suspend fun addMediaItem(
+        userId: String,
+        title: String,
+        mediaType: MediaKind,
+        uriString: String,
+        caption: String
+    ): Result<Unit> {
+        var path = "users/$userId/media_items"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = title.trim().ifBlank { "عنصر وسائط" }
+            val cleanUri = uriString.trim()
+            require(cleanUri.isNotEmpty()) { "الرابط أو المسار مطلوب." }
+            val docRef = db.collection("users").document(uid).collection("media_items").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "title" to cleanTitle.take(120),
+                    "mediaType" to mediaType.name,
+                    "uriString" to cleanUri.take(1000),
+                    "caption" to caption.trim().take(300),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMediaItem(userId: String, mediaId: String): Result<Unit> =
+        deleteSubDoc(userId, "media_items", mediaId)
+
+    // --- 5. SECRET LAB ---
+    fun observeSecretLogs(userId: String): Flow<List<SecretLog>> =
+        observeSubcollection(userId, "secret_logs", SecretLog::class.java) { list ->
+            list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }
+
+    suspend fun addSecretLog(
+        userId: String,
+        command: String,
+        response: String,
+        experimentType: ExperimentType
+    ): Result<Unit> {
+        var path = "users/$userId/secret_logs"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("users").document(uid).collection("secret_logs").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "command" to command.trim().ifBlank { "EXP" }.take(200),
+                    "response" to response.trim().ifBlank { "-" }.take(4000),
+                    "experimentType" to experimentType.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSecretLog(userId: String, logId: String): Result<Unit> =
+        deleteSubDoc(userId, "secret_logs", logId)
+
+    // --- Notifications ---
+    fun observeNotifications(userId: String): Flow<List<AdiNotification>> =
+        observeSubcollection(userId, "notifications", AdiNotification::class.java) { list ->
+            list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }
+
+    suspend fun addNotification(
+        userId: String,
+        title: String,
+        message: String,
+        category: NotificationCategory
+    ): Result<Unit> {
+        var path = "users/$userId/notifications"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("users").document(uid).collection("notifications").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "title" to title.trim().ifBlank { "إشعار" }.take(120),
+                    "message" to message.trim().ifBlank { "-" }.take(400),
+                    "category" to category.name,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(userId: String, notifId: String): Result<Unit> {
+        val path = "users/$userId/notifications/$notifId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("notifications").document(notifId)
+                .update(mapOf("read" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(userId: String, notifId: String): Result<Unit> =
+        deleteSubDoc(userId, "notifications", notifId)
+
+    private suspend fun deleteSubDoc(userId: String, subcollection: String, docId: String): Result<Unit> {
+        val path = "users/$userId/$subcollection/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            require(docId.isNotBlank())
+            db.collection("users").document(uid).collection(subcollection).document(docId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+}

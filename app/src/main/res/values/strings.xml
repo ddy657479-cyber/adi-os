@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">ADI OS</string>
+    <string name="adi_tagline">النظام الرقمي السينمائي</string>
+    <string name="adi_boot_initializing">جاري تهيئة النواة الرقمية...</string>
+    <string name="adi_boot_ready">النظام جاهز للاتصال</string>
+    <string name="auth_title">الدخول إلى ADI OS</string>
+    <string name="auth_subtitle">جلسة سحابية مشفرة ومعزولة لكل مستخدم عبر Google Sign-In و Cloud Firestore.</string>
+    <string name="auth_sign_in_google">تسجيل الدخول عبر Google</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_vault">الخزنة</string>
+    <string name="nav_creative">الإبداع</string>
+    <string name="nav_secret">المختبر</string>
+    <string name="nav_profile">الحساب</string>
+    <string name="module_personal_title">المساحة الشخصية</string>
+    <string name="module_personal_code">PERSONAL SPACE</string>
+    <string name="module_vault_title">الخزنة الرقمية</string>
+    <string name="module_vault_code">DIGITAL VAULT</string>
+    <string name="module_creative_title">مختبر الإبداع</string>
+    <string name="module_creative_code">CREATIVE LAB</string>
+    <string name="module_media_title">مركز الوسائط</string>
+    <string name="module_media_code">MEDIA CENTER</string>
+    <string name="module_secret_title">المختبر السري</string>
+    <string name="module_secret_code">SECRET LAB</string>
+    <string name="module_profile_title">الملف الشخصي</string>
+    <string name="module_profile_code">USER PROFILE</string>
+    <string name="module_settings_title">إعدادات النظام</string>
+    <string name="module_settings_code">SYSTEM SETTINGS</string>
+</resources>

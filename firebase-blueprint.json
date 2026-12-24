@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated ADI OS user profile, preferences, and progress metrics isolated under users/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching path userId" },
+        "displayName": { "type": "string", "description": "User display name (1..60 chars)" },
+        "codename": { "type": "string", "description": "Custom ADI OS codename (1..30 chars)" },
+        "bio": { "type": "string", "description": "Short personal bio (0..240 chars)" },
+        "themeAccent": { "type": "string", "enum": ["EMERALD", "VIOLET", "AURORA"] },
+        "soundEnabled": { "type": "boolean", "description": "Enable optional subtle UI sound effects" },
+        "motionReduced": { "type": "boolean", "description": "Reduce ambient cinematic animations" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "codename", "bio", "themeAccent", "soundEnabled", "motionReduced", "createdAt", "updatedAt"]
+    },
+    "PersonalTask": {
+      "title": "PersonalTask",
+      "description": "User-scoped task item in PERSONAL SPACE.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "done": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "notes", "priority", "done", "createdAt", "updatedAt"]
+    },
+    "VaultItem": {
+      "title": "VaultItem",
+      "description": "Secure note, link, file reference, or snippet stored in DIGITAL VAULT.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["NOTE", "LINK", "FILE_REF", "SNIPPET"] },
+        "content": { "type": "string" },
+        "tag": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "category", "content", "tag", "pinned", "createdAt", "updatedAt"]
+    },
+    "CreativeEntry": {
+      "title": "CreativeEntry",
+      "description": "AI-generated creative idea, story, strategy, or concept saved in CREATIVE LAB.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "prompt": { "type": "string" },
+        "output": { "type": "string" },
+        "mode": { "type": "string", "enum": ["IDEA", "STORY", "STRATEGY", "CONCEPT"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "prompt", "output", "mode", "createdAt", "updatedAt"]
+    },
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "Curated photo, video, or audio link entry in MEDIA CENTER.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["IMAGE", "VIDEO", "AUDIO_LINK"] },
+        "uriString": { "type": "string" },
+        "caption": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "mediaType", "uriString", "caption", "createdAt", "updatedAt"]
+    },
+    "SecretLog": {
+      "title": "SecretLog",
+      "description": "Interactive experiment log in SECRET LAB (cipher, signal, oracle).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "command": { "type": "string" },
+        "response": { "type": "string" },
+        "experimentType": { "type": "string", "enum": ["CIPHER", "SIGNAL", "ORACLE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "command", "response", "experimentType", "createdAt", "updatedAt"]
+    },
+    "AdiNotification": {
+      "title": "AdiNotification",
+      "description": "User-isolated system notification inside the ADI OS Notification Center.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["SYSTEM", "SECURITY", "LAB", "VAULT"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "message", "category", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user profile and system preferences owned strictly by userId."
+    },
+    "/users/{userId}/personal_tasks/{taskId}": {
+      "schema": { "$ref": "PersonalTask" },
+      "description": "Personal tasks strictly isolated to userId."
+    },
+    "/users/{userId}/vault_items/{itemId}": {
+      "schema": { "$ref": "VaultItem" },
+      "description": "Digital Vault notes, links, file references, and snippets strictly isolated to userId."
+    },
+    "/users/{userId}/creative_entries/{entryId}": {
+      "schema": { "$ref": "CreativeEntry" },
+      "description": "Creative Lab generated entries strictly isolated to userId."
+    },
+    "/users/{userId}/media_items/{mediaId}": {
+      "schema": { "$ref": "MediaItem" },
+      "description": "Media Center curated entries strictly isolated to userId."
+    },
+    "/users/{userId}/secret_logs/{logId}": {
+      "schema": { "$ref": "SecretLog" },
+      "description": "Secret Lab interactive experiment logs strictly isolated to userId."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "AdiNotification" },
+      "description": "Notification Center entries strictly isolated to userId."
+    }
+  }
+}

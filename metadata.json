@@ -1,0 +1,6 @@
+{
+  "name": "ADI OS",
+  "description": "نظام رقمي سينمائي متكامل بواجهة عربية RTL وهوية مستقبلية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
