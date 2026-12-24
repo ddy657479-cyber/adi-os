@@ -151,8 +151,11 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             val rawMsg = e.errorMessage?.toString().orEmpty().ifBlank { e.message.orEmpty() }
             val sha1 = getAppSigningSha1(context)
-            val registeredSha1 = "F9:BF:7A:48:F4:64:A1:6F:40:A8:81:1F:BA:7C:F0:85:D3:43:59:9A"
-            val sha1Mismatch = sha1 != null && !sha1.equals(registeredSha1, ignoreCase = true)
+            val registeredSha1s = setOf(
+                "F9:BF:7A:48:F4:64:A1:6F:40:A8:81:1F:BA:7C:F0:85:D3:43:59:9A",
+                "A0:B5:33:CB:D4:C9:04:37:3D:7A:73:55:94:3B:D7:16:48:4C:43:3E"
+            )
+            val sha1Mismatch = sha1 != null && registeredSha1s.none { it.equals(sha1, ignoreCase = true) }
             Log.w("Auth", "Google Sign-In cancelled/dismissed: $rawMsg (sha1=$sha1 mismatch=$sha1Mismatch)", e)
             when {
                 sha1Mismatch -> {

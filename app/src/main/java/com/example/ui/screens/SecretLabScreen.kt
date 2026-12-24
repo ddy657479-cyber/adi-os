@@ -77,6 +77,7 @@ import com.example.data.ExperimentType
 import com.example.data.SecretLog
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiEmptyState
+import com.example.ui.components.AdiErrorBanner
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiModuleTopBar
@@ -381,7 +382,7 @@ fun SecretLabScreen(
                                     }
                                     is AiPanelState.Streaming -> Text(oracleState.text, style = MaterialTheme.typography.bodyLarge)
                                     is AiPanelState.Success -> Text(oracleState.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.tertiary)
-                                    is AiPanelState.Error -> Text(oracleState.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                                    is AiPanelState.Error -> AdiErrorBanner(message = oracleState.message)
                                     AiPanelState.Idle -> Unit
                                 }
                             }

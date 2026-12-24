@@ -77,6 +77,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import com.example.BuildConfig
+import com.example.core.getAppCheckDebugToken
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.data.AdiModule
 import kotlin.math.PI
 import kotlin.math.cos
@@ -503,27 +512,74 @@ fun AdiErrorBanner(
     message: String,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val isAppCheckError = remember(message) {
+        message.contains("app check", ignoreCase = true) ||
+            message.contains("attestation", ignoreCase = true)
+    }
+    val debugToken = remember(isAppCheckError) {
+        if (isAppCheckError && BuildConfig.DEBUG) getAppCheckDebugToken(context) else null
+    }
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f))
             .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
             .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.ErrorOutline,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onErrorContainer
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+        if (debugToken != null) {
+            Text(
+                text = "هذه النسخة التجريبية أنشأت رمز App Check خاصاً بهذا الهاتف لم يُسجّل بعد في المشروع:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = debugToken,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(debugToken))
+                    Toast.makeText(context, "تم نسخ رمز App Check", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.testTag("copy_appcheck_token_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = "نسخ رمز App Check",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "نسخ رمز App Check",
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
     }
 }
 
