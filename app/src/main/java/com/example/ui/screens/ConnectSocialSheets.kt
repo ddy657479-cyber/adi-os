@@ -547,6 +547,7 @@ fun ConnectFriendsSheet(
     onRemoveFriend: (String) -> Unit,
     onOpenChat: (ConnectFriend) -> Unit,
     onOpenQr: () -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = friends, 1 = requests, 2 = search
@@ -621,7 +622,10 @@ fun ConnectFriendsSheet(
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
                             items(friends, key = { it.friendUid }) { friend ->
-                                AdiGlassCard(contentPadding = 10.dp) {
+                                AdiGlassCard(
+                                    contentPadding = 10.dp,
+                                    onClick = { onOpenUserProfile(friend.friendUid) }
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -673,7 +677,10 @@ fun ConnectFriendsSheet(
                                     Text("طلبات واردة", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                                 items(incomingPending, key = { it.id }) { req ->
-                                    AdiGlassCard(contentPadding = 10.dp) {
+                                    AdiGlassCard(
+                                        contentPadding = 10.dp,
+                                        onClick = { onOpenUserProfile(req.fromUid) }
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -701,7 +708,10 @@ fun ConnectFriendsSheet(
                                     Text("طلبات أرسلتها", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 items(outgoingPending, key = { it.id }) { req ->
-                                    AdiGlassCard(contentPadding = 10.dp) {
+                                    AdiGlassCard(
+                                        contentPadding = 10.dp,
+                                        onClick = { onOpenUserProfile(req.toUid) }
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -757,7 +767,8 @@ fun ConnectFriendsSheet(
                             val alreadyFriend = searchResult.userId in friendUids
                             AdiGlassCard(
                                 accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                contentPadding = 12.dp
+                                contentPadding = 12.dp,
+                                onClick = { onOpenUserProfile(searchResult.userId) }
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

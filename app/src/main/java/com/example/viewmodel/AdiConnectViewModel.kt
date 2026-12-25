@@ -159,6 +159,9 @@ class AdiConnectViewModel(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
 
+    private val _viewedProfileState = MutableStateFlow<UiState<ConnectProfile>?>(null)
+    val viewedProfileState: StateFlow<UiState<ConnectProfile>?> = _viewedProfileState.asStateFlow()
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -578,6 +581,36 @@ class AdiConnectViewModel(
                 .onSuccess { emitFeedback("تمت إزالة الصديق من القائمة.") }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر الإزالة.") }
         }
+    }
+
+    fun openUserProfile(userId: String) {
+        if (userId.isBlank()) return
+        _viewedProfileState.value = UiState.Loading
+        viewModelScope.launch {
+            val loaded = socialRepo.fetchUserProfile(userId)
+            if (loaded != null) {
+                _viewedProfileState.value = UiState.Success(loaded)
+            } else {
+                _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
+            }
+        }
+    }
+
+    fun closeUserProfile() {
+        _viewedProfileState.value = null
+    }
+
+    fun openChatWithProfile(profile: ConnectProfile) {
+        if (profile.userId.isBlank() || profile.userId == currentUserId) return
+        openChatWithFriend(
+            ConnectFriend(
+                userId = currentUserId,
+                friendUid = profile.userId,
+                displayName = profile.displayName.ifBlank { "مستخدم ADI" },
+                username = profile.username,
+                photoUrl = profile.photoUrl
+            )
+        )
     }
 
     fun openChatWithFriend(friend: ConnectFriend) {

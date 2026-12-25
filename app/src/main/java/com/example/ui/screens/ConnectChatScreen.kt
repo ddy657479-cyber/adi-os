@@ -160,7 +160,8 @@ fun ConnectChatScreen(
     onToggleAdmin: (String, Boolean) -> Unit,
     onRemoveMember: (String) -> Unit,
     onLeaveGroup: () -> Unit,
-    onDeleteRoom: () -> Unit
+    onDeleteRoom: () -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -359,6 +360,7 @@ fun ConnectChatScreen(
                 .fillMaxSize()
                 .imePadding()
         ) {
+            val peerUidForProfile = room.peerUid(currentUserId)
             ConnectChatHeader(
                 roomTitle = roomTitle,
                 roomPhoto = roomPhoto,
@@ -369,6 +371,7 @@ fun ConnectChatScreen(
                 onStartCall = requestVoiceCall,
                 onOpenSearch = { showSearchBar = !showSearchBar },
                 onManageGroup = { showManageSheet = true },
+                onOpenPeerProfile = peerUidForProfile?.let { uid -> { onOpenUserProfile(uid) } },
                 onShareInvite = if (isGroupLike && room.inviteCode.isNotBlank()) shareGroupInvite else null,
                 menuContent = {
                     Box {
@@ -583,6 +586,7 @@ fun ConnectChatScreen(
                                             onToggleVoicePlay = { onTogglePlayVoice(msg) },
                                             onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
                                             onOpenReactionsDetail = { reactionsDetailMsg = msg },
+                                            onOpenSenderProfile = if (!isMine) { { onOpenUserProfile(msg.senderId) } } else null,
                                             onLongClick = { selectedMessageForActions = msg }
                                         )
                                     }
@@ -1021,7 +1025,10 @@ fun ConnectChatScreen(
                     val info = room.memberInfo(memberUid)
                     val memberIsOwner = room.isOwner(memberUid)
                     val memberIsAdmin = room.isAdmin(memberUid)
-                    AdiGlassCard(contentPadding = 10.dp) {
+                    AdiGlassCard(
+                        contentPadding = 10.dp,
+                        onClick = { onOpenUserProfile(memberUid) }
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

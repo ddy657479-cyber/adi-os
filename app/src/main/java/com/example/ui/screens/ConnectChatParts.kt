@@ -241,6 +241,7 @@ internal fun ConnectChatHeader(
     onStartCall: () -> Unit,
     onOpenSearch: () -> Unit,
     onManageGroup: () -> Unit,
+    onOpenPeerProfile: (() -> Unit)? = null,
     onShareInvite: (() -> Unit)?,
     menuContent: @Composable () -> Unit
 ) {
@@ -271,18 +272,26 @@ internal fun ConnectChatHeader(
                     )
                 }
 
-                GlowingConnectAvatar(
-                    displayName = roomTitle,
-                    photoUrl = roomPhoto,
-                    size = 42.dp,
-                    ringColor = ringAccent
-                )
-
-                Column(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable(enabled = isGroup, onClick = onManageGroup)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(
+                            enabled = isGroup || onOpenPeerProfile != null,
+                            onClick = { if (isGroup) onManageGroup() else onOpenPeerProfile?.invoke() }
+                        )
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    GlowingConnectAvatar(
+                        displayName = roomTitle,
+                        photoUrl = roomPhoto,
+                        size = 42.dp,
+                        ringColor = ringAccent
+                    )
+
+                    Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -327,6 +336,7 @@ internal fun ConnectChatHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
                     }
                 }
 
@@ -458,6 +468,7 @@ internal fun ConnectMessageBubble(
     onToggleVoicePlay: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onOpenReactionsDetail: () -> Unit,
+    onOpenSenderProfile: (() -> Unit)? = null,
     onLongClick: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -472,12 +483,18 @@ internal fun ConnectMessageBubble(
         verticalAlignment = Alignment.Bottom
     ) {
         if (!isMine) {
-            GlowingConnectAvatar(
-                displayName = msg.senderName,
-                photoUrl = msg.senderPhotoUrl,
-                size = 34.dp,
-                ringColor = incomingRing
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+            ) {
+                GlowingConnectAvatar(
+                    displayName = msg.senderName,
+                    photoUrl = msg.senderPhotoUrl,
+                    size = 34.dp,
+                    ringColor = incomingRing
+                )
+            }
             Spacer(modifier = Modifier.width(8.dp))
         }
 
@@ -524,7 +541,8 @@ internal fun ConnectMessageBubble(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = senderAccent,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
                     )
                 }
 

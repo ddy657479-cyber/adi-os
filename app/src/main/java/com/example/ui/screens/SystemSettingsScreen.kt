@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Devices
@@ -35,7 +34,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,9 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeAccent
 import com.example.data.UserProfile
@@ -57,7 +53,6 @@ import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.theme.AdiAuroraPrimary
 import com.example.ui.theme.AdiEmeraldPrimary
 import com.example.ui.theme.AdiVioletPrimary
-import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @Composable
 fun SystemSettingsScreen(
@@ -95,7 +90,7 @@ fun SystemSettingsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Theme Accent Switcher
@@ -190,29 +185,26 @@ fun SystemSettingsScreen(
                 }
             }
 
-            // Cloud & Security Diagnostics
+            // Minimal Security Assurance Card
             item {
                 AdiGlassCard(
-                    accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                    accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                     contentPadding = 16.dp
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Security, null, tint = MaterialTheme.colorScheme.secondary)
-                        Text("الأمان والتكامل السحابي", style = MaterialTheme.typography.titleLarge)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    DiagnosticRow("المزوّد السحابي", "Firebase (متصل ومفعّل)")
-                    DiagnosticRow("حالة Firepass", "غير متاح في هذه البيئة")
-                    DiagnosticRow("عزل البيانات", "قواعد مالك الحساب فقط (/users/{uid})")
-                    DiagnosticRow("معرّف الجلسة", "${currentUserId.take(8)}••••")
-                    DiagnosticRow("قاعدة البيانات", databaseId.take(26) + "…")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.CloudDone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                         Text(
-                            text = "App Check مفعّل لحماية استدعاءات Gemini دون مفاتيح داخل التطبيق.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "بياناتك مؤمّنة",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -352,24 +344,5 @@ private fun SettingSwitchRow(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )
-    }
-}
-
-@Composable
-private fun DiagnosticRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
     }
 }

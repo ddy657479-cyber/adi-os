@@ -91,18 +91,20 @@ fun ConnectStatusesBar(
     busy: Boolean,
     onCreateStatus: (text: String, imageBase64: String, bgColorHex: String, visibility: String, onDone: () -> Unit) -> Unit,
     onMarkViewed: (ConnectStatus) -> Unit,
-    onDeleteStatus: (String) -> Unit
+    onDeleteStatus: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val tertiaryViolet = Color(0xFFC084FC)
     var showCreateDialog by remember { mutableStateOf(false) }
     var viewingStatus by remember { mutableStateOf<ConnectStatus?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "الحالات (24 ساعة)",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onBackground
         )
         Row(
             modifier = Modifier
@@ -111,44 +113,73 @@ fun ConnectStatusesBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Add Status Circle
+            // Owner Add Status Circle with violet gradient ring + purple '+' badge
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(68.dp)
+                    .width(66.dp)
                     .clickable { showCreateDialog = true }
                     .testTag("connect_add_status_button")
             ) {
-                Box(contentAlignment = Alignment.BottomEnd) {
-                    ConnectAvatar(myProfile.displayName, myProfile.photoUrl, size = 56.dp, accent = primary)
+                Box(contentAlignment = Alignment.BottomStart) {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 2.dp,
+                                brush = Brush.linearGradient(listOf(tertiaryViolet, secondary, primary)),
+                                shape = CircleShape
+                            )
+                            .padding(3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ConnectAvatar(myProfile.displayName, myProfile.photoUrl, size = 54.dp, accent = secondary)
+                    }
                     Box(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(primary)
-                            .border(2.dp, Color.Black, CircleShape),
+                            .background(tertiaryViolet)
+                            .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "إضافة حالة", tint = Color.Black, modifier = Modifier.size(14.dp))
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "إضافة حالة",
+                            tint = Color.Black,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text("حالتي", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = "حالتي",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Active status bubbles
             statuses.forEach { st ->
                 val isMine = st.userId == currentUserId
                 val seenByMe = isMine || currentUserId in st.viewerUids
-                val ringColor = when {
-                    isMine -> secondary
-                    !seenByMe -> primary
-                    else -> MaterialTheme.colorScheme.outline
+                val ringBrush = when {
+                    isMine -> Brush.linearGradient(listOf(tertiaryViolet, secondary))
+                    !seenByMe -> Brush.linearGradient(listOf(primary, secondary, tertiaryViolet))
+                    else -> Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        )
+                    )
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .width(68.dp)
+                        .width(66.dp)
                         .clickable {
                             viewingStatus = st
                             if (!isMine) onMarkViewed(st)
@@ -156,26 +187,26 @@ fun ConnectStatusesBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(62.dp)
                             .clip(CircleShape)
-                            .border(2.dp, ringColor, CircleShape)
-                            .padding(2.dp),
+                            .border(2.dp, ringBrush, CircleShape)
+                            .padding(3.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         ConnectAvatar(
                             displayName = st.displayName,
                             photoUrl = st.photoUrl,
-                            size = 52.dp,
-                            accent = ringColor
+                            size = 54.dp,
+                            accent = if (!seenByMe) primary else secondary
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = if (isMine) "حالتك (${st.viewerUids.size})" else st.displayName,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (!seenByMe) primary else MaterialTheme.colorScheme.onSurface
+                        color = if (!seenByMe) primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -198,6 +229,10 @@ fun ConnectStatusesBar(
         StatusViewerDialog(
             status = fresh,
             isMine = fresh.userId == currentUserId,
+            onOpenProfile = {
+                viewingStatus = null
+                onOpenUserProfile(fresh.userId)
+            },
             onDelete = {
                 onDeleteStatus(fresh.id)
                 viewingStatus = null
@@ -356,6 +391,7 @@ private fun CreateStatusDialog(
 private fun StatusViewerDialog(
     status: ConnectStatus,
     isMine: Boolean,
+    onOpenProfile: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -419,14 +455,22 @@ private fun StatusViewerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ConnectAvatar(status.displayName, status.photoUrl, size = 40.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(status.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                        Text(
-                            text = if (status.visibility == "FRIENDS") "للأصدقاء فقط" else "للجميع",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onOpenProfile),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ConnectAvatar(status.displayName, status.photoUrl, size = 40.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(status.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(
+                                text = if (status.visibility == "FRIENDS") "للأصدقاء فقط" else "للجميع",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
                     }
                     if (isMine) {
                         IconButton(onClick = onDelete) {

@@ -287,6 +287,7 @@ private fun AdiAuthenticatedShell(
     val connectSearchResult by connectVm.searchResult.collectAsStateWithLifecycle()
     val connectSearching by connectVm.searching.collectAsStateWithLifecycle()
     val connectSearchError by connectVm.searchError.collectAsStateWithLifecycle()
+    val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectBusy by connectVm.busy.collectAsStateWithLifecycle()
 
@@ -596,6 +597,7 @@ private fun AdiAuthenticatedShell(
                                         searchResult = connectSearchResult,
                                         searching = connectSearching,
                                         searchError = connectSearchError,
+                                        viewedProfileState = connectViewedProfileState,
                                         pendingInviteCode = pendingInviteCode,
                                         busy = connectBusy,
                                         voiceRecorder = connectVm.voiceRecorder,
@@ -624,6 +626,9 @@ private fun AdiAuthenticatedShell(
                                         onDeleteStatus = connectVm::deleteStatus,
                                         onSearchUsername = connectVm::searchUsername,
                                         onHandleQrPayload = connectVm::handleQrPayload,
+                                        onOpenUserProfile = connectVm::openUserProfile,
+                                        onCloseUserProfile = connectVm::closeUserProfile,
+                                        onOpenChatWithProfile = connectVm::openChatWithProfile,
                                         onSendFriendRequest = connectVm::sendFriendRequest,
                                         onAcceptFriendRequest = connectVm::acceptFriendRequest,
                                         onDeclineOrCancelRequest = connectVm::declineOrCancelFriendRequest,

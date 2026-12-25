@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Forum
@@ -43,13 +45,12 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -62,12 +63,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -99,10 +102,11 @@ import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiEmptyState
 import com.example.ui.components.AdiErrorBanner
 import com.example.ui.components.AdiGlassCard
-import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 private enum class RoomFilter(val labelAr: String) {
@@ -110,6 +114,18 @@ private enum class RoomFilter(val labelAr: String) {
     DIRECT("خاصة"),
     GROUP("مجموعات"),
     PUBLIC("عامة")
+}
+
+private fun formatRoomTimestamp(date: Date, timeFmt: SimpleDateFormat, dateFmt: SimpleDateFormat): String {
+    val nowCal = Calendar.getInstance()
+    val msgCal = Calendar.getInstance().apply { time = date }
+    return when {
+        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> timeFmt.format(date)
+        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+            nowCal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR) == 1 -> "أمس"
+        else -> dateFmt.format(date)
+    }
 }
 
 @Composable
@@ -133,6 +149,7 @@ fun AdiConnectScreen(
     searchResult: ConnectProfile?,
     searching: Boolean,
     searchError: String?,
+    viewedProfileState: UiState<ConnectProfile>? = null,
     pendingInviteCode: String?,
     busy: Boolean,
     voiceRecorder: ConnectVoiceRecorder,
@@ -157,6 +174,9 @@ fun AdiConnectScreen(
     onDeleteStatus: (String) -> Unit,
     onSearchUsername: (String) -> Unit,
     onHandleQrPayload: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
+    onCloseUserProfile: () -> Unit = {},
+    onOpenChatWithProfile: (ConnectProfile) -> Unit = {},
     onSendFriendRequest: (ConnectProfile) -> Unit,
     onAcceptFriendRequest: (ConnectFriendRequest) -> Unit,
     onDeclineOrCancelRequest: (ConnectFriendRequest) -> Unit,
@@ -225,6 +245,38 @@ fun AdiConnectScreen(
         }
     }
 
+    val blockedSet = remember(blockedUsers) { blockedUsers.map { it.blockedUid }.toSet() }
+    val friendUidSet = remember(friends) { friends.map { it.friendUid }.toSet() }
+    val pendingRequestUids = remember(friendRequests, currentUserId) {
+        friendRequests
+            .filter { FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING }
+            .flatMap { listOf(it.fromUid, it.toUid) }
+            .filter { it != currentUserId }
+            .toSet()
+    }
+
+    val renderViewedProfileSheet: @Composable () -> Unit = {
+        viewedProfileState?.let { state ->
+            val targetUid = (state as? UiState.Success)?.data?.userId.orEmpty()
+            UserPublicProfileSheet(
+                profileState = state,
+                currentUserId = currentUserId,
+                isFriend = targetUid in friendUidSet,
+                hasPendingRequest = targetUid in pendingRequestUids,
+                isBlocked = targetUid in blockedSet,
+                onStartChat = { profile ->
+                    onOpenChatWithProfile(profile)
+                    onCloseUserProfile()
+                },
+                onSendFriendRequest = onSendFriendRequest,
+                onBlockUser = { profile ->
+                    onBlockUser(profile.userId, profile.displayName, profile.photoUrl, "حظر من الملف الشخصي")
+                },
+                onDismiss = onCloseUserProfile
+            )
+        }
+    }
+
     if (selectedRoom != null) {
         val activeTheme = remember(selectedRoom.id, roomThemeVersion) {
             getRoomTheme(selectedRoom.id)
@@ -281,14 +333,14 @@ fun AdiConnectScreen(
             onToggleAdmin = { uid, makeAdmin -> onToggleAdmin(selectedRoom, uid, makeAdmin) },
             onRemoveMember = { uid -> onRemoveMember(selectedRoom, uid) },
             onLeaveGroup = { onLeaveGroup(selectedRoom) },
-            onDeleteRoom = { onDeleteRoom(selectedRoom) }
+            onDeleteRoom = { onDeleteRoom(selectedRoom) },
+            onOpenUserProfile = onOpenUserProfile
         )
+        renderViewedProfileSheet()
         return
     }
 
     BackHandler { onBack() }
-
-    val blockedSet = remember(blockedUsers) { blockedUsers.map { it.blockedUid }.toSet() }
     val filteredRooms = remember(rooms, searchQuery, filter, blockedSet) {
         rooms.filter { room ->
             val type = ConnectRoomType.fromRaw(room.roomType)
@@ -313,7 +365,11 @@ fun AdiConnectScreen(
     }
 
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val dateFmt = remember { SimpleDateFormat("dd/MM", Locale.US) }
     val previewBanner = if (LocalInspectionMode.current) painterResource(R.drawable.img_adi_connect) else null
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val violetButtonFill = Color(0xFFA78BFA)
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdiModuleTopBar(
@@ -324,22 +380,22 @@ fun AdiConnectScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero Banner
+            // Compact Glowing Hero Banner
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(132.dp)
+                        .height(126.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .border(
                             1.dp,
                             Brush.linearGradient(
                                 listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                                    primary.copy(alpha = 0.6f),
+                                    secondary.copy(alpha = 0.55f)
                                 )
                             ),
                             RoundedCornerShape(24.dp)
@@ -358,21 +414,23 @@ fun AdiConnectScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.2f), Color.Black.copy(alpha = 0.85f))
+                                    listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.84f))
                                 )
                             )
                     )
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(16.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        AdiBadgePill("دردشة فورية · صوت · سمات · QR", MaterialTheme.colorScheme.primary)
+                        AdiBadgePill("دردشة فورية · صوت · سمات · QR", primary)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "تواصل آمن مع أصدقائك ومجموعاتك والغرف العامة",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -404,34 +462,76 @@ fun AdiConnectScreen(
                 }
             }
 
-            // Personal Profile Card + Friends/QR/Settings Shortcuts
+            // Sleek Capsule Personal Profile Bar (matching mockup)
             item {
-                AdiGlassCard(contentPadding = 10.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xD90E161B),
+                                    Color(0xD9111622)
+                                )
+                            )
+                        )
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(22.dp))
                                 .clickable { showProfileSheet = true }
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
                                 .testTag("connect_profile_card_button")
                         ) {
-                            ConnectAvatar(myProfile.displayName, myProfile.photoUrl, size = 44.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        1.5.dp,
+                                        Brush.linearGradient(listOf(secondary.copy(alpha = 0.8f), primary.copy(alpha = 0.7f))),
+                                        CircleShape
+                                    )
+                                    .padding(2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ConnectAvatar(myProfile.displayName, myProfile.photoUrl, size = 44.dp, accent = secondary)
+                            }
                             Column {
-                                Text(myProfile.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = myProfile.displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
-                                        text = myProfile.handleDisplay,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = if (myProfile.username.isNotBlank()) "@${myProfile.username}"
+                                        else myProfile.inviteCode.ifBlank { myProfile.handleDisplay },
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 12.sp
+                                        ),
+                                        color = violetButtonFill,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
+
                         IconButton(
                             onClick = { showFriendsSheet = true },
                             modifier = Modifier.testTag("connect_friends_button")
@@ -439,26 +539,41 @@ fun AdiConnectScreen(
                             BadgedBox(
                                 badge = {
                                     if (pendingIncomingCount > 0) {
-                                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                                            Text("$pendingIncomingCount", color = MaterialTheme.colorScheme.onPrimary)
+                                        Badge(containerColor = primary) {
+                                            Text("$pendingIncomingCount", color = Color.Black)
                                         }
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.People, contentDescription = "الأصدقاء والطلبات", tint = MaterialTheme.colorScheme.primary)
+                                Icon(
+                                    Icons.Default.People,
+                                    contentDescription = "الأصدقاء والطلبات",
+                                    tint = secondary,
+                                    modifier = Modifier.size(23.dp)
+                                )
                             }
                         }
                         IconButton(
                             onClick = { showQrDialog = true },
                             modifier = Modifier.testTag("connect_qr_button")
                         ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = "بطاقة QR", tint = MaterialTheme.colorScheme.secondary)
+                            Icon(
+                                Icons.Default.QrCode2,
+                                contentDescription = "بطاقة QR",
+                                tint = primary,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                         IconButton(
                             onClick = { showSettingsSheet = true },
                             modifier = Modifier.testTag("connect_settings_button")
                         ) {
-                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات والخصوصية", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "الإعدادات والخصوصية",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
@@ -473,69 +588,173 @@ fun AdiConnectScreen(
                     busy = busy,
                     onCreateStatus = onCreateStatus,
                     onMarkViewed = onMarkStatusViewed,
-                    onDeleteStatus = onDeleteStatus
+                    onDeleteStatus = onDeleteStatus,
+                    onOpenUserProfile = onOpenUserProfile
                 )
             }
 
-            // Primary Action Row
+            // Dual Action Pill Row (Violet primary + Dark bordered secondary)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AdiGlowButton(
-                        text = "دعوة / إضافة",
-                        icon = Icons.Default.PersonAdd,
-                        onClick = {
-                            prefillInvite = ""
-                            showInviteDialog = true
-                        },
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("connect_invite_button")
-                    )
-                    AdiGlowButton(
-                        text = "مجموعة / غرفة",
-                        icon = Icons.Default.GroupAdd,
-                        secondaryStyle = true,
-                        onClick = { showCreateGroupDialog = true },
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(violetButtonFill)
+                            .clickable {
+                                prefillInvite = ""
+                                showInviteDialog = true
+                            }
+                            .testTag("connect_invite_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = null,
+                                tint = Color(0xFF0B0A12),
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "دعوة / إضافة",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF0B0A12),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("connect_new_group_button")
-                    )
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xE0142029))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                            .clickable { showCreateGroupDialog = true }
+                            .testTag("connect_new_group_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GroupAdd,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "مجموعة / غرفة",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
-            // Search & Filter Tabs (including PUBLIC discovery)
+            // Sleek Search Bar & Custom Filter Pills
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xD90A1015))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "ابحث في المحادثات أو الغرف العامة...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                cursorBrush = SolidColor(primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("connect_search_input")
+                            )
+                        }
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "مسح البحث")
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "مسح البحث",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                    },
-                    placeholder = { Text("ابحث في المحادثات أو الغرف العامة...") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("connect_search_input")
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RoomFilter.entries.forEach { rf ->
-                        FilterChip(
-                            selected = filter == rf,
-                            onClick = { filter = rf },
-                            label = { Text(rf.labelAr) }
-                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RoomFilter.entries.forEach { rf ->
+                            val selected = filter == rf
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                                        else Color(0xCC0D1318)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) primary.copy(alpha = 0.78f)
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.52f),
+                                        shape = RoundedCornerShape(50.dp)
+                                    )
+                                    .clickable { filter = rf }
+                                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = rf.labelAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -560,18 +779,38 @@ fun AdiConnectScreen(
                         } else {
                             items(filteredPublicRooms, key = { "pub_${it.id}" }) { room ->
                                 val joined = currentUserId in room.memberUids
-                                AdiGlassCard(
-                                    accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                    contentPadding = 12.dp
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xD90B1116))
+                                        .border(1.dp, primary.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
+                                        .clickable { if (joined) onOpenRoom(room.id) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        ConnectAvatar(room.title, room.photoUrl, size = 46.dp, accent = MaterialTheme.colorScheme.primary)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(CircleShape)
+                                                .border(1.5.dp, primary.copy(alpha = 0.7f), CircleShape)
+                                                .padding(2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ConnectAvatar(room.title, room.photoUrl, size = 46.dp, accent = primary)
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(room.title.ifBlank { "غرفة عامة" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = room.title.ifBlank { "غرفة عامة" },
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                             Text(
                                                 "${room.memberUids.size} مشارك · غرفة عامة",
                                                 style = MaterialTheme.typography.bodySmall,
@@ -612,96 +851,156 @@ fun AdiConnectScreen(
                                 val isGroup = rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC
                                 val isUnread = room.id in unreadRoomIds
                                 val isMuted = room.id in mutedRoomIds
+                                val hasLiveCall = activeCalls.any {
+                                    it.roomId == room.id && (it.status == "RINGING" || it.status == "ACTIVE")
+                                }
                                 val title = room.displayTitleFor(currentUserId)
                                 val photo = room.displayPhotoFor(currentUserId)
-                                val timeText = room.lastMessageAt?.toDate()?.let { timeFmt.format(it) }.orEmpty()
+                                val timeText = room.lastMessageAt?.toDate()?.let {
+                                    formatRoomTimestamp(it, timeFmt, dateFmt)
+                                }.orEmpty()
+                                val ringAccent = if (isGroup) secondary else primary
+                                val cardBorder = when {
+                                    isUnread -> ringAccent.copy(alpha = 0.85f)
+                                    hasLiveCall -> primary.copy(alpha = 0.85f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                }
 
-                                AdiGlassCard(
-                                    accentBorder = when {
-                                        isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                                        isGroup -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                    },
-                                    onClick = { onOpenRoom(room.id) },
-                                    contentPadding = 12.dp,
-                                    modifier = Modifier.testTag("connect_room_card_${room.id}")
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xE00C1318), Color(0xD90A1014))
+                                            )
+                                        )
+                                        .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                                        .clickable { onOpenRoom(room.id) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag("connect_room_card_${room.id}")
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        ConnectAvatar(
-                                            displayName = title,
-                                            photoUrl = photo,
-                                            size = 48.dp,
-                                            accent = if (isGroup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    if (rType == ConnectRoomType.PUBLIC) {
-                                                        Icon(Icons.Default.Public, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                                                    } else if (rType == ConnectRoomType.GROUP) {
-                                                        Icon(Icons.Default.Group, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.secondary)
-                                                    }
-                                                    Text(
-                                                        text = title,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                        // Circular avatar with ring + live/unread indicator dot
+                                        Box(contentAlignment = Alignment.BottomStart) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(54.dp)
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        width = if (isUnread) 2.dp else 1.5.dp,
+                                                        color = if (isUnread || isGroup) ringAccent.copy(alpha = 0.88f)
+                                                        else Color.White.copy(alpha = 0.25f),
+                                                        shape = CircleShape
                                                     )
-                                                    if (isMuted) {
-                                                        Icon(
-                                                            Icons.Default.NotificationsOff,
-                                                            contentDescription = "مكتومة",
-                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
-                                                }
-                                                if (timeText.isNotBlank()) {
-                                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                                        Text(
-                                                            text = timeText,
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontFamily = JetBrainsMonoFontFamily,
-                                                                fontSize = 10.sp
-                                                            ),
-                                                            color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                    .padding(2.dp),
+                                                contentAlignment = Alignment.Center
                                             ) {
+                                                ConnectAvatar(
+                                                    displayName = title,
+                                                    photoUrl = photo,
+                                                    size = 48.dp,
+                                                    accent = ringAccent
+                                                )
+                                            }
+                                            if (hasLiveCall || isUnread) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (hasLiveCall) Color(0xFF22C55E) else primary)
+                                                        .border(2.dp, Color(0xFF0A1014), CircleShape)
+                                                )
+                                            }
+                                        }
+
+                                        // Title & preview
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (rType == ConnectRoomType.PUBLIC) {
+                                                    Icon(Icons.Default.Public, null, Modifier.size(14.dp), tint = primary)
+                                                } else if (rType == ConnectRoomType.GROUP) {
+                                                    Icon(Icons.Default.Group, null, Modifier.size(14.dp), tint = secondary)
+                                                }
                                                 Text(
-                                                    text = room.lastMessageText.ifBlank {
-                                                        if (isGroup) "مجموعة جديدة (${room.memberUids.size} أعضاء)" else "ابدأ المحادثة الآن"
-                                                    },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    text = title,
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color.White,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
-                                                if (isUnread) {
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                                                        Text("جديد", color = MaterialTheme.colorScheme.onPrimary, fontSize = 9.sp)
+                                                if (isMuted) {
+                                                    Icon(
+                                                        Icons.Default.NotificationsOff,
+                                                        contentDescription = "مكتومة",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = if (hasLiveCall) {
+                                                    "مكالمة صوتية نشطة الآن"
+                                                } else {
+                                                    room.lastMessageText.ifBlank {
+                                                        if (isGroup) "مجموعة (${room.memberUids.size} أعضاء)" else "ابدأ المحادثة الآن"
                                                     }
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = when {
+                                                    hasLiveCall -> primary
+                                                    isUnread -> Color.White.copy(alpha = 0.92f)
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        // Timestamp & unread pill
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (timeText.isNotBlank()) {
+                                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                    Text(
+                                                        text = timeText,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                            fontSize = 11.sp
+                                                        ),
+                                                        color = if (isUnread) ringAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            if (isUnread) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (isGroup) violetButtonFill else primary)
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "جديد",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = Color.Black
+                                                    )
                                                 }
                                             }
                                         }
@@ -776,6 +1075,7 @@ fun AdiConnectScreen(
                 showFriendsSheet = false
                 showQrDialog = true
             },
+            onOpenUserProfile = onOpenUserProfile,
             onDismiss = { showFriendsSheet = false }
         )
     }
@@ -797,4 +1097,6 @@ fun AdiConnectScreen(
             onDismiss = { showBlockedSheet = false }
         )
     }
+
+    renderViewedProfileSheet()
 }
