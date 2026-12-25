@@ -55,7 +55,10 @@ class ConnectSocialRepository(
         rawUsername: String,
         bio: String,
         statusText: String,
-        photoUrl: String
+        photoUrl: String,
+        bannerUrl: String = currentProfile.bannerUrl,
+        bannerOffsetY: Double = currentProfile.bannerOffsetY,
+        bannerZoom: Double = currentProfile.bannerZoom
     ): Result<ConnectProfile> {
         val path = "connect_profiles/$userId"
         return try {
@@ -64,6 +67,9 @@ class ConnectSocialRepository(
             val safeBio = bio.trim().take(200)
             val safeStatus = statusText.trim().take(60)
             val safePhoto = photoUrl.trim().take(45_000)
+            val safeBanner = bannerUrl.trim().take(65_000)
+            val safeOffsetY = bannerOffsetY.coerceIn(-1.0, 1.0)
+            val safeZoom = bannerZoom.coerceIn(1.0, 3.0)
             val newUsername = ConnectQrHelper.normalizeUsername(rawUsername)
             val oldUsername = ConnectQrHelper.normalizeUsername(currentProfile.username)
 
@@ -122,6 +128,9 @@ class ConnectSocialRepository(
                     "bio" to safeBio,
                     "statusText" to safeStatus,
                     "photoUrl" to safePhoto,
+                    "bannerUrl" to safeBanner,
+                    "bannerOffsetY" to safeOffsetY,
+                    "bannerZoom" to safeZoom,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -144,7 +153,10 @@ class ConnectSocialRepository(
                     username = newUsername,
                     bio = safeBio,
                     statusText = safeStatus,
-                    photoUrl = safePhoto
+                    photoUrl = safePhoto,
+                    bannerUrl = safeBanner,
+                    bannerOffsetY = safeOffsetY,
+                    bannerZoom = safeZoom
                 )
             )
         } catch (e: CancellationException) {
@@ -618,4 +630,117 @@ class ConnectSocialRepository(
             handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/${room.id}")
             Result.failure(e)
         }
+
+    // ─── 24h User Statuses (Stories) ───────────────────────────────────────────
+
+    fun observeActiveStatuses(userId: String): Flow<List<ConnectStatus>> = flow {
+        val uid = requireUserId(userId)
+        val col = db.collection("connect_statuses")
+        val ownFlow = col.whereEqualTo("userId", uid).snapshots()
+            .map { snap -> snap.documents.mapNotNull { it.toConnectStatus() } }
+            .guardStream(OperationType.LIST, "connect_statuses", uid)
+        val publicFlow = col.whereEqualTo("visibility", "EVERYONE").snapshots()
+            .map { snap -> snap.documents.mapNotNull { it.toConnectStatus() } }
+            .guardStream(OperationType.LIST, "connect_statuses", uid)
+        val friendFlow = col.whereArrayContains("allowedUids", uid).snapshots()
+            .map { snap -> snap.documents.mapNotNull { it.toConnectStatus() } }
+            .guardStream(OperationType.LIST, "connect_statuses", uid)
+
+        emitAll(
+            combine(ownFlow, publicFlow, friendFlow) { own, pub, fr ->
+                val nowMs = System.currentTimeMillis()
+                (own + pub + fr)
+                    .distinctBy { it.id }
+                    .filter { !it.isExpired(nowMs) }
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+        )
+    }
+
+    private fun DocumentSnapshot.toConnectStatus(): ConnectStatus? =
+        runCatching { toObject(ConnectStatus::class.java)?.copy(id = id) }.getOrNull()
+
+    suspend fun createStatus(
+        userId: String,
+        profile: ConnectProfile,
+        text: String,
+        imageBase64: String,
+        bgColorHex: String,
+        visibility: String,
+        friendUids: List<String>
+    ): Result<String> = try {
+        val uid = requireUserId(userId)
+        val cleanText = text.trim().take(400)
+        val cleanImage = imageBase64.take(180_000)
+        require(cleanText.isNotEmpty() || cleanImage.length >= 20) { "أضف نصاً أو صورة للحالة." }
+        val safeVis = if (visibility == "FRIENDS") "FRIENDS" else "EVERYONE"
+        val allowed = (friendUids + uid).distinct().take(200)
+        val expiresAt = Timestamp(java.util.Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
+        val docRef = db.collection("connect_statuses").document()
+        val payload = hashMapOf<String, Any>(
+            "userId" to uid,
+            "displayName" to profile.displayName.ifBlank { "مستكشف ADI" }.take(60),
+            "username" to profile.username.take(24),
+            "photoUrl" to profile.photoUrl.take(45_000),
+            "text" to cleanText,
+            "bgColorHex" to bgColorHex.take(12).ifBlank { "#0E2E26" },
+            "imageBase64" to cleanImage,
+            "visibility" to safeVis,
+            "allowedUids" to allowed,
+            "expiresAt" to expiresAt,
+            "viewerUids" to emptyList<String>(),
+            "viewers" to emptyMap<String, Any>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        docRef.set(payload).await()
+        Result.success(docRef.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "connect_statuses")
+        Result.failure(e)
+    }
+
+    suspend fun markStatusViewed(
+        userId: String,
+        status: ConnectStatus,
+        viewerName: String,
+        viewerPhotoUrl: String = ""
+    ): Result<Unit> =
+        try {
+            val uid = requireUserId(userId)
+            if (status.userId == uid || uid in status.viewerUids) return Result.success(Unit)
+            db.collection("connect_statuses").document(status.id).update(
+                mapOf(
+                    "viewerUids" to FieldValue.arrayUnion(uid),
+                    "viewers.$uid" to mapOf(
+                        "displayName" to viewerName.ifBlank { "مستخدم ADI" }.take(60),
+                        "photoUrl" to viewerPhotoUrl.take(45_000)
+                    ),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "connect_statuses/${status.id}")
+            Result.failure(e)
+        }
+
+    suspend fun deleteStatus(userId: String, statusId: String): Result<Unit> =
+        try {
+            val uid = requireUserId(userId)
+            val snap = db.collection("connect_statuses").document(statusId).get().await()
+            require(snap.getString("userId") == uid) { "لا يمكنك حذف حالة مستخدم آخر." }
+            snap.reference.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "connect_statuses/$statusId")
+            Result.failure(e)
+        }
 }
+

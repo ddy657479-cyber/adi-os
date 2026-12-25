@@ -63,7 +63,11 @@ service cloud.firestore {
              data.bio is string && data.bio.size() <= 240 &&
              data.themeAccent in ['EMERALD', 'VIOLET', 'AURORA'] &&
              data.soundEnabled is bool &&
-             data.motionReduced is bool;
+             data.motionReduced is bool &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 45000)) &&
+             (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65000)) &&
+             (!('bannerOffsetY' in data) || (data.bannerOffsetY is number && data.bannerOffsetY >= -1 && data.bannerOffsetY <= 1)) &&
+             (!('bannerZoom' in data) || (data.bannerZoom is number && data.bannerZoom >= 1 && data.bannerZoom <= 3));
     }
 
     function isValidPersonalTask(data, userId) {
@@ -140,6 +144,9 @@ service cloud.firestore {
              (!('username' in data) || data.username == '' || isValidUsername(data.username)) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
              (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 60)) &&
+             (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65000)) &&
+             (!('bannerOffsetY' in data) || (data.bannerOffsetY is number && data.bannerOffsetY >= -1 && data.bannerOffsetY <= 1)) &&
+             (!('bannerZoom' in data) || (data.bannerZoom is number && data.bannerZoom >= 1 && data.bannerZoom <= 3)) &&
              (!('online' in data) || data.online is bool) &&
              (!('lastSeenAt' in data) || data.lastSeenAt == null || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              (!('showOnlineStatus' in data) || data.showOnlineStatus is bool) &&
@@ -213,6 +220,7 @@ service cloud.firestore {
              (!('pinnedMessageId' in data) || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
              (!('pinnedMessageText' in data) || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 200)) &&
              (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60)) &&
+             (!('pinnedMessages' in data) || (data.pinnedMessages is list && data.pinnedMessages.size() <= 20)) &&
              (!('lastReadAt' in data) || (data.lastReadAt is map && data.lastReadAt.size() <= 100));
     }
 
@@ -231,7 +239,10 @@ service cloud.firestore {
              (!('edited' in data) || data.edited is bool) &&
              (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() <= 64)) &&
              (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
-             (!('hasVoiceData' in data) || data.hasVoiceData is bool);
+             (!('hasVoiceData' in data) || data.hasVoiceData is bool) &&
+             (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
+             (!('deletedForUids' in data) || (data.deletedForUids is list && data.deletedForUids.size() <= 100)) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10));
     }
 
     function isValidVoiceNote(data, roomId, messageId) {
@@ -281,7 +292,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidUserProfile(incoming(), userId);
 
@@ -290,7 +301,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -471,6 +482,66 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(friendUid);
       }
+
+      // 9. PER-ROOM WALLPAPER / THEME BACKUP (Owner-only)
+      match /room_themes/{roomId} {
+        allow get: if isOwner(userId) && isValidRoomId(roomId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidRoomId(roomId) &&
+                         incoming().keys().hasAll(['userId', 'roomId', 'wallpaperDataUri', 'dimAlpha', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'roomId', 'wallpaperDataUri', 'dimAlpha', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         incoming().userId == userId &&
+                         incoming().roomId == roomId &&
+                         incoming().wallpaperDataUri is string && incoming().wallpaperDataUri.size() <= 180000 &&
+                         incoming().dimAlpha is number && incoming().dimAlpha >= 0.1 && incoming().dimAlpha <= 0.9;
+
+        allow update: if isOwner(userId) &&
+                         isValidRoomId(roomId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomId == existing().roomId &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().wallpaperDataUri is string && incoming().wallpaperDataUri.size() <= 180000 &&
+                         incoming().dimAlpha is number && incoming().dimAlpha >= 0.1 && incoming().dimAlpha <= 0.9 &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['wallpaperDataUri', 'dimAlpha', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidRoomId(roomId);
+      }
+
+      // 10. CONNECTED DEVICE SESSIONS (Owner-only)
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'deviceType', 'active', 'revoked', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'deviceType', 'active', 'revoked', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         incoming().userId == userId &&
+                         incoming().deviceId is string && incoming().deviceId.size() >= 1 && incoming().deviceId.size() <= 128 &&
+                         incoming().deviceName is string && incoming().deviceName.size() >= 1 && incoming().deviceName.size() <= 80 &&
+                         incoming().deviceModel is string && incoming().deviceModel.size() >= 1 && incoming().deviceModel.size() <= 80 &&
+                         incoming().osVersion is string && incoming().osVersion.size() >= 1 && incoming().osVersion.size() <= 40 &&
+                         incoming().deviceType in ['PHONE', 'TABLET', 'EMULATOR', 'OTHER'] &&
+                         incoming().active is bool &&
+                         incoming().revoked is bool &&
+                         incoming().lastActiveAt is timestamp && incoming().lastActiveAt <= request.time;
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deviceId == existing().deviceId &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().active is bool &&
+                         incoming().revoked is bool &&
+                         incoming().lastActiveAt is timestamp && incoming().lastActiveAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'deviceModel', 'osVersion', 'active', 'revoked', 'lastActiveAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
     }
 
     // =========================================================================
@@ -485,7 +556,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectProfile(incoming(), userId);
 
@@ -494,7 +565,7 @@ service cloud.firestore {
                        isValidConnectProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }
@@ -611,7 +682,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidRoomId(roomId) &&
                        incoming().keys().hasAll(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'pinnedMessages', 'lastReadAt', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectRoom(incoming()) &&
                        incoming().ownerId == request.auth.uid &&
@@ -644,10 +715,10 @@ service cloud.firestore {
                          // Action 2: Member refreshes memberProfiles cache or read receipts
                          (request.auth.uid in existing().memberUids &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles', 'lastReadAt', 'updatedAt'])) ||
-                         // Action 2b: Pin / unpin message (DM participants or group/public admins)
+                         // Action 2b: Pin / unpin messages list (DM participants or group/public admins)
                          ((existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids ||
                              existing().roomType in ['GROUP', 'PUBLIC'] && request.auth.uid in existing().adminUids) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'pinnedMessages', 'updatedAt'])) ||
                          // Action 3: Group/Public Admin manages title, photo, inviteCode, members, admins
                          (existing().roomType in ['GROUP', 'PUBLIC'] &&
                            request.auth.uid in existing().adminUids &&
@@ -701,7 +772,7 @@ service cloud.firestore {
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
                          hasValidServerCreateTimestamps(incoming()) &&
                          isValidConnectMessage(incoming(), roomId) &&
                          incoming().senderId == request.auth.uid &&
@@ -713,20 +784,43 @@ service cloud.firestore {
                            isNotBlockedPair(incoming().memberUids[0], incoming().memberUids[1])
                          );
 
-        // Sender may edit own TEXT message only
+        // Update actions: edit own TEXT, react, delete-for-me, or soft delete-for-everyone
         allow update: if isSignedIn() &&
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
-                         existing().senderId == request.auth.uid &&
-                         existing().messageType == 'TEXT' &&
                          incoming().senderId == existing().senderId &&
                          incoming().roomId == existing().roomId &&
                          incoming().messageType == existing().messageType &&
                          incoming().memberUids == existing().memberUids &&
-                         incoming().edited == true &&
-                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 2000 &&
                          hasValidUpdateTimestamp(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt']);
+                         (
+                           // 1. Sender edits own TEXT message (if not deleted for everyone)
+                           (existing().senderId == request.auth.uid &&
+                             existing().messageType == 'TEXT' &&
+                             (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
+                             incoming().edited == true &&
+                             incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 2000 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt'])) ||
+                           // 2. Room member toggles emoji reaction
+                           (request.auth.uid in existing().memberUids &&
+                             incoming().reactions is map && incoming().reactions.size() <= 10 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])) ||
+                           // 3. Room member hides message for self only (delete for me)
+                           (request.auth.uid in existing().memberUids &&
+                             incoming().deletedForUids is list &&
+                             request.auth.uid in incoming().deletedForUids &&
+                             incoming().deletedForUids.size() <= 100 &&
+                             (!('deletedForUids' in existing()) || existing().deletedForUids.hasOnly(incoming().deletedForUids)) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUids', 'updatedAt'])) ||
+                           // 4. Sender or group/public admin deletes message for everyone (soft-delete tombstone)
+                           ((existing().senderId == request.auth.uid ||
+                               (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                                 get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] &&
+                                 request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)) &&
+                             incoming().deletedForEveryone == true &&
+                             incoming().text == 'تم حذف هذه الرسالة' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['deletedForEveryone', 'text', 'updatedAt']))
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidRoomId(roomId) &&
@@ -734,6 +828,7 @@ service cloud.firestore {
                          (
                            existing().senderId == request.auth.uid ||
                            (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                             get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] &&
                              request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)
                          );
       }
@@ -826,6 +921,153 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if false;
+    }
+
+    // 24-hour user statuses / stories with privacy & viewer tracking
+    match /connect_statuses/{statusId} {
+      allow get: if isSignedIn() && isValidId(statusId) && (
+                    existing().visibility == 'EVERYONE' ||
+                    existing().userId == request.auth.uid ||
+                    request.auth.uid in existing().allowedUids
+                  );
+      allow list: if isSignedIn() && (
+                     resource.data.visibility == 'EVERYONE' ||
+                     resource.data.userId == request.auth.uid ||
+                     request.auth.uid in resource.data.allowedUids
+                   );
+
+      allow create: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'photoUrl', 'text', 'bgColorHex', 'imageBase64', 'visibility', 'allowedUids', 'expiresAt', 'viewerUids', 'viewers', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'photoUrl', 'text', 'bgColorHex', 'imageBase64', 'visibility', 'allowedUids', 'expiresAt', 'viewerUids', 'viewers', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 60 &&
+                       incoming().username is string && incoming().username.size() <= 24 &&
+                       incoming().photoUrl is string && incoming().photoUrl.size() <= 45000 &&
+                       incoming().text is string && incoming().text.size() <= 400 &&
+                       incoming().bgColorHex is string && incoming().bgColorHex.size() <= 12 &&
+                       incoming().imageBase64 is string && incoming().imageBase64.size() <= 180000 &&
+                       (incoming().text.size() >= 1 || incoming().imageBase64.size() >= 20) &&
+                       incoming().visibility in ['EVERYONE', 'FRIENDS'] &&
+                       incoming().allowedUids is list && incoming().allowedUids.size() <= 200 &&
+                       incoming().expiresAt is timestamp &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(25, 'h') &&
+                       incoming().viewerUids is list && incoming().viewerUids.size() == 0 &&
+                       incoming().viewers is map && incoming().viewers.size() == 0;
+
+      // Signed-in allowed viewer can record own view only
+      allow update: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       (existing().visibility == 'EVERYONE' ||
+                         existing().userId == request.auth.uid ||
+                         request.auth.uid in existing().allowedUids) &&
+                       incoming().userId == existing().userId &&
+                       incoming().text == existing().text &&
+                       incoming().imageBase64 == existing().imageBase64 &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       incoming().viewerUids is list &&
+                       incoming().viewerUids.size() <= 200 &&
+                       request.auth.uid in incoming().viewerUids &&
+                       existing().viewerUids.hasOnly(incoming().viewerUids) &&
+                       incoming().viewers is map && incoming().viewers.size() <= 200 &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'viewers', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(statusId) && existing().userId == request.auth.uid;
+    }
+
+    // Real-time WebRTC voice call signaling (1:1 and small group calls)
+    match /connect_calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       incoming().keys().hasAll(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
+                       hasValidServerCreateTimestamps(incoming()) &&
+                       incoming().roomId is string && incoming().roomId.size() >= 1 && incoming().roomId.size() <= 260 &&
+                       incoming().roomType in ['DIRECT', 'GROUP', 'PUBLIC'] &&
+                       incoming().callType in ['DIRECT', 'GROUP'] &&
+                       incoming().roomTitle is string && incoming().roomTitle.size() >= 1 && incoming().roomTitle.size() <= 80 &&
+                       incoming().callerUid == request.auth.uid &&
+                       incoming().callerName is string && incoming().callerName.size() >= 1 && incoming().callerName.size() <= 60 &&
+                       incoming().callerPhotoUrl is string && incoming().callerPhotoUrl.size() <= 45000 &&
+                       incoming().memberUids is list && incoming().memberUids.size() >= 1 && incoming().memberUids.size() <= 100 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().participantUids is list && incoming().participantUids.size() >= 1 && incoming().participantUids.size() <= 25 &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().status == 'RINGING';
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().roomId == existing().roomId &&
+                       incoming().callerUid == existing().callerUid &&
+                       incoming().callType == existing().callType &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().status in ['RINGING', 'ACTIVE', 'ENDED', 'DECLINED'] &&
+                       incoming().participantUids is list && incoming().participantUids.size() <= 25 &&
+                       hasValidUpdateTimestamp(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'participantUids', 'startedAt', 'endedAt', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(callId) && existing().callerUid == request.auth.uid;
+
+      // WebRTC SDP Offer/Answer exchange
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(signalId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(signalId) &&
+                         incoming().keys().hasAll(['callId', 'roomId', 'fromUid', 'toUid', 'signalType', 'sdp', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['callId', 'roomId', 'fromUid', 'toUid', 'signalType', 'sdp', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         incoming().callId == callId &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().toUid is string && incoming().toUid.size() >= 1 && incoming().toUid.size() <= 128 &&
+                         incoming().signalType in ['OFFER', 'ANSWER'] &&
+                         incoming().sdp is string && incoming().sdp.size() >= 10 && incoming().sdp.size() <= 40000 &&
+                         incoming().memberUids is list && request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/connect_calls/$(callId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/connect_calls/$(callId)).data.memberUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(signalId) &&
+                         existing().fromUid == request.auth.uid;
+      }
+
+      // WebRTC ICE candidates
+      match /candidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(candidateId) &&
+                         incoming().keys().hasAll(['callId', 'roomId', 'fromUid', 'toUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['callId', 'roomId', 'fromUid', 'toUid', 'sdpMid', 'sdpMLineIndex', 'candidate', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         incoming().callId == callId &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().toUid is string && incoming().toUid.size() >= 1 && incoming().toUid.size() <= 128 &&
+                         incoming().sdpMid is string && incoming().sdpMid.size() <= 64 &&
+                         incoming().sdpMLineIndex is int && incoming().sdpMLineIndex >= 0 && incoming().sdpMLineIndex <= 32 &&
+                         incoming().candidate is string && incoming().candidate.size() >= 1 && incoming().candidate.size() <= 4000 &&
+                         incoming().memberUids is list && request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/connect_calls/$(callId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/connect_calls/$(callId)).data.memberUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
+                         existing().fromUid == request.auth.uid;
+      }
     }
   }
 }

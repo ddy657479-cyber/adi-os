@@ -28,11 +28,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
@@ -234,6 +238,8 @@ internal fun ConnectChatHeader(
     isGroup: Boolean,
     isMuted: Boolean,
     onBack: () -> Unit,
+    onStartCall: () -> Unit,
+    onOpenSearch: () -> Unit,
     onManageGroup: () -> Unit,
     onShareInvite: (() -> Unit)?,
     menuContent: @Composable () -> Unit
@@ -322,6 +328,20 @@ internal fun ConnectChatHeader(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                IconButton(
+                    onClick = onStartCall,
+                    modifier = Modifier.testTag("connect_start_call_button")
+                ) {
+                    Icon(Icons.Default.Call, contentDescription = "بدء مكالمة صوتية", tint = primary)
+                }
+
+                IconButton(
+                    onClick = onOpenSearch,
+                    modifier = Modifier.testTag("connect_open_search_button")
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "بحث في المحادثة", tint = primary)
                 }
 
                 if (isGroup) {
@@ -423,17 +443,21 @@ internal fun PinnedMessageBanner(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectMessageBubble(
     msg: ConnectMessage,
+    currentUserId: String,
     isMine: Boolean,
     isGroup: Boolean,
     timestampText: String,
     isSent: Boolean,
     isRead: Boolean,
+    isHighlighted: Boolean = false,
     playbackState: VoicePlaybackState,
     onToggleVoicePlay: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onOpenReactionsDetail: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -478,10 +502,10 @@ internal fun ConnectMessageBubble(
                 )
             )
         }
-        val bubbleBorder = if (isMine) {
-            primary.copy(alpha = 0.88f)
-        } else {
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+        val bubbleBorder = when {
+            isHighlighted -> Color(0xFFFFD54F)
+            isMine -> primary.copy(alpha = 0.88f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
         }
 
         Box(
@@ -489,7 +513,7 @@ internal fun ConnectMessageBubble(
                 .widthIn(min = 104.dp, max = 282.dp)
                 .clip(bubbleShape)
                 .background(bubbleBackground)
-                .border(if (isMine) 1.2.dp else 1.dp, bubbleBorder, bubbleShape)
+                .border(if (isHighlighted) 2.dp else if (isMine) 1.2.dp else 1.dp, bubbleBorder, bubbleShape)
                 .combinedClickable(onClick = {}, onLongClick = onLongClick)
                 .padding(horizontal = 13.dp, vertical = 9.dp)
         ) {
@@ -532,7 +556,15 @@ internal fun ConnectMessageBubble(
                     }
                 }
 
-                when (msgType) {
+                if (msg.deletedForEveryone) {
+                    Text(
+                        text = "تم حذف هذه الرسالة",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    )
+                } else when (msgType) {
                     ConnectMessageType.STICKER -> {
                         val sticker = ConnectStickers.byId(msg.stickerId)
                         Column(
@@ -635,6 +667,48 @@ internal fun ConnectMessageBubble(
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                             color = MaterialTheme.colorScheme.onBackground
                         )
+                    }
+                }
+
+                // Reactions row
+                val activeReactions = msg.reactions.entries.filter { it.value.isNotEmpty() }
+                if (!msg.deletedForEveryone && activeReactions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        activeReactions.forEach { (emoji, uids) ->
+                            val reactedByMe = currentUserId in uids
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50.dp))
+                                    .background(
+                                        if (reactedByMe) primary.copy(alpha = 0.24f)
+                                        else Color.Black.copy(alpha = 0.45f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (reactedByMe) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(50.dp)
+                                    )
+                                    .combinedClickable(
+                                        onClick = { onToggleReaction(emoji) },
+                                        onLongClick = onOpenReactionsDetail
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(emoji, fontSize = 13.sp)
+                                Text(
+                                    text = "${uids.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = if (reactedByMe) primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
 

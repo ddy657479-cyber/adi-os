@@ -82,12 +82,14 @@ import com.example.core.RecordedVoiceClip
 import com.example.core.RoomThemeConfig
 import com.example.core.VoicePlaybackState
 import com.example.data.BlockedUser
+import com.example.data.ConnectCall
 import com.example.data.ConnectFriend
 import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectMessage
 import com.example.data.ConnectProfile
 import com.example.data.ConnectRoom
 import com.example.data.ConnectRoomType
+import com.example.data.ConnectStatus
 import com.example.data.FriendRequestStatus
 import com.example.data.PrivacyLevel
 import com.example.data.ReportReason
@@ -122,6 +124,8 @@ fun AdiConnectScreen(
     messagesState: UiState<List<ConnectMessage>>,
     typingUsers: List<TypingStatus>,
     blockedUsers: List<BlockedUser>,
+    statuses: List<ConnectStatus>,
+    activeCalls: List<ConnectCall>,
     unreadRoomIds: Set<String>,
     mutedRoomIds: Set<String>,
     roomThemeVersion: Int,
@@ -137,15 +141,20 @@ fun AdiConnectScreen(
     onConsumePendingInvite: () -> Unit,
     onOpenRoom: (String) -> Unit,
     onCloseRoom: () -> Unit,
+    onStartCall: (ConnectRoom) -> Unit,
+    onJoinGroupCall: (ConnectCall) -> Unit,
     onRedeemInvite: (String, () -> Unit) -> Unit,
     onCreateGroupOrPublic: (String, String, Boolean, () -> Unit) -> Unit,
     onJoinPublicRoom: (ConnectRoom) -> Unit,
     onAddFriendToGroup: (ConnectRoom, ConnectFriend) -> Unit,
     onUpdateGroupPhoto: (ConnectRoom, String) -> Unit,
-    onUpdateProfile: (String, String, String, String, String, () -> Unit) -> Unit,
+    onUpdateProfile: (String, String, String, String, String, String, Double, Double, () -> Unit) -> Unit,
     onUpdatePrivacyAndNotifications: (
         Boolean, Boolean, PrivacyLevel, PrivacyLevel, PrivacyLevel, Boolean, Boolean, Boolean
     ) -> Unit,
+    onCreateStatus: (String, String, String, String, () -> Unit) -> Unit,
+    onMarkStatusViewed: (ConnectStatus) -> Unit,
+    onDeleteStatus: (String) -> Unit,
     onSearchUsername: (String) -> Unit,
     onHandleQrPayload: (String) -> Unit,
     onSendFriendRequest: (ConnectProfile) -> Unit,
@@ -159,8 +168,10 @@ fun AdiConnectScreen(
     onTogglePlayVoice: (String, ConnectMessage) -> Unit,
     onEditMessage: (String, String, String, () -> Unit) -> Unit,
     onPinMessage: (ConnectRoom, ConnectMessage) -> Unit,
-    onUnpinMessage: (String) -> Unit,
-    onDeleteMessage: (String, String) -> Unit,
+    onUnpinMessage: (ConnectRoom, String?) -> Unit,
+    onToggleReaction: (String, ConnectMessage, String) -> Unit,
+    onDeleteMessageForMe: (String, String) -> Unit,
+    onDeleteMessageForEveryone: (String, String) -> Unit,
     onTypingChanged: (ConnectRoom, Boolean) -> Unit,
     onToggleMute: (String) -> Unit,
     onSaveWallpaper: (String, Uri, Float) -> Unit,
@@ -218,6 +229,14 @@ fun AdiConnectScreen(
         val activeTheme = remember(selectedRoom.id, roomThemeVersion) {
             getRoomTheme(selectedRoom.id)
         }
+        val activeGroupCall = remember(activeCalls, selectedRoom.id, currentUserId) {
+            activeCalls.firstOrNull {
+                it.roomId == selectedRoom.id &&
+                    it.callType == "GROUP" &&
+                    (it.status == "RINGING" || it.status == "ACTIVE") &&
+                    currentUserId !in it.participantUids
+            }
+        }
         ConnectChatScreen(
             room = selectedRoom,
             currentUserId = currentUserId,
@@ -230,15 +249,20 @@ fun AdiConnectScreen(
             voiceRecorder = voiceRecorder,
             voicePlayer = voicePlayer,
             voicePlaybackState = voicePlaybackState,
+            activeGroupCall = activeGroupCall,
             onBack = onCloseRoom,
+            onStartCall = { onStartCall(selectedRoom) },
+            onJoinGroupCall = onJoinGroupCall,
             onSendMessage = { text, reply, onSent -> onSendMessage(selectedRoom, text, reply, onSent) },
             onSendSticker = { sticker, reply -> onSendSticker(selectedRoom, sticker, reply) },
             onSendVoiceClip = { clip, reply, onSent -> onSendVoiceClip(selectedRoom, clip, reply, onSent) },
             onTogglePlayVoice = { msg -> onTogglePlayVoice(selectedRoom.id, msg) },
             onEditMessage = { msgId, text, onDone -> onEditMessage(selectedRoom.id, msgId, text, onDone) },
             onPinMessage = { msg -> onPinMessage(selectedRoom, msg) },
-            onUnpinMessage = { onUnpinMessage(selectedRoom.id) },
-            onDeleteMessage = { msgId -> onDeleteMessage(selectedRoom.id, msgId) },
+            onUnpinMessage = { msgId -> onUnpinMessage(selectedRoom, msgId) },
+            onToggleReaction = { msg, emoji -> onToggleReaction(selectedRoom.id, msg, emoji) },
+            onDeleteMessageForMe = { msgId -> onDeleteMessageForMe(selectedRoom.id, msgId) },
+            onDeleteMessageForEveryone = { msgId -> onDeleteMessageForEveryone(selectedRoom.id, msgId) },
             onTypingChanged = { typing -> onTypingChanged(selectedRoom, typing) },
             onToggleMute = { onToggleMute(selectedRoom.id) },
             onApplyWallpaper = { uri, dim -> onSaveWallpaper(selectedRoom.id, uri, dim) },
@@ -438,6 +462,19 @@ fun AdiConnectScreen(
                         }
                     }
                 }
+            }
+
+            // 24h User Statuses (Stories) Strip
+            item {
+                ConnectStatusesBar(
+                    myProfile = myProfile,
+                    currentUserId = currentUserId,
+                    statuses = statuses,
+                    busy = busy,
+                    onCreateStatus = onCreateStatus,
+                    onMarkViewed = onMarkStatusViewed,
+                    onDeleteStatus = onDeleteStatus
+                )
             }
 
             // Primary Action Row
@@ -702,8 +739,8 @@ fun AdiConnectScreen(
         ConnectProfileSheet(
             profile = myProfile,
             busy = busy,
-            onSave = { name, username, bio, status, photo ->
-                onUpdateProfile(name, username, bio, status, photo) { showProfileSheet = false }
+            onSave = { name, username, bio, status, photo, banner, offsetY, zoom ->
+                onUpdateProfile(name, username, bio, status, photo, banner, offsetY, zoom) { showProfileSheet = false }
             },
             onOpenQr = {
                 showProfileSheet = false

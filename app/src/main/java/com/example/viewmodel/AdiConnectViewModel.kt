@@ -5,7 +5,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.ActiveCallUiState
 import com.example.core.AdiSoundEngine
+import com.example.core.ConnectCallManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectMediaHelper
 import com.example.core.ConnectNotificationHelper
@@ -18,6 +20,9 @@ import com.example.core.RoomThemeConfig
 import com.example.core.VoicePlaybackState
 import com.example.data.AdiRepository
 import com.example.data.BlockedUser
+import com.example.data.CallStatus
+import com.example.data.ConnectCall
+import com.example.data.ConnectCallRepository
 import com.example.data.ConnectFriend
 import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectMessage
@@ -28,6 +33,7 @@ import com.example.data.ConnectRepository
 import com.example.data.ConnectRoom
 import com.example.data.ConnectRoomType
 import com.example.data.ConnectSocialRepository
+import com.example.data.ConnectStatus
 import com.example.data.FriendRequestStatus
 import com.example.data.NotificationCategory
 import com.example.data.PrivacyLevel
@@ -55,6 +61,7 @@ class AdiConnectViewModel(
     private val appContext: Context,
     private val connectRepo: ConnectRepository,
     private val socialRepo: ConnectSocialRepository,
+    private val callRepo: ConnectCallRepository,
     private val localStore: ConnectLocalStore,
     private val adiRepo: AdiRepository,
     private val soundEngine: AdiSoundEngine,
@@ -110,6 +117,20 @@ class AdiConnectViewModel(
 
     val reportsState: StateFlow<UiState<List<ConnectReport>>> =
         connectRepo.observeReports(currentUserId).asUiState()
+
+    val statusesState: StateFlow<UiState<List<ConnectStatus>>> =
+        socialRepo.observeActiveStatuses(currentUserId).asUiState()
+
+    val activeCallsState: StateFlow<UiState<List<ConnectCall>>> =
+        callRepo.observeActiveCallsForUser(currentUserId).asUiState()
+
+    private val callManager = ConnectCallManager(appContext, callRepo, currentUserId, viewModelScope)
+    val activeCallState: StateFlow<ActiveCallUiState?> = callManager.activeCallState
+
+    private val _incomingCall = MutableStateFlow<ConnectCall?>(null)
+    val incomingCall: StateFlow<ConnectCall?> = _incomingCall.asStateFlow()
+
+    private val dismissedCallIds = mutableSetOf<String>()
 
     private val _selectedRoomId = MutableStateFlow<String?>(null)
     val selectedRoomId: StateFlow<String?> = _selectedRoomId.asStateFlow()
@@ -304,6 +325,24 @@ class AdiConnectViewModel(
             }
         }
 
+        // Watch incoming voice calls
+        viewModelScope.launch {
+            activeCallsState.collect { st ->
+                if (st !is UiState.Success) return@collect
+                val activeId = activeCallState.value?.call?.id
+                val ringing = st.data.firstOrNull { call ->
+                    CallStatus.fromRaw(call.status) == CallStatus.RINGING &&
+                        call.callerUid != currentUserId &&
+                        call.id != activeId &&
+                        call.id !in dismissedCallIds
+                }
+                _incomingCall.value = ringing
+                if (ringing != null) {
+                    soundEngine.playPulse()
+                }
+            }
+        }
+
         // Keep voice player progress fresh while playing
         playbackProgressJob = viewModelScope.launch {
             while (true) {
@@ -318,14 +357,34 @@ class AdiConnectViewModel(
     fun saveRoomWallpaper(roomId: String, uri: Uri, dimAlpha: Float) {
         viewModelScope.launch {
             ConnectMediaHelper.saveRoomWallpaper(appContext, roomId, uri)
-                .onSuccess { path ->
-                    localStore.setRoomTheme(roomId, path, dimAlpha)
+                .onSuccess { saved ->
+                    localStore.setRoomTheme(roomId, saved.localPath, dimAlpha)
                     _roomThemeVersion.value++
                     emitFeedback("تم تطبيق خلفية المحادثة وحفظها.")
+                    if (saved.backupDataUri.isNotBlank()) {
+                        connectRepo.saveRoomThemeRemote(currentUserId, roomId, saved.backupDataUri, dimAlpha)
+                    }
                 }
                 .onFailure {
-                    emitFeedback(it.localizedMessage ?: "تعذر حفظ خلفية المحادثة.")
+                    emitFeedback(it.localizedMessage ?: "تعذر قراءة الصورة المختارة.")
                 }
+        }
+    }
+
+    fun ensureRoomThemeLoaded(roomId: String) {
+        val current = localStore.getRoomTheme(roomId)
+        val localFile = current.wallpaperPath?.let { java.io.File(it) }
+        if (localFile != null && localFile.exists()) return
+        viewModelScope.launch {
+            val backup = connectRepo.fetchRoomThemeRemote(currentUserId, roomId) ?: return@launch
+            if (backup.wallpaperDataUri.isBlank()) return@launch
+            val restoredPath = ConnectMediaHelper.restoreWallpaperFromDataUri(
+                context = appContext,
+                roomId = roomId,
+                dataUri = backup.wallpaperDataUri
+            ) ?: return@launch
+            localStore.setRoomTheme(roomId, restoredPath, backup.dimAlpha.toFloat().coerceIn(0.15f, 0.85f))
+            _roomThemeVersion.value++
         }
     }
 
@@ -338,6 +397,9 @@ class AdiConnectViewModel(
     fun clearRoomWallpaper(roomId: String) {
         localStore.clearRoomWallpaper(roomId)
         _roomThemeVersion.value++
+        viewModelScope.launch {
+            connectRepo.clearRoomThemeRemote(currentUserId, roomId)
+        }
         emitFeedback("تمت إزالة الخلفية المخصصة.")
     }
 
@@ -381,6 +443,9 @@ class AdiConnectViewModel(
         bio: String,
         statusText: String,
         photoUrl: String,
+        bannerUrl: String = _myProfile.value.bannerUrl,
+        bannerOffsetY: Double = _myProfile.value.bannerOffsetY,
+        bannerZoom: Double = _myProfile.value.bannerZoom,
         onDone: () -> Unit = {}
     ) {
         if (_busy.value) return
@@ -393,7 +458,10 @@ class AdiConnectViewModel(
                 rawUsername = rawUsername,
                 bio = bio,
                 statusText = statusText,
-                photoUrl = photoUrl
+                photoUrl = photoUrl,
+                bannerUrl = bannerUrl,
+                bannerOffsetY = bannerOffsetY,
+                bannerZoom = bannerZoom
             )
             _busy.value = false
             result.onSuccess { updated ->
@@ -536,6 +604,7 @@ class AdiConnectViewModel(
         _messagesState.value = UiState.Loading
         _typingUsers.value = emptyList()
         markRoomRead(roomId)
+        ensureRoomThemeLoaded(roomId)
 
         messageListenerJob?.cancel()
         messageListenerJob = viewModelScope.launch {
@@ -776,27 +845,170 @@ class AdiConnectViewModel(
 
     fun pinMessage(room: ConnectRoom, msg: ConnectMessage) {
         viewModelScope.launch {
-            connectRepo.pinMessage(currentUserId, room, msg.id, msg.text, _myProfile.value.displayName)
+            connectRepo.pinMessage(
+                userId = currentUserId,
+                room = room,
+                messageId = msg.id,
+                messageText = msg.text,
+                senderName = msg.senderName,
+                pinnedByName = _myProfile.value.displayName
+            )
                 .onSuccess { emitFeedback("تم تثبيت الرسالة للجميع.") }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تثبيت الرسالة.") }
         }
     }
 
-    fun unpinMessage(roomId: String) {
+    fun unpinMessage(room: ConnectRoom, messageId: String? = null) {
         viewModelScope.launch {
-            connectRepo.unpinMessage(currentUserId, roomId)
+            connectRepo.unpinMessage(currentUserId, room, messageId)
                 .onSuccess { emitFeedback("تم إلغاء تثبيت الرسالة.") }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إلغاء التثبيت.") }
         }
     }
 
-    fun deleteMessage(roomId: String, messageId: String) {
+    fun toggleReaction(roomId: String, message: ConnectMessage, emoji: String) {
+        soundEngine.playTap()
         viewModelScope.launch {
-            connectRepo.deleteMessage(currentUserId, roomId, messageId)
-                .onSuccess { emitFeedback("تم حذف الرسالة.") }
-                .onFailure { emitFeedback(it.localizedMessage ?: "لا يمكنك حذف هذه الرسالة.") }
+            connectRepo.toggleReaction(currentUserId, roomId, message, emoji)
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تحديث التفاعل.") }
         }
     }
+
+    fun deleteMessageForMe(roomId: String, messageId: String) {
+        viewModelScope.launch {
+            connectRepo.deleteMessageForMe(currentUserId, roomId, messageId)
+                .onSuccess { emitFeedback("تم حذف الرسالة لديك فقط.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر حذف الرسالة.") }
+        }
+    }
+
+    fun deleteMessageForEveryone(roomId: String, messageId: String) {
+        viewModelScope.launch {
+            connectRepo.deleteMessageForEveryone(currentUserId, roomId, messageId)
+                .onSuccess { emitFeedback("تم حذف الرسالة لدى الجميع.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "لا يمكنك حذف هذه الرسالة لدى الجميع.") }
+        }
+    }
+
+    fun deleteMessage(roomId: String, messageId: String) {
+        deleteMessageForEveryone(roomId, messageId)
+    }
+
+    // --- 24h Statuses / Stories ---
+    fun createStatus(
+        text: String,
+        imageBase64: String,
+        bgColorHex: String,
+        visibility: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            val friendUids = (friendsState.value as? UiState.Success)?.data?.map { it.friendUid }.orEmpty()
+            val result = socialRepo.createStatus(
+                userId = currentUserId,
+                profile = _myProfile.value,
+                text = text,
+                imageBase64 = imageBase64,
+                bgColorHex = bgColorHex,
+                visibility = visibility,
+                friendUids = friendUids
+            )
+            _busy.value = false
+            result.onSuccess {
+                soundEngine.playSuccess()
+                emitFeedback("تم نشر حالتك (تختفي تلقائياً بعد 24 ساعة).")
+                onDone()
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر نشر الحالة.")
+            }
+        }
+    }
+
+    fun markStatusViewed(status: ConnectStatus) {
+        if (status.userId == currentUserId || currentUserId in status.viewerUids) return
+        viewModelScope.launch {
+            socialRepo.markStatusViewed(
+                userId = currentUserId,
+                status = status,
+                viewerName = _myProfile.value.displayName,
+                viewerPhotoUrl = _myProfile.value.photoUrl
+            )
+        }
+    }
+
+    fun deleteStatus(statusId: String) {
+        viewModelScope.launch {
+            socialRepo.deleteStatus(currentUserId, statusId)
+                .onSuccess { emitFeedback("تم حذف الحالة.") }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر حذف الحالة.") }
+        }
+    }
+
+    // --- Real WebRTC Voice Calls ---
+    fun startCall(room: ConnectRoom) {
+        if (activeCallState.value != null) {
+            emitFeedback("لديك مكالمة نشطة بالفعل.")
+            return
+        }
+        viewModelScope.launch {
+            soundEngine.playPulse()
+            callRepo.createCall(currentUserId, room, _myProfile.value)
+                .onSuccess { call ->
+                    callManager.attachToCall(call) {
+                        emitFeedback("انتهت المكالمة.")
+                    }
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر بدء المكالمة الصوتية.")
+                }
+        }
+    }
+
+    fun answerCall(call: ConnectCall) {
+        _incomingCall.value = null
+        viewModelScope.launch {
+            callRepo.joinOrAnswerCall(currentUserId, call)
+                .onSuccess {
+                    soundEngine.playSuccess()
+                    callManager.attachToCall(call.copy(status = CallStatus.ACTIVE.name)) {
+                        emitFeedback("انتهت المكالمة.")
+                    }
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر الرد على المكالمة.")
+                }
+        }
+    }
+
+    fun declineCall(call: ConnectCall) {
+        dismissedCallIds.add(call.id)
+        _incomingCall.value = null
+        viewModelScope.launch {
+            callRepo.declineCall(currentUserId, call)
+        }
+    }
+
+    fun joinGroupCall(call: ConnectCall) {
+        if (activeCallState.value != null) {
+            emitFeedback("أنهِ المكالمة الحالية أولاً.")
+            return
+        }
+        answerCall(call)
+    }
+
+    fun leaveOrEndCall() {
+        val current = activeCallState.value?.call ?: return
+        callManager.detach()
+        viewModelScope.launch {
+            callRepo.leaveOrEndCall(currentUserId, current)
+            emitFeedback("تم إنهاء المكالمة.")
+        }
+    }
+
+    fun toggleCallMute() = callManager.toggleMute()
+    fun toggleCallSpeaker() = callManager.toggleSpeaker()
 
     fun updateGroupTitle(room: ConnectRoom, newTitle: String) {
         viewModelScope.launch {
@@ -910,6 +1122,7 @@ class AdiConnectViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        callManager.release()
         voicePlayer.stop()
         voiceRecorder.cancelRecording()
         playbackProgressJob?.cancel()

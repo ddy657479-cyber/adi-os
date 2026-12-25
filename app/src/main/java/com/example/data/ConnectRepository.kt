@@ -593,14 +593,30 @@ class ConnectRepository(
         room: ConnectRoom,
         messageId: String,
         messageText: String,
+        senderName: String,
         pinnedByName: String
     ): Result<Unit> = try {
         requireUserId(userId)
+        val safeId = messageId.take(128)
+        val safeText = messageText.trim().take(200)
+        val safeSender = senderName.trim().take(60)
+        val safePinner = pinnedByName.trim().take(60)
+        val existing = room.pinnedItems().filter { it.id != safeId }.toMutableList()
+        existing.add(0, PinnedMessageItem(safeId, safeText, safeSender, safePinner))
+        val trimmed = existing.take(20).map {
+            mapOf(
+                "id" to it.id,
+                "text" to it.text,
+                "senderName" to it.senderName,
+                "pinnedByName" to it.pinnedByName
+            )
+        }
         db.collection("connect_rooms").document(room.id).update(
             mapOf(
-                "pinnedMessageId" to messageId.take(128),
-                "pinnedMessageText" to messageText.trim().take(200),
-                "pinnedByName" to pinnedByName.trim().take(60),
+                "pinnedMessageId" to safeId,
+                "pinnedMessageText" to safeText,
+                "pinnedByName" to safePinner,
+                "pinnedMessages" to trimmed,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -612,13 +628,28 @@ class ConnectRepository(
         Result.failure(e)
     }
 
-    suspend fun unpinMessage(userId: String, roomId: String): Result<Unit> = try {
+    suspend fun unpinMessage(userId: String, room: ConnectRoom, messageId: String? = null): Result<Unit> = try {
         requireUserId(userId)
-        db.collection("connect_rooms").document(roomId).update(
+        val remaining = if (messageId.isNullOrBlank()) {
+            emptyList()
+        } else {
+            room.pinnedItems().filter { it.id != messageId }
+        }
+        val latest = remaining.firstOrNull()
+        val mapped = remaining.map {
             mapOf(
-                "pinnedMessageId" to "",
-                "pinnedMessageText" to "",
-                "pinnedByName" to "",
+                "id" to it.id,
+                "text" to it.text,
+                "senderName" to it.senderName,
+                "pinnedByName" to it.pinnedByName
+            )
+        }
+        db.collection("connect_rooms").document(room.id).update(
+            mapOf(
+                "pinnedMessageId" to (latest?.id.orEmpty()),
+                "pinnedMessageText" to (latest?.text.orEmpty()),
+                "pinnedByName" to (latest?.pinnedByName.orEmpty()),
+                "pinnedMessages" to mapped,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -626,8 +657,126 @@ class ConnectRepository(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId")
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/${room.id}")
         Result.failure(e)
+    }
+
+    suspend fun toggleReaction(
+        userId: String,
+        roomId: String,
+        message: ConnectMessage,
+        emoji: String
+    ): Result<Unit> = try {
+        val uid = requireUserId(userId)
+        val msgRef = db.collection("connect_rooms").document(roomId)
+            .collection("messages").document(message.id)
+        db.runTransaction { tx ->
+            val snap = tx.get(msgRef)
+            @Suppress("UNCHECKED_CAST")
+            val rawMap = (snap.get("reactions") as? Map<String, List<String>>)?.toMutableMap() ?: mutableMapOf()
+            val list = rawMap[emoji]?.toMutableList() ?: mutableListOf()
+            if (uid in list) list.remove(uid) else list.add(uid)
+            if (list.isEmpty()) rawMap.remove(emoji) else rawMap[emoji] = list.distinct()
+            tx.update(
+                msgRef,
+                mapOf(
+                    "reactions" to rawMap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId/messages/${message.id}")
+        Result.failure(e)
+    }
+
+    suspend fun deleteMessageForMe(userId: String, roomId: String, messageId: String): Result<Unit> = try {
+        val uid = requireUserId(userId)
+        db.collection("connect_rooms").document(roomId)
+            .collection("messages").document(messageId)
+            .update(
+                mapOf(
+                    "deletedForUids" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun deleteMessageForEveryone(userId: String, roomId: String, messageId: String): Result<Unit> = try {
+        requireUserId(userId)
+        db.collection("connect_rooms").document(roomId)
+            .collection("messages").document(messageId)
+            .update(
+                mapOf(
+                    "deletedForEveryone" to true,
+                    "text" to "تم حذف هذه الرسالة",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        runCatching {
+            db.collection("connect_rooms").document(roomId)
+                .collection("voice_notes").document(messageId)
+                .delete()
+                .await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "connect_rooms/$roomId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    // --- Remote Per-Room Wallpaper Backup Sync ---
+    suspend fun saveRoomThemeRemote(userId: String, roomId: String, wallpaperDataUri: String, dimAlpha: Float) {
+        runCatching {
+            val uid = requireUserId(userId)
+            val safeUri = wallpaperDataUri.take(180_000)
+            val ref = db.collection("users").document(uid).collection("room_themes").document(roomId)
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "roomId" to roomId,
+                        "wallpaperDataUri" to safeUri,
+                        "dimAlpha" to dimAlpha.toDouble().coerceIn(0.1, 0.9),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "wallpaperDataUri" to safeUri,
+                        "dimAlpha" to dimAlpha.toDouble().coerceIn(0.1, 0.9),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    suspend fun fetchRoomThemeRemote(userId: String, roomId: String): RoomThemeBackup? = runCatching {
+        val uid = requireUserId(userId)
+        val snap = db.collection("users").document(uid).collection("room_themes").document(roomId).get().await()
+        if (snap.exists()) snap.toObject(RoomThemeBackup::class.java) else null
+    }.getOrNull()
+
+    suspend fun clearRoomThemeRemote(userId: String, roomId: String) {
+        runCatching {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("room_themes").document(roomId).delete().await()
+        }
     }
 
     suspend fun markRoomRead(userId: String, roomId: String) {

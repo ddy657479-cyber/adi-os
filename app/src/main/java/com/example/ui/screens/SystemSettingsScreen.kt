@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VolumeUp
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeAccent
 import com.example.data.UserProfile
+import com.example.data.UserSession
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
@@ -62,11 +64,15 @@ fun SystemSettingsScreen(
     profile: UserProfile?,
     currentUserId: String,
     databaseId: String,
+    sessions: List<UserSession>,
+    currentDeviceId: String,
     onSelectAccent: (ThemeAccent) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
     onTestSound: () -> Unit,
     onClearNotifications: () -> Unit,
+    onRevokeSession: (String) -> Unit,
+    onRevokeOtherSessions: () -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -78,6 +84,7 @@ fun SystemSettingsScreen(
 
     var confirmClearNotifications by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var showDevicesSheet by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdiModuleTopBar(
@@ -211,6 +218,36 @@ fun SystemSettingsScreen(
                 }
             }
 
+            // Connected Devices Card
+            item {
+                val activeCount = sessions.count { !it.revoked }
+                AdiGlassCard(
+                    accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    contentPadding = 16.dp
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Devices, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("الأجهزة المتصلة", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "راجع الأجهزة التي سجّلت دخولها بحسابك ($activeCount نشط) وأنهِ أي جلسة غير معروفة.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AdiGlowButton(
+                        text = "إدارة الأجهزة المتصلة",
+                        icon = Icons.Default.Devices,
+                        secondaryStyle = true,
+                        onClick = { showDevicesSheet = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_connected_devices_button")
+                    )
+                }
+            }
+
             // Maintenance Actions
             item {
                 AdiGlowButton(
@@ -277,6 +314,16 @@ fun SystemSettingsScreen(
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text("إلغاء") }
             }
+        )
+    }
+
+    if (showDevicesSheet) {
+        ConnectedDevicesSheet(
+            sessions = sessions,
+            currentDeviceId = currentDeviceId,
+            onRevokeDevice = onRevokeSession,
+            onRevokeAllOthers = onRevokeOtherSessions,
+            onDismiss = { showDevicesSheet = false }
         )
     }
 }

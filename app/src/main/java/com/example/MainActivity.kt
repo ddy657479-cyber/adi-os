@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -62,6 +63,7 @@ import com.example.core.adiSignOut
 import com.example.core.configureAppCheck
 import com.example.data.AdiModule
 import com.example.data.AdiRepository
+import com.example.data.ConnectCallRepository
 import com.example.data.ConnectRepository
 import com.example.data.ConnectSocialRepository
 import com.example.data.ThemeAccent
@@ -72,6 +74,7 @@ import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.adiDockItems
 import com.example.ui.screens.AdiConnectScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ConnectCallOverlay
 import com.example.ui.screens.CreativeLabScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DigitalVaultScreen
@@ -214,13 +217,15 @@ private fun AdiAuthenticatedShell(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val deviceId = ConnectLocalStore(app.applicationContext).getOrCreateDeviceId()
                 AdiOsViewModel(
                     repository = AdiRepository(db),
                     currentUserId = userId,
                     defaultDisplayName = displayName,
                     userEmail = email,
                     photoUrl = photoUrl,
-                    databaseId = databaseId
+                    databaseId = databaseId,
+                    currentDeviceId = deviceId
                 )
             }
         }
@@ -237,6 +242,7 @@ private fun AdiAuthenticatedShell(
                     appContext = app.applicationContext,
                     connectRepo = ConnectRepository(db),
                     socialRepo = ConnectSocialRepository(db),
+                    callRepo = ConnectCallRepository(db),
                     localStore = ConnectLocalStore(app.applicationContext),
                     adiRepo = AdiRepository(db),
                     soundEngine = vm.soundEngine,
@@ -255,6 +261,8 @@ private fun AdiAuthenticatedShell(
     val mediaItemsState by vm.mediaItemsState.collectAsStateWithLifecycle()
     val secretLogsState by vm.secretLogsState.collectAsStateWithLifecycle()
     val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
+    val sessionsState by vm.sessionsState.collectAsStateWithLifecycle()
+    val sessionRevoked by vm.sessionRevoked.collectAsStateWithLifecycle()
     val creativeAiState by vm.creativeAiState.collectAsStateWithLifecycle()
     val oracleAiState by vm.oracleAiState.collectAsStateWithLifecycle()
     val activeAmbient by vm.activeAmbient.collectAsStateWithLifecycle()
@@ -265,6 +273,10 @@ private fun AdiAuthenticatedShell(
     val connectPublicRoomsState by connectVm.publicRoomsState.collectAsStateWithLifecycle()
     val connectFriendsState by connectVm.friendsState.collectAsStateWithLifecycle()
     val connectFriendRequestsState by connectVm.friendRequestsState.collectAsStateWithLifecycle()
+    val connectStatusesState by connectVm.statusesState.collectAsStateWithLifecycle()
+    val connectActiveCallsState by connectVm.activeCallsState.collectAsStateWithLifecycle()
+    val connectIncomingCall by connectVm.incomingCall.collectAsStateWithLifecycle()
+    val connectActiveCallState by connectVm.activeCallState.collectAsStateWithLifecycle()
     val connectSelectedRoomId by connectVm.selectedRoomId.collectAsStateWithLifecycle()
     val connectMessagesState by connectVm.messagesState.collectAsStateWithLifecycle()
     val connectTypingUsers by connectVm.typingUsers.collectAsStateWithLifecycle()
@@ -285,10 +297,13 @@ private fun AdiAuthenticatedShell(
     val mediaItems = (mediaItemsState as? UiState.Success)?.data.orEmpty()
     val secretLogs = (secretLogsState as? UiState.Success)?.data.orEmpty()
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
     val connectRooms = (connectRoomsState as? UiState.Success)?.data.orEmpty()
     val connectFriends = (connectFriendsState as? UiState.Success)?.data.orEmpty()
     val connectFriendRequests = (connectFriendRequestsState as? UiState.Success)?.data.orEmpty()
     val connectBlockedUsers = (connectBlockedState as? UiState.Success)?.data.orEmpty()
+    val connectStatuses = (connectStatusesState as? UiState.Success)?.data.orEmpty()
+    val connectActiveCalls = (connectActiveCallsState as? UiState.Success)?.data.orEmpty()
 
     val activeAccent = ThemeAccent.fromRaw(profile?.themeAccent)
     val motionReduced = profile?.motionReduced ?: false
@@ -311,16 +326,37 @@ private fun AdiAuthenticatedShell(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, connectVm) {
+    DisposableEffect(lifecycleOwner, connectVm, vm) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> connectVm.setPresence(true)
+                Lifecycle.Event.ON_START -> {
+                    connectVm.setPresence(true)
+                    val devType = when {
+                        Build.MODEL.contains("sdk", ignoreCase = true) ||
+                            Build.MODEL.contains("Emulator", ignoreCase = true) -> "EMULATOR"
+                        context.resources.configuration.smallestScreenWidthDp >= 600 -> "TABLET"
+                        else -> "PHONE"
+                    }
+                    vm.registerDeviceSession(
+                        deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+                        deviceModel = Build.MODEL,
+                        osVersion = "Android ${Build.VERSION.RELEASE}",
+                        deviceType = devType
+                    )
+                }
                 Lifecycle.Event.ON_STOP -> connectVm.setPresence(false)
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(sessionRevoked) {
+        if (sessionRevoked) {
+            vm.soundEngine.stopAmbient()
+            adiSignOut(credentialManager = credentialManager, scope = scope)
+        }
     }
 
     LaunchedEffect(pendingInviteCode) {
@@ -511,14 +547,16 @@ private fun AdiAuthenticatedShell(
                                     )
                                     AdiModule.USER_PROFILE -> UserProfileScreen(
                                         profile = profile,
-                                        userEmail = email,
+                                        publicUsername = connectProfile.username,
                                         photoUrl = photoUrl,
                                         completedTasks = tasks.count { it.done },
                                         vaultCount = vaultItems.size,
                                         creativeCount = creativeEntries.size,
                                         mediaCount = mediaItems.size,
                                         secretLogCount = secretLogs.size,
-                                        onSaveProfile = vm::updateProfileDetails,
+                                        onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom ->
+                                            vm.updateProfileDetails(name, codename, bio, pUrl, bUrl, bOff, bZoom)
+                                        },
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -526,11 +564,15 @@ private fun AdiAuthenticatedShell(
                                         profile = profile,
                                         currentUserId = userId,
                                         databaseId = vm.databaseId,
+                                        sessions = sessions,
+                                        currentDeviceId = vm.currentDeviceId,
                                         onSelectAccent = vm::setThemeAccent,
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onTestSound = vm::playSuccess,
                                         onClearNotifications = { vm.clearAllNotifications(notifications) },
+                                        onRevokeSession = vm::revokeSession,
+                                        onRevokeOtherSessions = { vm.revokeOtherSessions(sessions) },
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -545,6 +587,8 @@ private fun AdiAuthenticatedShell(
                                         messagesState = connectMessagesState,
                                         typingUsers = connectTypingUsers,
                                         blockedUsers = connectBlockedUsers,
+                                        statuses = connectStatuses,
+                                        activeCalls = connectActiveCalls,
                                         unreadRoomIds = connectUnreadRoomIds,
                                         mutedRoomIds = connectMutedRoomIds,
                                         roomThemeVersion = connectThemeVersion,
@@ -560,6 +604,8 @@ private fun AdiAuthenticatedShell(
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,
+                                        onStartCall = connectVm::startCall,
+                                        onJoinGroupCall = connectVm::joinGroupCall,
                                         onRedeemInvite = { code, onDone ->
                                             connectVm.redeemInvite(code) { onDone() }
                                         },
@@ -569,10 +615,13 @@ private fun AdiAuthenticatedShell(
                                         onJoinPublicRoom = connectVm::joinPublicRoom,
                                         onAddFriendToGroup = connectVm::addFriendToGroup,
                                         onUpdateGroupPhoto = connectVm::updateGroupPhoto,
-                                        onUpdateProfile = { name, username, bio, status, photo, onDone ->
-                                            connectVm.updateProfileDetails(name, username, bio, status, photo, onDone)
+                                        onUpdateProfile = { name, username, bio, status, photo, banner, offsetY, zoom, onDone ->
+                                            connectVm.updateProfileDetails(name, username, bio, status, photo, banner, offsetY, zoom, onDone)
                                         },
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
+                                        onCreateStatus = connectVm::createStatus,
+                                        onMarkStatusViewed = connectVm::markStatusViewed,
+                                        onDeleteStatus = connectVm::deleteStatus,
                                         onSearchUsername = connectVm::searchUsername,
                                         onHandleQrPayload = connectVm::handleQrPayload,
                                         onSendFriendRequest = connectVm::sendFriendRequest,
@@ -587,7 +636,9 @@ private fun AdiAuthenticatedShell(
                                         onEditMessage = connectVm::editMessage,
                                         onPinMessage = connectVm::pinMessage,
                                         onUnpinMessage = connectVm::unpinMessage,
-                                        onDeleteMessage = connectVm::deleteMessage,
+                                        onToggleReaction = connectVm::toggleReaction,
+                                        onDeleteMessageForMe = connectVm::deleteMessageForMe,
+                                        onDeleteMessageForEveryone = connectVm::deleteMessageForEveryone,
                                         onTypingChanged = connectVm::updateTyping,
                                         onToggleMute = connectVm::toggleRoomMute,
                                         onSaveWallpaper = connectVm::saveRoomWallpaper,
@@ -620,6 +671,20 @@ private fun AdiAuthenticatedShell(
                             }
                         }
                     }
+                }
+
+                // Global WebRTC Call Overlay (Incoming / Active / Group Calls)
+                if (connectIncomingCall != null || connectActiveCallState != null) {
+                    ConnectCallOverlay(
+                        incomingCall = connectIncomingCall,
+                        activeCallState = connectActiveCallState,
+                        currentUserId = userId,
+                        onAnswer = connectVm::answerCall,
+                        onDecline = connectVm::declineCall,
+                        onToggleMute = connectVm::toggleCallMute,
+                        onToggleSpeaker = connectVm::toggleCallSpeaker,
+                        onEndCall = connectVm::leaveOrEndCall
+                    )
                 }
             }
         }

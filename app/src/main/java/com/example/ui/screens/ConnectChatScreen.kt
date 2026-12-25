@@ -98,6 +98,8 @@ import com.example.core.ConnectVoiceRecorder
 import com.example.core.RecordedVoiceClip
 import com.example.core.RoomThemeConfig
 import com.example.core.VoicePlaybackState
+import androidx.compose.material.icons.filled.Call
+import com.example.data.ConnectCall
 import com.example.data.ConnectFriend
 import com.example.data.ConnectMessage
 import com.example.data.ConnectMessageType
@@ -130,15 +132,20 @@ fun ConnectChatScreen(
     voiceRecorder: ConnectVoiceRecorder,
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
+    activeGroupCall: ConnectCall? = null,
     onBack: () -> Unit,
+    onStartCall: () -> Unit,
+    onJoinGroupCall: (ConnectCall) -> Unit,
     onSendMessage: (String, ConnectMessage?, () -> Unit) -> Unit,
     onSendSticker: (ConnectSticker, ConnectMessage?) -> Unit,
     onSendVoiceClip: (RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
     onTogglePlayVoice: (ConnectMessage) -> Unit,
     onEditMessage: (String, String, () -> Unit) -> Unit,
     onPinMessage: (ConnectMessage) -> Unit,
-    onUnpinMessage: () -> Unit,
-    onDeleteMessage: (String) -> Unit,
+    onUnpinMessage: (String?) -> Unit,
+    onToggleReaction: (ConnectMessage, String) -> Unit,
+    onDeleteMessageForMe: (String) -> Unit,
+    onDeleteMessageForEveryone: (String) -> Unit,
     onTypingChanged: (Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onApplyWallpaper: (Uri, Float) -> Unit,
@@ -183,6 +190,37 @@ fun ConnectChatScreen(
     var replyTarget by remember { mutableStateOf<ConnectMessage?>(null) }
     var editTarget by remember { mutableStateOf<ConnectMessage?>(null) }
     var pinnedDismissed by remember(room.id, room.pinnedMessageId) { mutableStateOf(false) }
+    var showPinnedSheet by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    var reactionsDetailMsg by remember { mutableStateOf<ConnectMessage?>(null) }
+    var deletingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
+    var pendingStartCall by remember { mutableStateOf(false) }
+
+    val callMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (pendingStartCall) {
+                pendingStartCall = false
+                onStartCall()
+            }
+        } else {
+            pendingStartCall = false
+            Toast.makeText(context, "يرجى السماح بإذن الميكروفون لإجراء المكالمات الصوتية.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val requestVoiceCall: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) onStartCall() else {
+            pendingStartCall = true
+            callMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     // Voice recording & preview state
     var isRecording by remember { mutableStateOf(false) }
@@ -245,7 +283,31 @@ fun ConnectChatScreen(
     }
 
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val messagesList = (messagesState as? UiState.Success)?.data.orEmpty()
+    val rawMessagesList = (messagesState as? UiState.Success)?.data.orEmpty()
+    val messagesList = remember(rawMessagesList, currentUserId) {
+        rawMessagesList.filter { !it.isHiddenFor(currentUserId) }
+    }
+    val pinnedItems = remember(room.pinnedMessages, room.pinnedMessageId, room.pinnedMessageText, room.pinnedByName) {
+        room.pinnedItems()
+    }
+    val searchMatches = remember(messagesList, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else messagesList.filter { !it.deletedForEveryone && it.text.lowercase().contains(q) }
+    }
+    val jumpToMessageId: (String) -> Unit = { targetId ->
+        val idx = messagesList.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            highlightedMessageId = targetId
+            scope.launch {
+                listState.animateScrollToItem(idx)
+                delay(2000L)
+                if (highlightedMessageId == targetId) highlightedMessageId = null
+            }
+        } else {
+            Toast.makeText(context, "الرسالة غير موجودة في القائمة الحالية.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val showScrollToBottom by remember {
         derivedStateOf {
@@ -304,6 +366,8 @@ fun ConnectChatScreen(
                 isGroup = isGroupLike,
                 isMuted = isMuted,
                 onBack = onBack,
+                onStartCall = requestVoiceCall,
+                onOpenSearch = { showSearchBar = !showSearchBar },
                 onManageGroup = { showManageSheet = true },
                 onShareInvite = if (isGroupLike && room.inviteCode.isNotBlank()) shareGroupInvite else null,
                 menuContent = {
@@ -389,17 +453,51 @@ fun ConnectChatScreen(
                 }
             )
 
+            if (showSearchBar) {
+                InChatSearchBar(
+                    query = searchQuery,
+                    matches = searchMatches,
+                    onQueryChange = { searchQuery = it },
+                    onJumpToMessage = { m -> jumpToMessageId(m.id) },
+                    onClose = {
+                        showSearchBar = false
+                        searchQuery = ""
+                    }
+                )
+            }
+
+            if (activeGroupCall != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Call, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "مكالمة جماعية نشطة (${activeGroupCall.participantUids.size} مشارك)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    TextButton(onClick = { onJoinGroupCall(activeGroupCall) }) {
+                        Text("انضمام", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
             if (!activePinnedText.isNullOrBlank()) {
+                val badgeCount = if (pinnedItems.size > 1) " (${pinnedItems.size})" else ""
                 PinnedMessageBanner(
                     text = activePinnedText,
-                    pinnedBy = room.pinnedByName,
+                    pinnedBy = "${room.pinnedByName}$badgeCount",
                     onDismiss = {
-                        if (isAdmin || !isGroupLike) onUnpinMessage() else pinnedDismissed = true
+                        if (isAdmin || !isGroupLike) onUnpinMessage(room.pinnedMessageId) else pinnedDismissed = true
                     },
-                    onClick = {
-                        val idx = messagesList.indexOfFirst { it.id == room.pinnedMessageId }
-                        if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
-                    }
+                    onClick = { showPinnedSheet = true }
                 )
             }
 
@@ -474,13 +572,17 @@ fun ConnectChatScreen(
                                     } else {
                                         ConnectMessageBubble(
                                             msg = msg,
+                                            currentUserId = currentUserId,
                                             isMine = isMine,
                                             isGroup = isGroupLike,
                                             timestampText = tsText,
                                             isSent = msg.createdAt != null,
                                             isRead = isMine && room.isReadByOthers(currentUserId, msg.createdAt),
+                                            isHighlighted = msg.id == highlightedMessageId,
                                             playbackState = voicePlaybackState,
                                             onToggleVoicePlay = { onTogglePlayVoice(msg) },
+                                            onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                                            onOpenReactionsDetail = { reactionsDetailMsg = msg },
                                             onLongClick = { selectedMessageForActions = msg }
                                         )
                                     }
@@ -598,28 +700,48 @@ fun ConnectChatScreen(
     selectedMessageForActions?.let { msg ->
         val isMine = msg.senderId == currentUserId
         val msgType = ConnectMessageType.fromRaw(msg.messageType)
-        val canEdit = isMine && msgType == ConnectMessageType.TEXT && msg.id.isNotBlank()
-        val canDelete = isMine || (isGroupLike && isAdmin)
-        val isPinned = room.pinnedMessageId == msg.id && msg.id.isNotBlank()
+        val canEdit = isMine && msgType == ConnectMessageType.TEXT && msg.id.isNotBlank() && !msg.deletedForEveryone
+        val canDeleteForEveryone = (isMine || (isGroupLike && isAdmin)) && !msg.deletedForEveryone
+        val isPinned = pinnedItems.any { it.id == msg.id } && msg.id.isNotBlank()
+        val quickReactionEmojis = listOf("❤️", "😂", "👍", "🔥")
         AlertDialog(
             onDismissRequest = { selectedMessageForActions = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("إجراءات الرسالة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!msg.deletedForEveryone && msg.id.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            quickReactionEmojis.forEach { emoji ->
+                                TextButton(
+                                    onClick = {
+                                        onToggleReaction(msg, emoji)
+                                        selectedMessageForActions = null
+                                    }
+                                ) {
+                                    Text(emoji, style = MaterialTheme.typography.headlineSmall)
+                                }
+                            }
+                        }
+                    }
                     Text(msg.text.take(140), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
-                    OutlinedButton(
-                        onClick = {
-                            replyTarget = msg
-                            editTarget = null
-                            selectedMessageForActions = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("الرد على الرسالة")
+                    if (!msg.deletedForEveryone) {
+                        OutlinedButton(
+                            onClick = {
+                                replyTarget = msg
+                                editTarget = null
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("الرد على الرسالة")
+                        }
                     }
                     if (canEdit) {
                         OutlinedButton(
@@ -636,45 +758,47 @@ fun ConnectChatScreen(
                             Text("تعديل الرسالة")
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            if (isPinned) onUnpinMessage() else onPinMessage(msg)
-                            selectedMessageForActions = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isPinned) "إلغاء التثبيت" else "تثبيت الرسالة للجميع")
+                    if (!msg.deletedForEveryone) {
+                        OutlinedButton(
+                            onClick = {
+                                if (isPinned) onUnpinMessage(msg.id) else onPinMessage(msg)
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isPinned) "إلغاء التثبيت" else "تثبيت الرسالة للجميع")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(msg.text))
+                                Toast.makeText(context, "تم نسخ الرسالة", Toast.LENGTH_SHORT).show()
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("نسخ النص")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, msg.text)
+                                }
+                                context.startActivity(Intent.createChooser(share, "مشاركة الرسالة"))
+                                selectedMessageForActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("مشاركة الرسالة")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(msg.text))
-                            Toast.makeText(context, "تم نسخ الرسالة", Toast.LENGTH_SHORT).show()
-                            selectedMessageForActions = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("نسخ النص")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, msg.text)
-                            }
-                            context.startActivity(Intent.createChooser(share, "مشاركة الرسالة"))
-                            selectedMessageForActions = null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("مشاركة الرسالة")
-                    }
-                    if (!isMine) {
+                    if (!isMine && !msg.deletedForEveryone) {
                         OutlinedButton(
                             onClick = {
                                 reportingMessage = msg
@@ -698,10 +822,10 @@ fun ConnectChatScreen(
                             Text("حظر المرسل (${msg.senderName})", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    if (canDelete && msg.id.isNotBlank()) {
+                    if (msg.id.isNotBlank()) {
                         OutlinedButton(
                             onClick = {
-                                onDeleteMessage(msg.id)
+                                deletingMessage = msg
                                 selectedMessageForActions = null
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -714,6 +838,44 @@ fun ConnectChatScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { selectedMessageForActions = null }) { Text("إغلاق") } }
+        )
+    }
+
+    deletingMessage?.let { msg ->
+        val isMine = msg.senderId == currentUserId
+        val canEveryone = (isMine || (isGroupLike && isAdmin)) && !msg.deletedForEveryone
+        DeleteMessageDialog(
+            canDeleteForEveryone = canEveryone,
+            onDeleteForMe = {
+                onDeleteMessageForMe(msg.id)
+                deletingMessage = null
+            },
+            onDeleteForEveryone = {
+                onDeleteMessageForEveryone(msg.id)
+                deletingMessage = null
+            },
+            onDismiss = { deletingMessage = null }
+        )
+    }
+
+    if (showPinnedSheet) {
+        PinnedMessagesSheet(
+            items = pinnedItems,
+            canUnpin = isAdmin || !isGroupLike,
+            onJumpTo = jumpToMessageId,
+            onUnpinOne = { id -> onUnpinMessage(id) },
+            onDismiss = { showPinnedSheet = false }
+        )
+    }
+
+    reactionsDetailMsg?.let { msg ->
+        val fresh = messagesList.firstOrNull { it.id == msg.id } ?: msg
+        ReactionsDetailDialog(
+            message = fresh,
+            room = room,
+            currentUserId = currentUserId,
+            onToggleReaction = { emoji -> onToggleReaction(fresh, emoji) },
+            onDismiss = { reactionsDetailMsg = null }
         )
     }
 

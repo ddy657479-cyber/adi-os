@@ -720,3 +720,368 @@ test("ADI CONNECT Usernames, Friend Requests, Reciprocal Friends & Public Rooms"
     })
   );
 });
+
+test("ADI CONNECT Room Themes & Connected Sessions: owner-only isolation", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = past();
+
+  // Owner creates/updates/deletes room theme backup
+  const themeRef = alice.collection("users").doc(ALICE_UID).collection("room_themes").doc("room_1");
+  await assertSucceeds(
+    themeRef.set({
+      userId: ALICE_UID,
+      roomId: "room_1",
+      wallpaperDataUri: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      dimAlpha: 0.55,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    themeRef.update({
+      dimAlpha: 0.7,
+      updatedAt: recent(),
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("room_themes").doc("room_1").get());
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("room_themes").doc("room_1").set({
+      userId: ALICE_UID,
+      roomId: "room_1",
+      wallpaperDataUri: "data:image/jpeg;base64,/9j/4AAQ",
+      dimAlpha: 0.5,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Connected device session CRUD & revoke
+  const sessRef = alice.collection("users").doc(ALICE_UID).collection("sessions").doc("dev_android_1");
+  await assertSucceeds(
+    sessRef.set({
+      userId: ALICE_UID,
+      deviceId: "dev_android_1",
+      deviceName: "Pixel 8 Pro",
+      deviceModel: "Google Pixel 8 Pro",
+      osVersion: "Android 15",
+      deviceType: "PHONE",
+      active: true,
+      revoked: false,
+      lastActiveAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sessRef.update({
+      active: false,
+      revoked: true,
+      lastActiveAt: recent(),
+      updatedAt: recent(),
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("sessions").doc("dev_android_1").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("sessions").get());
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("sessions").doc("dev_android_1").update({
+      revoked: true,
+      active: false,
+      lastActiveAt: recent(),
+      updatedAt: recent(),
+    })
+  );
+});
+
+test("ADI CONNECT Banner Fields, Pinned Messages List, Reactions & Dual Delete", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = past();
+
+  // Profile banner fields validation
+  await assertSucceeds(
+    alice.collection("connect_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "علي",
+      codename: "ADI-ALI",
+      photoUrl: "",
+      inviteCode: "ADI-BANNER",
+      bannerUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      bannerOffsetY: -0.25,
+      bannerZoom: 1.5,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    alice.collection("connect_profiles").doc(ALICE_UID).update({
+      bannerZoom: 5.0,
+      updatedAt: recent(),
+    })
+  );
+
+  // Room with pinnedMessages list
+  const roomId = [ALICE_UID, BOB_UID].sort().join("__");
+  await assertSucceeds(
+    alice.collection("connect_rooms").doc(roomId).set({
+      roomType: "DIRECT",
+      title: "محادثة خاصة",
+      photoUrl: "",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      memberProfiles: {
+        [ALICE_UID]: { displayName: "علي", photoUrl: "", codename: "ADI-A" },
+        [BOB_UID]: { displayName: "عمر", photoUrl: "", codename: "ADI-B" },
+      },
+      inviteCode: "",
+      directKey: roomId,
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      lastMessageSenderName: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bob.collection("connect_rooms").doc(roomId).update({
+      pinnedMessageId: "m1",
+      pinnedMessageText: "رسالة مهمة",
+      pinnedByName: "عمر",
+      pinnedMessages: [
+        { id: "m1", text: "رسالة مهمة", senderName: "علي", pinnedByName: "عمر" },
+      ],
+      updatedAt: recent(),
+    })
+  );
+  await assertFails(
+    charlie.collection("connect_rooms").doc(roomId).update({
+      pinnedMessages: [],
+      updatedAt: recent(),
+    })
+  );
+
+  // Create message & test reactions, delete-for-me, delete-for-everyone
+  const msgRef = alice.collection("connect_rooms").doc(roomId).collection("messages").doc("m1");
+  await assertSucceeds(
+    msgRef.set({
+      roomId,
+      senderId: ALICE_UID,
+      senderName: "علي",
+      senderPhotoUrl: "",
+      text: "رسالة مهمة",
+      messageType: "TEXT",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob adds reaction
+  await assertSucceeds(
+    bob.collection("connect_rooms").doc(roomId).collection("messages").doc("m1").update({
+      reactions: { "❤️": [BOB_UID] },
+      updatedAt: recent(),
+    })
+  );
+  // Charlie cannot react
+  await assertFails(
+    charlie.collection("connect_rooms").doc(roomId).collection("messages").doc("m1").update({
+      reactions: { "🔥": [CHARLIE_UID] },
+      updatedAt: recent(),
+    })
+  );
+
+  // Bob deletes for self only (adds own UID)
+  await assertSucceeds(
+    bob.collection("connect_rooms").doc(roomId).collection("messages").doc("m1").update({
+      deletedForUids: [BOB_UID],
+      updatedAt: recent(),
+    })
+  );
+  // Bob cannot soft-delete Alice's message in a DIRECT room
+  await assertFails(
+    bob.collection("connect_rooms").doc(roomId).collection("messages").doc("m1").update({
+      deletedForEveryone: true,
+      text: "تم حذف هذه الرسالة",
+      updatedAt: recent(),
+    })
+  );
+  // Charlie cannot soft-delete Alice's message
+  await assertFails(
+    charlie.collection("connect_rooms").doc(roomId).collection("messages").doc("m1").update({
+      deletedForEveryone: true,
+      text: "تم حذف هذه الرسالة",
+      updatedAt: recent(),
+    })
+  );
+  // Alice (sender) soft-deletes for everyone with required tombstone text
+  await assertSucceeds(
+    msgRef.update({
+      deletedForEveryone: true,
+      text: "تم حذف هذه الرسالة",
+      updatedAt: recent(),
+    })
+  );
+  // Cannot edit after delete-for-everyone
+  await assertFails(
+    msgRef.update({
+      text: "محاولة تعديل",
+      edited: true,
+      updatedAt: recent(),
+    })
+  );
+});
+
+test("ADI CONNECT 24h Statuses: visibility privacy, viewer tracking & owner delete", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = past();
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  // Friends-only status from Alice allowing only Bob
+  await assertSucceeds(
+    alice.collection("connect_statuses").doc("st_friends").set({
+      userId: ALICE_UID,
+      displayName: "علي",
+      username: "prince_ali",
+      photoUrl: "",
+      text: "حالة للأصدقاء فقط",
+      bgColorHex: "#0B2E22",
+      imageBase64: "",
+      visibility: "FRIENDS",
+      allowedUids: [BOB_UID],
+      expiresAt,
+      viewerUids: [],
+      viewers: {},
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can view & mark self as viewer; Charlie is denied
+  await assertSucceeds(bob.collection("connect_statuses").doc("st_friends").get());
+  await assertFails(charlie.collection("connect_statuses").doc("st_friends").get());
+  await assertSucceeds(
+    bob.collection("connect_statuses").doc("st_friends").update({
+      viewerUids: [BOB_UID],
+      viewers: { [BOB_UID]: { displayName: "عمر", photoUrl: "" } },
+      updatedAt: recent(),
+    })
+  );
+  // Charlie cannot update viewers or delete
+  await assertFails(
+    charlie.collection("connect_statuses").doc("st_friends").update({
+      viewerUids: [BOB_UID, CHARLIE_UID],
+      viewers: { [CHARLIE_UID]: { displayName: "متسلل", photoUrl: "" } },
+      updatedAt: recent(),
+    })
+  );
+  await assertFails(bob.collection("connect_statuses").doc("st_friends").delete());
+
+  // Public status visible to Charlie
+  await assertSucceeds(
+    alice.collection("connect_statuses").doc("st_public").set({
+      userId: ALICE_UID,
+      displayName: "علي",
+      username: "prince_ali",
+      photoUrl: "",
+      text: "مرحباً بالجميع",
+      bgColorHex: "#1E1438",
+      imageBase64: "",
+      visibility: "EVERYONE",
+      allowedUids: [],
+      expiresAt,
+      viewerUids: [],
+      viewers: {},
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(charlie.collection("connect_statuses").doc("st_public").get());
+  // Owner can delete own status
+  await assertSucceeds(alice.collection("connect_statuses").doc("st_friends").delete());
+});
+
+test("ADI CONNECT WebRTC Voice Calls Signaling: member-only calls, signals & ICE candidates", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = past();
+  const callId = "call_direct_1";
+
+  await assertSucceeds(
+    alice.collection("connect_calls").doc(callId).set({
+      roomId: [ALICE_UID, BOB_UID].sort().join("__"),
+      roomType: "DIRECT",
+      callType: "DIRECT",
+      roomTitle: "مكالمة خاصة",
+      callerUid: ALICE_UID,
+      callerName: "علي",
+      callerPhotoUrl: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      participantUids: [ALICE_UID],
+      status: "RINGING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can read & answer; Charlie denied
+  await assertSucceeds(bob.collection("connect_calls").doc(callId).get());
+  await assertFails(charlie.collection("connect_calls").doc(callId).get());
+  await assertSucceeds(
+    bob.collection("connect_calls").doc(callId).update({
+      status: "ACTIVE",
+      participantUids: [ALICE_UID, BOB_UID],
+      startedAt: recent(),
+      updatedAt: recent(),
+    })
+  );
+
+  // SDP Offer/Answer signaling
+  await assertSucceeds(
+    alice.collection("connect_calls").doc(callId).collection("signals").doc("sig_1").set({
+      callId,
+      roomId: [ALICE_UID, BOB_UID].sort().join("__"),
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      signalType: "OFFER",
+      sdp: "v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\n",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(bob.collection("connect_calls").doc(callId).collection("signals").doc("sig_1").get());
+  await assertFails(charlie.collection("connect_calls").doc(callId).collection("signals").doc("sig_1").get());
+
+  // ICE candidates
+  await assertSucceeds(
+    bob.collection("connect_calls").doc(callId).collection("candidates").doc("cand_1").set({
+      callId,
+      roomId: [ALICE_UID, BOB_UID].sort().join("__"),
+      fromUid: BOB_UID,
+      toUid: ALICE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.10 54321 typ host",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(alice.collection("connect_calls").doc(callId).collection("candidates").doc("cand_1").get());
+  await assertFails(charlie.collection("connect_calls").doc(callId).collection("candidates").doc("cand_1").get());
+
+  // Signals & candidates immutable
+  await assertFails(
+    alice.collection("connect_calls").doc(callId).collection("signals").doc("sig_1").update({
+      sdp: "v=0 tampered sdp data",
+      updatedAt: recent(),
+    })
+  );
+});
+

@@ -21,6 +21,7 @@ import com.example.data.TaskPriority
 import com.example.data.ThemeAccent
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.UserSession
 import com.example.data.VaultCategory
 import com.example.data.VaultItem
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -61,6 +62,7 @@ class AdiOsViewModel(
     val userEmail: String?,
     val photoUrl: String?,
     val databaseId: String,
+    val currentDeviceId: String = "",
     private val aiEngine: AdiAiEngine = AdiAiEngine(),
     val soundEngine: AdiSoundEngine = AdiSoundEngine()
 ) : ViewModel() {
@@ -112,6 +114,12 @@ class AdiOsViewModel(
     val notificationsState: StateFlow<UiState<List<AdiNotification>>> =
         repository.observeNotifications(currentUserId).asUiState()
 
+    val sessionsState: StateFlow<UiState<List<UserSession>>> =
+        repository.observeSessions(currentUserId).asUiState()
+
+    private val _sessionRevoked = MutableStateFlow(false)
+    val sessionRevoked: StateFlow<Boolean> = _sessionRevoked.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -131,10 +139,22 @@ class AdiOsViewModel(
     private var creativeJob: Job? = null
     private var oracleJob: Job? = null
 
-    init {
+        init {
         viewModelScope.launch {
             repository.ensureProfileInitialized(currentUserId, defaultDisplayName)
                 .onFailure { emitMessage("تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: "خطأ"}") }
+        }
+        if (currentDeviceId.isNotBlank()) {
+            viewModelScope.launch {
+                sessionsState.collect { st ->
+                    if (st is UiState.Success) {
+                        val mine = st.data.firstOrNull { it.id == currentDeviceId }
+                        if (mine != null && mine.revoked) {
+                            _sessionRevoked.value = true
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -210,14 +230,83 @@ class AdiOsViewModel(
     }
 
     // --- Profile & Settings ---
-    fun updateProfileDetails(displayName: String, codename: String, bio: String) {
+    fun updateProfileDetails(
+        displayName: String,
+        codename: String,
+        bio: String,
+        photoUrl: String? = null,
+        bannerUrl: String? = null,
+        bannerOffsetY: Double? = null,
+        bannerZoom: Double? = null
+    ) {
         viewModelScope.launch {
-            repository.updateProfile(currentUserId, displayName = displayName, codename = codename, bio = bio)
+            repository.updateProfile(
+                userId = currentUserId,
+                displayName = displayName,
+                codename = codename,
+                bio = bio,
+                photoUrl = photoUrl,
+                bannerUrl = bannerUrl,
+                bannerOffsetY = bannerOffsetY,
+                bannerZoom = bannerZoom
+            )
                 .onSuccess {
                     soundEngine.playSuccess()
                     emitMessage("تم تحديث الملف الشخصي.")
                 }
                 .onFailure { emitMessage(it.localizedMessage ?: "تعذر حفظ الملف الشخصي.") }
+        }
+    }
+
+    fun registerDeviceSession(
+        deviceName: String,
+        deviceModel: String,
+        osVersion: String,
+        deviceType: String
+    ) {
+        if (currentDeviceId.isBlank()) return
+        viewModelScope.launch {
+            repository.registerOrHeartbeatSession(
+                userId = currentUserId,
+                deviceId = currentDeviceId,
+                deviceName = deviceName,
+                deviceModel = deviceModel,
+                osVersion = osVersion,
+                deviceType = deviceType
+            ).onSuccess { isNewDevice ->
+                if (isNewDevice) {
+                    emitMessage("تم تسجيل جهاز جديد في قائمة الأجهزة المتصلة.")
+                }
+            }
+        }
+    }
+
+    fun revokeSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.revokeSession(currentUserId, sessionId)
+                .onSuccess {
+                    soundEngine.playTap()
+                    if (sessionId == currentDeviceId) {
+                        _sessionRevoked.value = true
+                    } else {
+                        emitMessage("تم تسجيل خروج الجهاز المحدد.")
+                    }
+                }
+                .onFailure { emitMessage(it.localizedMessage ?: "تعذر إنهاء الجلسة.") }
+        }
+    }
+
+    fun revokeOtherSessions(sessions: List<UserSession>) {
+        viewModelScope.launch {
+            repository.revokeAllOtherSessions(currentUserId, currentDeviceId, sessions)
+                .onSuccess { count ->
+                    soundEngine.playSuccess()
+                    emitMessage(
+                        if (count > 0) "تم إنهاء $count جلسة على الأجهزة الأخرى."
+                        else "لا توجد أجهزة أخرى نشطة."
+                    )
+                }
+                .onFailure { emitMessage(it.localizedMessage ?: "تعذر إنهاء الجلسات الأخرى.") }
         }
     }
 

@@ -1,16 +1,23 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,8 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
@@ -42,8 +51,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,12 +71,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.ConnectMediaHelper
 import com.example.data.UserProfile
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
 
 private data class AchievementItem(
     val title: String,
@@ -82,23 +96,60 @@ private data class ActivityBar(
 @Composable
 fun UserProfileScreen(
     profile: UserProfile?,
-    userEmail: String?,
+    publicUsername: String,
     photoUrl: String?,
     completedTasks: Int,
     vaultCount: Int,
     creativeCount: Int,
     mediaCount: Int,
     secretLogCount: Int,
-    onSaveProfile: (String, String, String) -> Unit,
+    onSaveProfile: (
+        displayName: String,
+        codename: String,
+        bio: String,
+        photoUrl: String?,
+        bannerUrl: String?,
+        bannerOffsetY: Double?,
+        bannerZoom: Double?
+    ) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var codename by remember(profile?.codename) { mutableStateOf(profile?.codename ?: "ADI-USER") }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
+    var customPhotoUrl by remember(profile?.photoUrl, photoUrl) {
+        mutableStateOf(profile?.photoUrl?.takeIf { it.isNotBlank() } ?: photoUrl.orEmpty())
+    }
+    var bannerUrl by remember(profile?.bannerUrl) { mutableStateOf(profile?.bannerUrl.orEmpty()) }
+    var bannerOffsetY by remember(profile?.bannerOffsetY) { mutableDoubleStateOf(profile?.bannerOffsetY ?: 0.0) }
+    var bannerZoom by remember(profile?.bannerZoom) { mutableDoubleStateOf(profile?.bannerZoom ?: 1.0) }
+    var pendingBannerUri by remember { mutableStateOf<Uri?>(null) }
+
+    val bannerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) pendingBannerUri = uri }
+
+    val avatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
+                    .onSuccess { encoded ->
+                        customPhotoUrl = encoded
+                        onSaveProfile(displayName, codename, bio, encoded, bannerUrl, bannerOffsetY, bannerZoom)
+                    }
+                    .onFailure {
+                        Toast.makeText(context, it.localizedMessage ?: "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
+                    }
+            }
+        }
+    }
 
     val totalXp = remember(completedTasks, vaultCount, creativeCount, mediaCount, secretLogCount) {
         completedTasks * 30 + vaultCount * 20 + creativeCount * 40 + mediaCount * 15 + secretLogCount * 25
@@ -163,60 +214,136 @@ fun UserProfileScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Identity Header Card
+            // Identity Header Card with Banner (email intentionally hidden for privacy)
             item {
                 AdiGlassCard(
                     accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                    contentPadding = 18.dp
+                    contentPadding = 0.dp
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                    Column {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!photoUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = photoUrl,
-                                    contentDescription = "صورة المستخدم",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = profile?.codename ?: "ADI-USER",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            if (!userEmail.isNullOrBlank()) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = userEmail,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                .fillMaxWidth()
+                                .aspectRatio(8f / 3f)
+                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        )
                                     )
+                                )
+                                .clickable {
+                                    bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                                .testTag("profile_banner_box")
+                        ) {
+                            if (bannerUrl.isNotBlank()) {
+                                ProfileBannerImage(
+                                    bannerUrl = bannerUrl,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .testTag("profile_pick_banner_button")
+                                ) {
+                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = "تغيير صورة الغلاف", tint = Color.White)
+                                }
+                                if (bannerUrl.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            bannerUrl = ""
+                                            bannerOffsetY = 0.0
+                                            bannerZoom = 1.0
+                                            onSaveProfile(displayName, codename, bio, customPhotoUrl, "", 0.0, 1.0)
+                                        },
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f))
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "حذف صورة الغلاف", tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
-                    }
+
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                        .clickable {
+                                            avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (customPhotoUrl.isNotBlank()) {
+                                        val bmp = remember(customPhotoUrl) {
+                                            if (customPhotoUrl.startsWith("data:image/")) ConnectMediaHelper.decodeDataUriBitmap(customPhotoUrl) else null
+                                        }
+                                        if (bmp != null) {
+                                            AsyncImage(
+                                                model = bmp,
+                                                contentDescription = "صورة المستخدم",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            AsyncImage(
+                                                model = customPhotoUrl,
+                                                contentDescription = "صورة المستخدم",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        }
+                                    } else {
+                                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = if (publicUsername.isNotBlank()) "@$publicUsername" else (profile?.codename ?: "ADI-USER"),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (!profile?.bio.isNullOrBlank()) {
+                                        Text(
+                                            text = profile?.bio.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                            }
 
                     Spacer(modifier = Modifier.height(16.dp))
                     Row(
@@ -243,6 +370,8 @@ fun UserProfileScreen(
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                     )
+                        }
+                    }
                 }
             }
 
@@ -332,7 +461,7 @@ fun UserProfileScreen(
                     AdiGlowButton(
                         text = "حفظ التغييرات",
                         icon = Icons.Default.Save,
-                        onClick = { onSaveProfile(displayName, codename, bio) },
+                        onClick = { onSaveProfile(displayName, codename, bio, customPhotoUrl, bannerUrl, bannerOffsetY, bannerZoom) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("profile_save_button")
@@ -395,5 +524,21 @@ fun UserProfileScreen(
                 )
             }
         }
+    }
+
+    pendingBannerUri?.let { uri ->
+        BannerCropDialog(
+            sourceUri = uri,
+            initialOffsetY = bannerOffsetY.toFloat(),
+            initialZoom = bannerZoom.toFloat(),
+            onApply = { encoded, offY, zm ->
+                bannerUrl = encoded
+                bannerOffsetY = offY.toDouble()
+                bannerZoom = zm.toDouble()
+                pendingBannerUri = null
+                onSaveProfile(displayName, codename, bio, customPhotoUrl, encoded, offY.toDouble(), zm.toDouble())
+            },
+            onDismiss = { pendingBannerUri = null }
+        )
     }
 }

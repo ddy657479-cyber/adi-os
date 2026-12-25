@@ -94,6 +94,9 @@ data class ConnectProfile(
     val username: String = "",
     val bio: String = "",
     val statusText: String = "",
+    val bannerUrl: String = "",
+    val bannerOffsetY: Double = 0.0,
+    val bannerZoom: Double = 1.0,
     val online: Boolean = false,
     val lastSeenAt: Timestamp? = null,
     val showOnlineStatus: Boolean = true,
@@ -188,10 +191,35 @@ data class ConnectRoom(
     val pinnedMessageId: String = "",
     val pinnedMessageText: String = "",
     val pinnedByName: String = "",
+    val pinnedMessages: List<Map<String, String>> = emptyList(),
     val lastReadAt: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun pinnedItems(): List<PinnedMessageItem> {
+        val list = pinnedMessages.mapNotNull { m ->
+            val id = m["id"].orEmpty()
+            val text = m["text"].orEmpty()
+            if (id.isBlank() || text.isBlank()) null
+            else PinnedMessageItem(
+                id = id,
+                text = text,
+                senderName = m["senderName"].orEmpty(),
+                pinnedByName = m["pinnedByName"].orEmpty()
+            )
+        }
+        return if (list.isNotEmpty()) list
+        else if (pinnedMessageId.isNotBlank() && pinnedMessageText.isNotBlank()) {
+            listOf(
+                PinnedMessageItem(
+                    id = pinnedMessageId,
+                    text = pinnedMessageText,
+                    senderName = "",
+                    pinnedByName = pinnedByName
+                )
+            )
+        } else emptyList()
+    }
     fun memberInfo(uid: String): ConnectMemberInfo {
         val raw = memberProfiles[uid] ?: return ConnectMemberInfo(displayName = "مستخدم ADI")
         return ConnectMemberInfo(
@@ -255,8 +283,26 @@ data class ConnectMessage(
     val stickerId: String = "",
     val audioDurationSec: Int = 0,
     val hasVoiceData: Boolean = false,
+    val deletedForEveryone: Boolean = false,
+    val deletedForUids: List<String> = emptyList(),
+    val reactions: Map<String, List<String>> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isHiddenFor(uid: String): Boolean = uid in deletedForUids
+
+    fun reactionCount(emoji: String): Int = reactions[emoji]?.size ?: 0
+
+    fun hasReacted(emoji: String, uid: String): Boolean = reactions[emoji]?.contains(uid) == true
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PinnedMessageItem(
+    val id: String = "",
+    val text: String = "",
+    val senderName: String = "",
+    val pinnedByName: String = ""
 )
 
 @Keep
@@ -295,6 +341,109 @@ data class ConnectReport(
     val reason: String = ReportReason.OTHER.name,
     val details: String = "",
     val status: String = "OPEN",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomThemeBackup(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val roomId: String = "",
+    val wallpaperDataUri: String = "",
+    val dimAlpha: Double = 0.52,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ConnectStatus(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val photoUrl: String = "",
+    val text: String = "",
+    val bgColorHex: String = "#0B2E22",
+    val imageBase64: String = "",
+    val visibility: String = "EVERYONE",
+    val allowedUids: List<String> = emptyList(),
+    val expiresAt: Timestamp? = null,
+    val viewerUids: List<String> = emptyList(),
+    val viewers: Map<String, Map<String, Any>> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = expiresAt?.toDate()?.time ?: return false
+        return exp <= nowMs
+    }
+
+    fun viewerEntries(): List<Pair<String, String>> = viewers.entries.mapNotNull { (_, raw) ->
+        val name = raw["displayName"] as? String ?: return@mapNotNull null
+        val photo = raw["photoUrl"] as? String ?: ""
+        name to photo
+    }
+}
+
+enum class CallStatus {
+    RINGING, ACTIVE, ENDED, DECLINED;
+
+    companion object {
+        fun fromRaw(raw: String?): CallStatus =
+            entries.firstOrNull { it.name == raw } ?: ENDED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ConnectCall(
+    @DocumentId val id: String = "",
+    val roomId: String = "",
+    val roomType: String = ConnectRoomType.DIRECT.name,
+    val callType: String = "DIRECT",
+    val roomTitle: String = "",
+    val callerUid: String = "",
+    val callerName: String = "",
+    val callerPhotoUrl: String = "",
+    val memberUids: List<String> = emptyList(),
+    val participantUids: List<String> = emptyList(),
+    val status: String = CallStatus.RINGING.name,
+    val startedAt: Timestamp? = null,
+    val endedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSignal(
+    @DocumentId val id: String = "",
+    val callId: String = "",
+    val roomId: String = "",
+    val fromUid: String = "",
+    val toUid: String = "",
+    val signalType: String = "OFFER",
+    val sdp: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallCandidate(
+    @DocumentId val id: String = "",
+    val callId: String = "",
+    val roomId: String = "",
+    val fromUid: String = "",
+    val toUid: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0,
+    val candidate: String = "",
+    val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

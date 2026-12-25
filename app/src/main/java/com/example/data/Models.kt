@@ -116,6 +116,10 @@ data class UserProfile(
     val themeAccent: String = ThemeAccent.EMERALD.name,
     val soundEnabled: Boolean = true,
     val motionReduced: Boolean = false,
+    val photoUrl: String = "",
+    val bannerUrl: String = "",
+    val bannerOffsetY: Double = 0.0,
+    val bannerZoom: Double = 1.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -193,6 +197,23 @@ data class AdiNotification(
     val message: String = "",
     val category: String = NotificationCategory.SYSTEM.name,
     val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val deviceModel: String = "",
+    val osVersion: String = "",
+    val deviceType: String = "PHONE",
+    val active: Boolean = true,
+    val revoked: Boolean = false,
+    val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

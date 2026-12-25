@@ -134,7 +134,11 @@ class AdiRepository(
         bio: String? = null,
         themeAccent: ThemeAccent? = null,
         soundEnabled: Boolean? = null,
-        motionReduced: Boolean? = null
+        motionReduced: Boolean? = null,
+        photoUrl: String? = null,
+        bannerUrl: String? = null,
+        bannerOffsetY: Double? = null,
+        bannerZoom: Double? = null
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -148,6 +152,10 @@ class AdiRepository(
             themeAccent?.let { updates["themeAccent"] = it.name }
             soundEnabled?.let { updates["soundEnabled"] = it }
             motionReduced?.let { updates["motionReduced"] = it }
+            photoUrl?.let { updates["photoUrl"] = it.take(45_000) }
+            bannerUrl?.let { updates["bannerUrl"] = it.take(65_000) }
+            bannerOffsetY?.let { updates["bannerOffsetY"] = it.coerceIn(-1.0, 1.0) }
+            bannerZoom?.let { updates["bannerZoom"] = it.coerceIn(1.0, 3.0) }
 
             db.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
@@ -542,6 +550,128 @@ class AdiRepository(
 
     suspend fun deleteNotification(userId: String, notifId: String): Result<Unit> =
         deleteSubDoc(userId, "notifications", notifId)
+
+    // --- Connected Devices / Sessions ---
+    fun observeSessions(userId: String): Flow<List<UserSession>> =
+        observeSubcollection(userId, "sessions", UserSession::class.java) { list ->
+            list.sortedByDescending { it.lastActiveAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+        }
+
+    suspend fun registerOrHeartbeatSession(
+        userId: String,
+        deviceId: String,
+        deviceName: String,
+        deviceModel: String,
+        osVersion: String,
+        deviceType: String
+    ): Result<Boolean> {
+        val path = "users/$userId/sessions/$deviceId"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = db.collection("users").document(uid).collection("sessions").document(deviceId)
+            val snap = ref.get().await()
+            val safeName = deviceName.trim().ifBlank { "جهاز Android" }.take(80)
+            val safeModel = deviceModel.trim().ifBlank { "Android" }.take(80)
+            val safeOs = osVersion.trim().ifBlank { "Android" }.take(40)
+            val safeType = if (deviceType in listOf("PHONE", "TABLET", "EMULATOR", "OTHER")) deviceType else "PHONE"
+
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "deviceId" to deviceId,
+                        "deviceName" to safeName,
+                        "deviceModel" to safeModel,
+                        "osVersion" to safeOs,
+                        "deviceType" to safeType,
+                        "active" to true,
+                        "revoked" to false,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                // Notify user of new device login
+                addNotification(
+                    userId = uid,
+                    title = "تسجيل دخول من جهاز جديد",
+                    message = "تم تسجيل دخول حسابك من «$safeName ($safeModel)».",
+                    category = NotificationCategory.SECURITY
+                )
+                Result.success(true)
+            } else {
+                val revoked = snap.getBoolean("revoked") ?: false
+                if (!revoked) {
+                    ref.update(
+                        mapOf(
+                            "deviceName" to safeName,
+                            "deviceModel" to safeModel,
+                            "osVersion" to safeOs,
+                            "active" to true,
+                            "lastActiveAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeSession(userId: String, sessionId: String): Result<Unit> {
+        val path = "users/$userId/sessions/$sessionId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("sessions").document(sessionId)
+                .update(
+                    mapOf(
+                        "active" to false,
+                        "revoked" to true,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeAllOtherSessions(userId: String, currentDeviceId: String, sessions: List<UserSession>): Result<Int> {
+        return try {
+            val uid = requireUserId(userId)
+            val others = sessions.filter { it.id != currentDeviceId && !it.revoked }
+            if (others.isEmpty()) return Result.success(0)
+            val batch = db.batch()
+            val col = db.collection("users").document(uid).collection("sessions")
+            others.forEach { sess ->
+                batch.update(
+                    col.document(sess.id),
+                    mapOf(
+                        "active" to false,
+                        "revoked" to true,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(others.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$userId/sessions")
+            Result.failure(e)
+        }
+    }
 
     private suspend fun deleteSubDoc(userId: String, subcollection: String, docId: String): Result<Unit> {
         val path = "users/$userId/$subcollection/$docId"

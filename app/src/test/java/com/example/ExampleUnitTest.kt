@@ -2,13 +2,18 @@ package com.example
 
 import com.example.core.AdiCipherEngine
 import com.example.core.CipherAlgorithm
+import com.example.core.ConnectMediaHelper
 import com.example.core.ConnectNotificationHelper
 import com.example.core.ConnectQrHelper
 import com.example.core.ConnectStickers
 import com.example.core.ConnectVoiceRecorder
+import com.example.data.CallStatus
 import com.example.data.ConnectInviteType
+import com.example.data.ConnectMessage
 import com.example.data.ConnectMessageType
+import com.example.data.ConnectRoom
 import com.example.data.ConnectRoomType
+import com.example.data.ConnectStatus
 import com.example.data.CreativeMode
 import com.example.data.ExperimentType
 import com.example.data.FriendRequestStatus
@@ -19,6 +24,8 @@ import com.example.data.ReportReason
 import com.example.data.TaskPriority
 import com.example.data.ThemeAccent
 import com.example.data.VaultCategory
+import com.google.firebase.Timestamp
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -145,5 +152,78 @@ class ExampleUnitTest {
         assertEquals(FriendRequestStatus.PENDING, FriendRequestStatus.fromRaw("UNKNOWN"))
         assertEquals(FriendRequestStatus.ACCEPTED, FriendRequestStatus.fromRaw("ACCEPTED"))
         assertEquals(FriendRequestStatus.DECLINED, FriendRequestStatus.fromRaw("DECLINED"))
+    }
+
+    @Test
+    fun bannerCropRect_clampsBoundsAndAppliesOffsetAndZoom() {
+        val full = ConnectMediaHelper.computeBannerCropRect(1600, 1200, offsetY = 0f, zoom = 1f)
+        assertEquals(0, full[0])
+        assertEquals(1600, full[2])
+        assertEquals(600, full[3])
+        assertEquals(300, full[1])
+
+        val top = ConnectMediaHelper.computeBannerCropRect(1600, 1200, offsetY = -1f, zoom = 1f)
+        assertEquals(0, top[1])
+
+        val bottom = ConnectMediaHelper.computeBannerCropRect(1600, 1200, offsetY = 1f, zoom = 1f)
+        assertEquals(600, bottom[1])
+
+        val zoomed = ConnectMediaHelper.computeBannerCropRect(1600, 1200, offsetY = 0f, zoom = 2f)
+        assertEquals(800, zoomed[2])
+        assertEquals(300, zoomed[3])
+        assertTrue(zoomed[0] >= 0 && zoomed[0] + zoomed[2] <= 1600)
+        assertTrue(zoomed[1] >= 0 && zoomed[1] + zoomed[3] <= 1200)
+    }
+
+    @Test
+    fun connectMessage_deleteForMeAndReactions_workCorrectly() {
+        val msg = ConnectMessage(
+            id = "m1",
+            deletedForUids = listOf("alice"),
+            reactions = mapOf("❤️" to listOf("alice", "bob"), "🔥" to listOf("bob"))
+        )
+        assertTrue(msg.isHiddenFor("alice"))
+        assertFalse(msg.isHiddenFor("bob"))
+        assertEquals(2, msg.reactionCount("❤️"))
+        assertEquals(0, msg.reactionCount("😂"))
+        assertTrue(msg.hasReacted("❤️", "alice"))
+        assertFalse(msg.hasReacted("🔥", "alice"))
+    }
+
+    @Test
+    fun connectRoom_pinnedItems_prefersListAndFallsBackToLegacyFields() {
+        val legacyRoom = ConnectRoom(
+            pinnedMessageId = "old_1",
+            pinnedMessageText = "مثبت قديم",
+            pinnedByName = "علي"
+        )
+        val legacyItems = legacyRoom.pinnedItems()
+        assertEquals(1, legacyItems.size)
+        assertEquals("old_1", legacyItems.first().id)
+
+        val multiRoom = ConnectRoom(
+            pinnedMessageId = "old_1",
+            pinnedMessageText = "مثبت قديم",
+            pinnedMessages = listOf(
+                mapOf("id" to "m1", "text" to "أول", "senderName" to "علي", "pinnedByName" to "عمر"),
+                mapOf("id" to "m2", "text" to "ثاني", "senderName" to "عمر", "pinnedByName" to "علي")
+            )
+        )
+        val multiItems = multiRoom.pinnedItems()
+        assertEquals(2, multiItems.size)
+        assertEquals("m2", multiItems[1].id)
+    }
+
+    @Test
+    fun connectStatus_isExpired_andCallStatus_fromRaw() {
+        val now = 1_700_000_000_000L
+        val active = ConnectStatus(expiresAt = Timestamp(Date(now + 60_000L)))
+        val expired = ConnectStatus(expiresAt = Timestamp(Date(now - 1_000L)))
+        assertFalse(active.isExpired(now))
+        assertTrue(expired.isExpired(now))
+        assertFalse(ConnectStatus(expiresAt = null).isExpired(now))
+
+        assertEquals(CallStatus.ACTIVE, CallStatus.fromRaw("ACTIVE"))
+        assertEquals(CallStatus.ENDED, CallStatus.fromRaw("UNKNOWN"))
     }
 }

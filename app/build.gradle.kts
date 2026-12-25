@@ -20,6 +20,30 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envValues = mutableMapOf<String, String>()
+    listOf(rootProject.file(".env.example"), rootProject.file(".env")).forEach { file ->
+      if (file.exists()) {
+        file.readLines().forEach { line ->
+          val trimmed = line.trim()
+          if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && trimmed.contains('=')) {
+            val sep = trimmed.indexOf('=')
+            val key = trimmed.substring(0, sep).trim()
+            val value = trimmed.substring(sep + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+            if (key.isNotEmpty()) envValues[key] = value
+          }
+        }
+      }
+    }
+    fun quotedEnv(key: String): String {
+      val raw = (System.getenv(key) ?: envValues[key] ?: "")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+      return "\"$raw\""
+    }
+    buildConfigField("String", "TURN_SERVER_URL", quotedEnv("TURN_SERVER_URL"))
+    buildConfigField("String", "TURN_USERNAME", quotedEnv("TURN_USERNAME"))
+    buildConfigField("String", "TURN_CREDENTIAL", quotedEnv("TURN_CREDENTIAL"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -76,6 +100,9 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("TURN_SERVER_URL")
+  ignoreList.add("TURN_USERNAME")
+  ignoreList.add("TURN_CREDENTIAL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -121,6 +148,7 @@ dependencies {
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.zxing.core)
+  implementation(libs.stream.webrtc.android)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

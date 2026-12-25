@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,7 +112,16 @@ import java.io.File
 fun ConnectProfileSheet(
     profile: ConnectProfile,
     busy: Boolean,
-    onSave: (displayName: String, rawUsername: String, bio: String, statusText: String, photoUrl: String) -> Unit,
+    onSave: (
+        displayName: String,
+        rawUsername: String,
+        bio: String,
+        statusText: String,
+        photoUrl: String,
+        bannerUrl: String,
+        bannerOffsetY: Double,
+        bannerZoom: Double
+    ) -> Unit,
     onOpenQr: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -123,10 +134,18 @@ fun ConnectProfileSheet(
     var bio by remember(profile.bio) { mutableStateOf(profile.bio) }
     var statusText by remember(profile.statusText) { mutableStateOf(profile.statusText) }
     var photoUrl by remember(profile.photoUrl) { mutableStateOf(profile.photoUrl) }
+    var bannerUrl by remember(profile.bannerUrl) { mutableStateOf(profile.bannerUrl) }
+    var bannerOffsetY by remember(profile.bannerOffsetY) { mutableDoubleStateOf(profile.bannerOffsetY) }
+    var bannerZoom by remember(profile.bannerZoom) { mutableDoubleStateOf(profile.bannerZoom) }
+    var pendingBannerUri by remember { mutableStateOf<Uri?>(null) }
     var encodingPhoto by remember { mutableStateOf(false) }
 
     val normalizedUser = ConnectQrHelper.normalizeUsername(username)
     val userValid = username.isBlank() || ConnectQrHelper.isValidUsername(username)
+
+    val bannerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) pendingBannerUri = uri }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -157,6 +176,62 @@ fun ConnectProfileSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text("الملف الشخصي في ADI CONNECT", style = MaterialTheme.typography.titleLarge)
+
+            // Banner Preview & Controls
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(8f / 3f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        )
+                    )
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+            ) {
+                if (bannerUrl.isNotBlank()) {
+                    ProfileBannerImage(bannerUrl = bannerUrl, modifier = Modifier.fillMaxSize())
+                } else {
+                    Text(
+                        text = "اضغط لإضافة بانر الغلاف",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = "اختيار بانر الغلاف", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    if (bannerUrl.isNotBlank()) {
+                        IconButton(
+                            onClick = {
+                                bannerUrl = ""
+                                bannerOffsetY = 0.0
+                                bannerZoom = 1.0
+                            },
+                            modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "إزالة بانر الغلاف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier.clickable {
@@ -285,7 +360,7 @@ fun ConnectProfileSheet(
                 }
                 Button(
                     onClick = {
-                        onSave(displayName, normalizedUser, bio, statusText, photoUrl)
+                        onSave(displayName, normalizedUser, bio, statusText, photoUrl, bannerUrl, bannerOffsetY, bannerZoom)
                     },
                     enabled = !busy && !encodingPhoto && userValid && displayName.isNotBlank(),
                     modifier = Modifier
@@ -297,6 +372,21 @@ fun ConnectProfileSheet(
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    pendingBannerUri?.let { uri ->
+        BannerCropDialog(
+            sourceUri = uri,
+            initialOffsetY = bannerOffsetY.toFloat(),
+            initialZoom = bannerZoom.toFloat(),
+            onApply = { encoded, offY, zm ->
+                bannerUrl = encoded
+                bannerOffsetY = offY.toDouble()
+                bannerZoom = zm.toDouble()
+                pendingBannerUri = null
+            },
+            onDismiss = { pendingBannerUri = null }
+        )
     }
 }
 
