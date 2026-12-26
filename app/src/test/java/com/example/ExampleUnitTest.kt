@@ -117,19 +117,38 @@ class ExampleUnitTest {
 
     @Test
     fun connectQrHelper_usernameValidationAndPayloadParsing() {
-        assertEquals("ali_adi_2026", ConnectQrHelper.normalizeUsername(" @Ali_ADI_2026! "))
+        // Strict normalization: trims whitespace, leading '@', and lowercases — never silently strips invalid chars
+        assertEquals("ali_adi_2026", ConnectQrHelper.normalizeUsername(" @Ali_ADI_2026 "))
+        assertEquals("", ConnectQrHelper.normalizeUsername(" @Ali_ADI_2026! "))
+        assertEquals("ali_adi_2026!", ConnectQrHelper.canonicalizeUsername(" @Ali_ADI_2026! "))
+        assertEquals("ali_adi", ConnectQrHelper.sanitizeUsernameInput("@@Ali_ADI\n"))
+
         assertTrue(ConnectQrHelper.isValidUsername("@ali_adi"))
+        assertTrue(ConnectQrHelper.isValidUsername("Ali_ADI_2026"))
         assertFalse(ConnectQrHelper.isValidUsername("ab"))
         assertFalse(ConnectQrHelper.isValidUsername("!!!"))
+        assertFalse(ConnectQrHelper.isValidUsername("ali_adi!"))
+        assertFalse(ConnectQrHelper.isValidUsername("ali adi"))
+        assertFalse(ConnectQrHelper.isValidUsername("أحمد123"))
+
+        assertNull(ConnectQrHelper.validateUsernameError("", allowEmpty = true))
+        assertNotNull(ConnectQrHelper.validateUsernameError("", allowEmpty = false))
+        assertNull(ConnectQrHelper.validateUsernameError("@ali_adi", allowEmpty = false))
+        assertNotNull(ConnectQrHelper.validateUsernameError("ab", allowEmpty = false))
+        assertNotNull(ConnectQrHelper.validateUsernameError("ali adi", allowEmpty = false))
+        assertNotNull(ConnectQrHelper.validateUsernameError("ali_adi!", allowEmpty = false))
 
         val userPayload = ConnectQrHelper.buildUserQrPayload("Ali_ADI", "ADI-9K4M2P")
         assertEquals("adiconnect://user/ali_adi", userPayload)
         assertEquals("USERNAME" to "ali_adi", ConnectQrHelper.parseQrTarget(userPayload))
         assertEquals("USERNAME" to "shadow_x", ConnectQrHelper.parseQrTarget("@Shadow_X"))
+        assertNull(ConnectQrHelper.parseQrTarget("adiconnect://user/ali_adi!"))
+        assertNull(ConnectQrHelper.parseQrTarget("@ali_adi!"))
 
         val inviteFallback = ConnectQrHelper.buildUserQrPayload("", "ADI-9K4M2P")
         assertEquals("adiconnect://invite/ADI-9K4M2P", inviteFallback)
         assertEquals("INVITE" to "ADI-9K4M2P", ConnectQrHelper.parseQrTarget(inviteFallback))
+        assertEquals("adiconnect://invite/ADI-9K4M2P", ConnectQrHelper.buildUserQrPayload("ali!", "ADI-9K4M2P"))
         assertNull(ConnectQrHelper.parseQrTarget("   "))
     }
 
