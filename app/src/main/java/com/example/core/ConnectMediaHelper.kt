@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
@@ -23,11 +24,21 @@ data class SavedWallpaper(
     val backupDataUri: String
 )
 
+data class PreparedChatMedia(
+    val mimeType: String,
+    val mediaBase64: String,
+    val thumbDataUri: String,
+    val durationSec: Int = 0
+)
+
 object ConnectMediaHelper {
     private const val MAX_AVATAR_BYTES = 30_000
     private const val MAX_BANNER_BYTES = 45_000
     private const val MAX_WALLPAPER_BACKUP_BYTES = 120_000
     private const val MAX_STATUS_IMAGE_BYTES = 120_000
+    private const val MAX_CHAT_IMAGE_BYTES = 200_000
+    private const val MAX_CHAT_THUMB_BYTES = 18_000
+    private const val MAX_CHAT_VIDEO_BYTES = 580_000L
     private const val MAX_WALLPAPER_PX = 1440
 
     /**
@@ -158,6 +169,117 @@ object ConnectMediaHelper {
                 }
             }
         }
+
+    suspend fun prepareChatImage(context: Context, sourceUri: Uri): Result<PreparedChatMedia> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val full = decodeUriRobust(context, sourceUri, 1080)
+                    ?: error("تعذر قراءة الصورة المختارة. جرّب صورة بصيغة JPG أو PNG أو WEBP.")
+                try {
+                    val thumbUri = compressBitmapToDataUri(
+                        source = full,
+                        maxDim = 300,
+                        maxBytes = MAX_CHAT_THUMB_BYTES,
+                        startQuality = 62
+                    ).orEmpty()
+                    val fullUri = compressBitmapToDataUri(
+                        source = full,
+                        maxDim = 960,
+                        maxBytes = MAX_CHAT_IMAGE_BYTES,
+                        startQuality = 78
+                    ) ?: error("حجم الصورة كبير جداً بعد الضغط؛ اختر صورة أصغر.")
+                    val b64 = fullUri.substringAfter("base64,", "")
+                    PreparedChatMedia(
+                        mimeType = "image/jpeg",
+                        mediaBase64 = b64,
+                        thumbDataUri = thumbUri,
+                        durationSec = 0
+                    )
+                } finally {
+                    full.recycle()
+                }
+            }
+        }
+
+    suspend fun prepareChatVideo(context: Context, sourceUri: Uri): Result<PreparedChatMedia> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val tempFile = copyUriToTempFile(context, sourceUri)
+                    ?: error("تعذر قراءة الفيديو المختار.")
+                try {
+                    if (tempFile.length() > MAX_CHAT_VIDEO_BYTES) {
+                        error("الفيديو كبير (الحد الأقصى 580 كيلوبايت للحفاظ على سرعة الشات والبيانات). اختر مقطعاً أقصر أو مضغوطاً.")
+                    }
+                    val detectedMime = context.contentResolver.getType(sourceUri)?.lowercase().orEmpty()
+                    val safeMime = when {
+                        detectedMime.contains("webm") -> "video/webm"
+                        detectedMime.contains("3gpp") -> "video/3gpp"
+                        else -> "video/mp4"
+                    }
+                    val retriever = MediaMetadataRetriever()
+                    var durationSec = 0
+                    var thumbDataUri = ""
+                    runCatching {
+                        retriever.setDataSource(tempFile.absolutePath)
+                        val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 180)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (frame != null) {
+                            try {
+                                thumbDataUri = compressBitmapToDataUri(
+                                    source = frame,
+                                    maxDim = 300,
+                                    maxBytes = MAX_CHAT_THUMB_BYTES,
+                                    startQuality = 60
+                                ).orEmpty()
+                            } finally {
+                                frame.recycle()
+                            }
+                        }
+                    }
+                    runCatching { retriever.release() }
+                    val b64 = Base64.encodeToString(tempFile.readBytes(), Base64.NO_WRAP)
+                    PreparedChatMedia(
+                        mimeType = safeMime,
+                        mediaBase64 = b64,
+                        thumbDataUri = thumbDataUri,
+                        durationSec = durationSec
+                    )
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+        }
+
+    fun getCachedMediaFile(context: Context, messageId: String, isVideo: Boolean): File {
+        val dir = File(context.cacheDir, "media_cache").apply { mkdirs() }
+        val safeId = messageId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val ext = if (isVideo) "mp4" else "jpg"
+        return File(dir, "m_${safeId}.$ext")
+    }
+
+    suspend fun writeBase64ToMediaCache(
+        context: Context,
+        messageId: String,
+        mimeType: String,
+        base64: String
+    ): File = withContext(Dispatchers.IO) {
+        val isVideo = mimeType.startsWith("video/")
+        val ext = when {
+            mimeType.contains("webm") -> "webm"
+            mimeType.contains("3gpp") -> "3gpp"
+            isVideo -> "mp4"
+            else -> "jpg"
+        }
+        val dir = File(context.cacheDir, "media_cache").apply { mkdirs() }
+        val safeId = messageId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val target = File(dir, "m_${safeId}.$ext")
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        FileOutputStream(target).use { it.write(bytes) }
+        target
+    }
 
     /**
      * Pure helper to compute banner crop rectangle bounds for unit testing and cropping.

@@ -36,12 +36,14 @@ class AdiRepository(
         userId: String,
         subcollection: String,
         clazz: Class<T>,
+        limitCount: Long = 100L,
         sorter: (List<T>) -> List<T>
     ): Flow<List<T>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/$subcollection"
         emitAll(
             db.collection("users").document(uid).collection(subcollection)
+                .limit(limitCount)
                 .snapshots()
                 .map { snapshot ->
                     val list = snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -95,22 +97,29 @@ class AdiRepository(
         return try {
             val uid = requireUserId(userId)
             val docRef = db.collection("users").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
-                val codename = "ADI-${uid.take(5).uppercase()}"
-                val payload = mapOf(
-                    "userId" to uid,
-                    "displayName" to safeName,
-                    "codename" to codename,
-                    "bio" to "أستكشف إمكانيات ADI OS الرقمية.",
-                    "themeAccent" to ThemeAccent.EMERALD.name,
-                    "soundEnabled" to true,
-                    "motionReduced" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                docRef.set(payload).await()
+            val created = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) {
+                    val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
+                    val codename = "ADI-${uid.take(5).uppercase()}"
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "displayName" to safeName,
+                        "codename" to codename,
+                        "bio" to "أستكشف إمكانيات ADI OS الرقمية.",
+                        "themeAccent" to ThemeAccent.EMERALD.name,
+                        "soundEnabled" to true,
+                        "motionReduced" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(docRef, payload)
+                    true
+                } else {
+                    false
+                }
+            }.await()
+            if (created) {
                 addNotification(
                     userId = uid,
                     title = "مرحباً بك في ADI OS",

@@ -50,6 +50,7 @@ class ConnectCallRepository(
         emitAll(
             db.collection("connect_calls")
                 .whereArrayContains("memberUids", uid)
+                .limit(20)
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
@@ -85,6 +86,7 @@ class ConnectCallRepository(
             db.collection("connect_calls").document(callId)
                 .collection("signals")
                 .whereArrayContains("memberUids", uid)
+                .limit(40)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CallSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -100,6 +102,7 @@ class ConnectCallRepository(
             db.collection("connect_calls").document(callId)
                 .collection("candidates")
                 .whereArrayContains("memberUids", uid)
+                .limit(80)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CallCandidate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -112,7 +115,8 @@ class ConnectCallRepository(
     suspend fun createCall(
         userId: String,
         room: ConnectRoom,
-        myProfile: ConnectProfile
+        myProfile: ConnectProfile,
+        isVideo: Boolean = false
     ): Result<ConnectCall> {
         var path = "connect_calls"
         return try {
@@ -134,6 +138,7 @@ class ConnectCallRepository(
                 "memberUids" to room.memberUids,
                 "participantUids" to listOf(uid),
                 "status" to CallStatus.RINGING.name,
+                "isVideo" to isVideo,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -150,7 +155,8 @@ class ConnectCallRepository(
                     callerPhotoUrl = myProfile.photoUrl.take(45_000),
                     memberUids = room.memberUids,
                     participantUids = listOf(uid),
-                    status = CallStatus.RINGING.name
+                    status = CallStatus.RINGING.name,
+                    isVideo = isVideo
                 )
             )
         } catch (e: CancellationException) {

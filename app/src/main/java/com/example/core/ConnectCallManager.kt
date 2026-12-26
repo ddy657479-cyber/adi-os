@@ -9,7 +9,6 @@ import com.example.data.CallSignal
 import com.example.data.ConnectCall
 import com.example.data.ConnectCallRepository
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +18,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
@@ -28,20 +32,30 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoCapturer
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 
 data class ActiveCallUiState(
     val call: ConnectCall,
     val micMuted: Boolean = false,
     val speakerOn: Boolean = false,
+    val videoEnabled: Boolean = false,
+    val usingFrontCamera: Boolean = true,
+    val localVideoTrack: VideoTrack? = null,
+    val remoteVideoTracks: Map<String, VideoTrack> = emptyMap(),
+    val eglBaseContext: EglBase.Context? = null,
     val durationSec: Int = 0,
     val connectionLabel: String = "جاري الاتصال..."
 )
 
 /**
- * Real WebRTC audio-only engine supporting 1:1 calls and small-group mesh calls
- * using Firestore signaling (/connect_calls). Configures free Google STUN servers
- * plus optional TURN credentials injected via BuildConfig (from Secrets panel).
+ * Low-power WebRTC audio + video engine supporting 1:1 calls and small-group mesh calls
+ * using Firestore signaling (/connect_calls). Camera, EglBase, and video encoder/decoder
+ * are initialized lazily ONLY for video calls so audio-only calls keep zero extra overhead.
+ * Video capture uses 480x360 @ 18fps for crisp mobile rendering with minimal battery/data use.
  */
 class ConnectCallManager(
     private val appContext: Context,
@@ -49,12 +63,28 @@ class ConnectCallManager(
     private val currentUserId: String,
     private val scope: CoroutineScope
 ) {
-    private val tag = "ConnectCallMgr"
+    private companion object {
+        const val TAG = "ConnectCallMgr"
+        const val VIDEO_WIDTH = 480
+        const val VIDEO_HEIGHT = 360
+        const val VIDEO_FPS = 18
+    }
+
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private var factory: PeerConnectionFactory? = null
+    private var factorySupportsVideo: Boolean = false
+    private var eglBase: EglBase? = null
     private var localAudioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
+    private var videoCapturer: VideoCapturer? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var localVideoSource: VideoSource? = null
+    private var localVideoTrack: VideoTrack? = null
+    private var isFrontCamera: Boolean = true
+    private var videoCaptureRunning: Boolean = false
+    private val remoteVideoTracks = mutableMapOf<String, VideoTrack>()
+
     private val peerConnections = mutableMapOf<String, PeerConnection>()
     private val handledSignalIds = mutableSetOf<String>()
     private val handledCandidateIds = mutableSetOf<String>()
@@ -85,8 +115,21 @@ class ConnectCallManager(
         return servers
     }
 
-    private fun ensureFactory() {
-        if (factory != null) return
+    private fun ensureFactory(withVideo: Boolean) {
+        if (factory != null && (!withVideo || factorySupportsVideo)) {
+            if (withVideo && localVideoTrack == null) initVideoPipeline()
+            return
+        }
+        // Rebuild factory only if upgrading from audio-only to video
+        if (factory != null && withVideo && !factorySupportsVideo) {
+            runCatching { localAudioTrack?.dispose() }
+            runCatching { localAudioSource?.dispose() }
+            runCatching { factory?.dispose() }
+            localAudioTrack = null
+            localAudioSource = null
+            factory = null
+        }
+
         val initOptions = PeerConnectionFactory.InitializationOptions.builder(appContext)
             .setEnableInternalTracer(false)
             .createInitializationOptions()
@@ -97,9 +140,17 @@ class ConnectCallManager(
             .setUseHardwareNoiseSuppressor(true)
             .createAudioDeviceModule()
 
-        factory = PeerConnectionFactory.builder()
+        val builder = PeerConnectionFactory.builder()
             .setAudioDeviceModule(audioDeviceModule)
-            .createPeerConnectionFactory()
+
+        if (withVideo) {
+            val egl = eglBase ?: EglBase.create().also { eglBase = it }
+            builder.setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            builder.setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+        }
+
+        factory = builder.createPeerConnectionFactory()
+        factorySupportsVideo = withVideo
 
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
@@ -110,36 +161,108 @@ class ConnectCallManager(
         localAudioSource = factory?.createAudioSource(constraints)
         localAudioTrack = factory?.createAudioTrack("ADI_AUDIO_$currentUserId", localAudioSource)
         localAudioTrack?.setEnabled(true)
+
+        if (withVideo) {
+            initVideoPipeline()
+        }
     }
 
-    fun attachToCall(call: ConnectCall, onEnded: () -> Unit) {
+    private fun initVideoPipeline() {
+        val f = factory ?: return
+        val egl = eglBase ?: EglBase.create().also { eglBase = it }
+        runCatching {
+            val capturer = createCameraCapturer() ?: run {
+                Log.w(TAG, "No camera capturer available on device")
+                return
+            }
+            val helper = SurfaceTextureHelper.create("AdiCamThread", egl.eglBaseContext)
+            val source = f.createVideoSource(capturer.isScreencast)
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            val track = f.createVideoTrack("ADI_VIDEO_$currentUserId", source)
+            track.setEnabled(true)
+            capturer.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
+
+            videoCapturer = capturer
+            surfaceTextureHelper = helper
+            localVideoSource = source
+            localVideoTrack = track
+            videoCaptureRunning = true
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to initialize local video pipeline", err)
+            stopAndReleaseVideoPipeline()
+        }
+    }
+
+    private fun createCameraCapturer(): VideoCapturer? {
+        val enumerator = Camera2Enumerator(appContext)
+        val devices = enumerator.deviceNames
+        val front = devices.firstOrNull { enumerator.isFrontFacing(it) }
+        if (front != null) {
+            enumerator.createCapturer(front, null)?.let {
+                isFrontCamera = true
+                return it
+            }
+        }
+        val other = devices.firstOrNull { !enumerator.isFrontFacing(it) } ?: devices.firstOrNull()
+        return other?.let { name ->
+            enumerator.createCapturer(name, null)?.also { isFrontCamera = enumerator.isFrontFacing(name) }
+        }
+    }
+
+    private fun stopAndReleaseVideoPipeline() {
+        if (videoCaptureRunning) {
+            runCatching { videoCapturer?.stopCapture() }
+            videoCaptureRunning = false
+        }
+        runCatching { videoCapturer?.dispose() }
+        runCatching { surfaceTextureHelper?.dispose() }
+        runCatching { localVideoTrack?.dispose() }
+        runCatching { localVideoSource?.dispose() }
+        videoCapturer = null
+        surfaceTextureHelper = null
+        localVideoTrack = null
+        localVideoSource = null
+    }
+
+    fun attachToCall(call: ConnectCall, enableCamera: Boolean = call.isVideo, onEnded: () -> Unit) {
         cleanupInternal()
         currentCall = call
-        _activeCallState.value = ActiveCallUiState(
-            call = call,
-            micMuted = false,
-            speakerOn = false,
-            durationSec = 0,
-            connectionLabel = if (call.status == "RINGING") "جاري الرنين..." else "جاري الاتصال..."
-        )
+        val useVideo = call.isVideo
 
         runCatching {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             audioManager.isMicrophoneMute = false
             @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = false
-            ensureFactory()
+            audioManager.isSpeakerphoneOn = useVideo
+            ensureFactory(withVideo = useVideo)
+            if (useVideo && !enableCamera) {
+                localVideoTrack?.setEnabled(false)
+                if (videoCaptureRunning) {
+                    runCatching { videoCapturer?.stopCapture() }
+                    videoCaptureRunning = false
+                }
+            }
         }.onFailure { err ->
-            Log.e(tag, "Failed to initialize WebRTC audio", err)
-            _activeCallState.value = _activeCallState.value?.copy(
-                connectionLabel = "تعذر تهيئة الصوت: ${err.localizedMessage ?: "خطأ"}"
-            )
+            Log.e(TAG, "Failed to initialize WebRTC call", err)
         }
+
+        _activeCallState.value = ActiveCallUiState(
+            call = call,
+            micMuted = false,
+            speakerOn = useVideo,
+            videoEnabled = useVideo && enableCamera && localVideoTrack != null,
+            usingFrontCamera = isFrontCamera,
+            localVideoTrack = localVideoTrack,
+            remoteVideoTracks = emptyMap(),
+            eglBaseContext = if (useVideo) eglBase?.eglBaseContext else null,
+            durationSec = 0,
+            connectionLabel = if (call.status == "RINGING") "جاري الرنين..." else "جاري الاتصال..."
+        )
 
         // Observe live call document updates (participants & status)
         callJob = scope.launch {
             callRepo.observeCall(currentUserId, call.id)
-                .catch { Log.w(tag, "observeCall error", it) }
+                .catch { Log.w(TAG, "observeCall error", it) }
                 .collect { latest ->
                     if (latest == null || latest.status == "ENDED" || latest.status == "DECLINED") {
                         cleanupInternal()
@@ -148,18 +271,22 @@ class ConnectCallManager(
                     }
                     currentCall = latest
                     val cur = _activeCallState.value
+                    val connected = peerConnections.any {
+                        it.value.iceConnectionState() == PeerConnection.IceConnectionState.CONNECTED ||
+                            it.value.iceConnectionState() == PeerConnection.IceConnectionState.COMPLETED
+                    }
+                    val okLabel = if (latest.isVideo) "متصل بالصوت والفيديو" else "متصل بالصوت"
                     _activeCallState.value = (cur ?: ActiveCallUiState(latest)).copy(
                         call = latest,
                         connectionLabel = when (latest.status) {
                             "RINGING" -> "جاري الرنين..."
-                            "ACTIVE" -> if (peerConnections.any { it.value.iceConnectionState() == PeerConnection.IceConnectionState.CONNECTED }) "متصل بالصوت" else "جاري ربط الصوت..."
+                            "ACTIVE" -> if (connected) okLabel else "جاري ربط الاتصال..."
                             else -> "تم إنهاء المكالمة"
                         }
                     )
 
                     if (latest.status == "ACTIVE") {
                         ensureDurationTimerRunning()
-                        // Connect mesh peers using deterministic offerer tie-breaker (lower UID sends offer)
                         latest.participantUids
                             .filter { it != currentUserId }
                             .forEach { remoteUid ->
@@ -168,11 +295,14 @@ class ConnectCallManager(
                                     createPeerConnection(latest, remoteUid, shouldOffer)
                                 }
                             }
-                        // Close disconnected peers who left
                         val activeRemotes = latest.participantUids.toSet()
                         peerConnections.keys.filter { it !in activeRemotes }.forEach { leftUid ->
                             runCatching { peerConnections.remove(leftUid)?.close() }
+                            remoteVideoTracks.remove(leftUid)
                         }
+                        _activeCallState.value = _activeCallState.value?.copy(
+                            remoteVideoTracks = remoteVideoTracks.toMap()
+                        )
                     }
                 }
         }
@@ -180,7 +310,7 @@ class ConnectCallManager(
         // Observe incoming SDP signals
         signalsJob = scope.launch {
             callRepo.observeSignals(currentUserId, call.id)
-                .catch { Log.w(tag, "observeSignals error", it) }
+                .catch { Log.w(TAG, "observeSignals error", it) }
                 .collect { signals ->
                     signals.forEach { sig ->
                         if (handledSignalIds.add(sig.id)) handleIncomingSignal(sig)
@@ -191,7 +321,7 @@ class ConnectCallManager(
         // Observe incoming ICE candidates
         candidatesJob = scope.launch {
             callRepo.observeCandidates(currentUserId, call.id)
-                .catch { Log.w(tag, "observeCandidates error", it) }
+                .catch { Log.w(TAG, "observeCandidates error", it) }
                 .collect { candidates ->
                     candidates.forEach { cand ->
                         if (handledCandidateIds.add(cand.id)) handleIncomingCandidate(cand)
@@ -235,10 +365,22 @@ class ConnectCallManager(
             }
 
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                val okLabel = if ((currentCall ?: call).isVideo) "متصل بالصوت والفيديو" else "متصل بالصوت"
                 if (state == PeerConnection.IceConnectionState.CONNECTED || state == PeerConnection.IceConnectionState.COMPLETED) {
-                    _activeCallState.value = _activeCallState.value?.copy(connectionLabel = "متصل بالصوت")
+                    _activeCallState.value = _activeCallState.value?.copy(connectionLabel = okLabel)
                 } else if (state == PeerConnection.IceConnectionState.FAILED) {
-                    _activeCallState.value = _activeCallState.value?.copy(connectionLabel = "تعذر الاتصال الصوتي (تحقق من خادم TURN)")
+                    _activeCallState.value = _activeCallState.value?.copy(connectionLabel = "تعذر الاتصال (تحقق من خادم TURN)")
+                }
+            }
+
+            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+                val track = receiver?.track()
+                if (track is VideoTrack) {
+                    track.setEnabled(true)
+                    remoteVideoTracks[remoteUid] = track
+                    _activeCallState.value = _activeCallState.value?.copy(
+                        remoteVideoTracks = remoteVideoTracks.toMap()
+                    )
                 }
             }
 
@@ -250,18 +392,19 @@ class ConnectCallManager(
             override fun onRemoveStream(p0: MediaStream?) = Unit
             override fun onDataChannel(p0: DataChannel?) = Unit
             override fun onRenegotiationNeeded() = Unit
-            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) = Unit
         }) ?: return null
 
-        localAudioTrack?.let { track ->
-            pc.addTrack(track, listOf("ADI_STREAM_$currentUserId"))
+        val streamIds = listOf("ADI_STREAM_$currentUserId")
+        localAudioTrack?.let { track -> pc.addTrack(track, streamIds) }
+        if (call.isVideo) {
+            localVideoTrack?.let { vTrack -> pc.addTrack(vTrack, streamIds) }
         }
         peerConnections[remoteUid] = pc
 
         if (createOfferNow) {
             val constraints = MediaConstraints().apply {
                 mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (call.isVideo) "true" else "false"))
             }
             pc.createOffer(object : SimpleSdpObserver() {
                 override fun onCreateSuccess(desc: SessionDescription?) {
@@ -287,7 +430,7 @@ class ConnectCallManager(
                     override fun onSetSuccess() {
                         val constraints = MediaConstraints().apply {
                             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (active.isVideo) "true" else "false"))
                         }
                         pc.createAnswer(object : SimpleSdpObserver() {
                             override fun onCreateSuccess(answer: SessionDescription?) {
@@ -332,6 +475,39 @@ class ConnectCallManager(
         _activeCallState.value = cur.copy(speakerOn = nextSpeaker)
     }
 
+    fun toggleVideo() {
+        val cur = _activeCallState.value ?: return
+        val track = localVideoTrack ?: return
+        val nextEnabled = !cur.videoEnabled
+        track.setEnabled(nextEnabled)
+        runCatching {
+            if (nextEnabled && !videoCaptureRunning) {
+                videoCapturer?.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
+                videoCaptureRunning = true
+            } else if (!nextEnabled && videoCaptureRunning) {
+                videoCapturer?.stopCapture()
+                videoCaptureRunning = false
+            }
+        }
+        _activeCallState.value = cur.copy(videoEnabled = nextEnabled)
+    }
+
+    fun switchCamera() {
+        val cur = _activeCallState.value ?: return
+        val cam = videoCapturer as? CameraVideoCapturer ?: return
+        if (!cur.videoEnabled) return
+        cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFront: Boolean) {
+                isFrontCamera = isFront
+                _activeCallState.value = _activeCallState.value?.copy(usingFrontCamera = isFront)
+            }
+
+            override fun onCameraSwitchError(error: String?) {
+                Log.w(TAG, "Camera switch error: $error")
+            }
+        })
+    }
+
     fun detach() {
         cleanupInternal()
     }
@@ -350,6 +526,8 @@ class ConnectCallManager(
 
         peerConnections.values.forEach { runCatching { it.close() } }
         peerConnections.clear()
+        remoteVideoTracks.clear()
+        stopAndReleaseVideoPipeline()
         currentCall = null
         _activeCallState.value = null
 
@@ -366,19 +544,22 @@ class ConnectCallManager(
         runCatching { localAudioTrack?.dispose() }
         runCatching { localAudioSource?.dispose() }
         runCatching { factory?.dispose() }
+        runCatching { eglBase?.release() }
         localAudioTrack = null
         localAudioSource = null
         factory = null
+        factorySupportsVideo = false
+        eglBase = null
     }
 
     private open class SimpleSdpObserver : SdpObserver {
         override fun onCreateSuccess(desc: SessionDescription?) = Unit
         override fun onSetSuccess() = Unit
         override fun onCreateFailure(error: String?) {
-            Log.w("ConnectCallMgr", "SDP create failure: $error")
+            Log.w(TAG, "SDP create failure: $error")
         }
         override fun onSetFailure(error: String?) {
-            Log.w("ConnectCallMgr", "SDP set failure: $error")
+            Log.w(TAG, "SDP set failure: $error")
         }
     }
 }

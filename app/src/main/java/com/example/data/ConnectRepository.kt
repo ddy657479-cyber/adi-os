@@ -168,6 +168,7 @@ class ConnectRepository(
         emitAll(
             db.collection("connect_rooms")
                 .whereArrayContains("memberUids", uid)
+                .limit(60)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -183,6 +184,7 @@ class ConnectRepository(
         emitAll(
             db.collection("connect_rooms").document(roomId).collection("messages")
                 .whereArrayContains("memberUids", uid)
+                .limit(120)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConnectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -197,6 +199,7 @@ class ConnectRepository(
         val path = "users/$uid/blocked_users"
         emitAll(
             db.collection("users").document(uid).collection("blocked_users")
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(BlockedUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -212,6 +215,7 @@ class ConnectRepository(
         emitAll(
             db.collection("connect_reports")
                 .whereEqualTo("reporterId", uid)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConnectReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -563,6 +567,102 @@ class ConnectRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.GET, "connect_rooms/$roomId/voice_notes/$messageId")
+        Result.failure(e)
+    }
+
+    // --- Send Image / Video Message (atomic message + protected media_notes payload) ---
+    suspend fun sendMediaMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        messageType: ConnectMessageType,
+        mimeType: String,
+        mediaBase64: String,
+        thumbDataUri: String,
+        durationSec: Int = 0,
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/media_notes"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
+            require(messageType == ConnectMessageType.IMAGE || messageType == ConnectMessageType.VIDEO)
+            val safeDur = durationSec.coerceIn(0, 180)
+            val label = if (messageType == ConnectMessageType.IMAGE) "صورة" else {
+                if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"
+            }
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document()
+            val mediaRef = roomRef.collection("media_notes").document(msgRef.id)
+
+            val msgPayload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to label,
+                "messageType" to messageType.name,
+                "memberUids" to room.memberUids,
+                "mediaThumbUrl" to thumbDataUri.take(35_000),
+                "mediaDurationSec" to safeDur,
+                "hasMediaData" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                msgPayload["replyToId"] = replyTo.id.take(128)
+                msgPayload["replyToText"] = replyTo.text.take(200)
+                msgPayload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.set(
+                mediaRef,
+                mapOf(
+                    "roomId" to room.id,
+                    "messageId" to msgRef.id,
+                    "senderId" to uid,
+                    "mimeType" to mimeType,
+                    "mediaBase64" to mediaBase64,
+                    "durationSec" to safeDur,
+                    "memberUids" to room.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to label,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMediaNote(roomId: String, messageId: String): Result<Pair<String, String>> = try {
+        requireUserId()
+        val snap = db.collection("connect_rooms").document(roomId)
+            .collection("media_notes").document(messageId).get().await()
+        val b64 = snap.getString("mediaBase64").orEmpty()
+        val mime = snap.getString("mimeType").orEmpty().ifBlank { "image/jpeg" }
+        require(b64.isNotBlank()) { "الوسائط غير متاحة." }
+        Result.success(mime to b64)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "connect_rooms/$roomId/media_notes/$messageId")
         Result.failure(e)
     }
 

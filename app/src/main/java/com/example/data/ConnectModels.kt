@@ -21,7 +21,9 @@ enum class ConnectMessageType {
     TEXT,
     SYSTEM,
     STICKER,
-    VOICE;
+    VOICE,
+    IMAGE,
+    VIDEO;
 
     companion object {
         fun fromRaw(raw: String?): ConnectMessageType =
@@ -283,6 +285,9 @@ data class ConnectMessage(
     val stickerId: String = "",
     val audioDurationSec: Int = 0,
     val hasVoiceData: Boolean = false,
+    val mediaThumbUrl: String = "",
+    val mediaDurationSec: Int = 0,
+    val hasMediaData: Boolean = false,
     val deletedForEveryone: Boolean = false,
     val deletedForUids: List<String> = emptyList(),
     val reactions: Map<String, List<String>> = emptyMap(),
@@ -411,6 +416,7 @@ data class ConnectCall(
     val memberUids: List<String> = emptyList(),
     val participantUids: List<String> = emptyList(),
     val status: String = CallStatus.RINGING.name,
+    val isVideo: Boolean = false,
     val startedAt: Timestamp? = null,
     val endedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,

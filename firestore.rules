@@ -230,7 +230,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
              data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 45000 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
-             data.messageType in ['TEXT', 'SYSTEM', 'STICKER', 'VOICE'] &&
+             data.messageType in ['TEXT', 'SYSTEM', 'STICKER', 'VOICE', 'IMAGE', 'VIDEO'] &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
              data.memberUids[0] is string &&
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
@@ -240,9 +240,23 @@ service cloud.firestore {
              (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() <= 64)) &&
              (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
              (!('hasVoiceData' in data) || data.hasVoiceData is bool) &&
+             (!('mediaThumbUrl' in data) || (data.mediaThumbUrl is string && data.mediaThumbUrl.size() <= 35000)) &&
+             (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 180)) &&
+             (!('hasMediaData' in data) || data.hasMediaData is bool) &&
              (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
              (!('deletedForUids' in data) || (data.deletedForUids is list && data.deletedForUids.size() <= 100)) &&
              (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10));
+    }
+
+    function isValidMediaNote(data, roomId, messageId) {
+      return data.roomId == roomId &&
+             data.messageId == messageId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/3gpp', 'video/webm'] &&
+             data.mediaBase64 is string && data.mediaBase64.size() >= 10 && data.mediaBase64.size() <= 850000 &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 180 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
+             data.memberUids[0] is string;
     }
 
     function isValidVoiceNote(data, roomId, messageId) {
@@ -772,7 +786,7 @@ service cloud.firestore {
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'mediaThumbUrl', 'mediaDurationSec', 'hasMediaData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
                          hasValidServerCreateTimestamps(incoming()) &&
                          isValidConnectMessage(incoming(), roomId) &&
                          incoming().senderId == request.auth.uid &&
@@ -863,6 +877,41 @@ service cloud.firestore {
                          (
                            existing().senderId == request.auth.uid ||
                            (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                             request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)
+                         );
+      }
+
+      // Protected chat image/video payloads (strictly memberUids-gated, no listing)
+      match /media_notes/{messageId} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['roomId', 'messageId', 'senderId', 'mimeType', 'mediaBase64', 'durationSec', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'messageId', 'senderId', 'mimeType', 'mediaBase64', 'durationSec', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidMediaNote(incoming(), roomId, messageId) &&
+                         incoming().senderId == request.auth.uid &&
+                         exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.memberUids &&
+                         (
+                           get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] ||
+                           isNotBlockedPair(incoming().memberUids[0], incoming().memberUids[1])
+                         );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidRoomId(roomId) &&
+                         isValidId(messageId) &&
+                         (
+                           existing().senderId == request.auth.uid ||
+                           (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
+                             get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] &&
                              request.auth.uid in get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.adminUids)
                          );
       }
@@ -987,7 +1036,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(callId) &&
                        incoming().keys().hasAll(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'isVideo', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        incoming().roomId is string && incoming().roomId.size() >= 1 && incoming().roomId.size() <= 260 &&
                        incoming().roomType in ['DIRECT', 'GROUP', 'PUBLIC'] &&
@@ -1000,7 +1049,8 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        incoming().participantUids is list && incoming().participantUids.size() >= 1 && incoming().participantUids.size() <= 25 &&
                        request.auth.uid in incoming().participantUids &&
-                       incoming().status == 'RINGING';
+                       incoming().status == 'RINGING' &&
+                       (!('isVideo' in incoming()) || incoming().isVideo is bool);
 
       allow update: if isSignedIn() &&
                        isValidId(callId) &&

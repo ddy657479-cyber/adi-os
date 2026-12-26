@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -57,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.AdiFirebaseProvider
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
 import com.example.core.adiSignOut
@@ -90,7 +92,6 @@ import com.example.viewmodel.AdiOsViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     private val pendingOpenRoomId = mutableStateOf<String?>(null)
@@ -216,7 +217,7 @@ private fun AdiAuthenticatedShell(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = AdiFirebaseProvider.getFirestore(databaseId)
                 val deviceId = ConnectLocalStore(app.applicationContext).getOrCreateDeviceId()
                 AdiOsViewModel(
                     repository = AdiRepository(db),
@@ -237,7 +238,7 @@ private fun AdiAuthenticatedShell(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = AdiFirebaseProvider.getFirestore(databaseId)
                 AdiConnectViewModel(
                     appContext = app.applicationContext,
                     connectRepo = ConnectRepository(db),
@@ -440,10 +441,10 @@ private fun AdiAuthenticatedShell(
 
                     Scaffold(
                         containerColor = Color.Transparent,
-                        contentWindowInsets = if (isConnectFullScreen) {
-                            WindowInsets.safeDrawing.exclude(WindowInsets.ime)
-                        } else {
-                            WindowInsets.safeDrawing
+                        contentWindowInsets = when {
+                            isConnectFullScreen -> WindowInsets.safeDrawing.exclude(WindowInsets.ime)
+                            !isWide -> WindowInsets.safeDrawing.exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime)
+                            else -> WindowInsets.safeDrawing
                         },
                         snackbarHost = {
                             SnackbarHost(
@@ -606,7 +607,8 @@ private fun AdiAuthenticatedShell(
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,
-                                        onStartCall = connectVm::startCall,
+                                        onStartCall = { room -> connectVm.startCall(room, isVideo = false) },
+                                        onStartVideoCall = { room -> connectVm.startCall(room, isVideo = true) },
                                         onJoinGroupCall = connectVm::joinGroupCall,
                                         onRedeemInvite = { code, onDone ->
                                             connectVm.redeemInvite(code) { onDone() }
@@ -637,6 +639,9 @@ private fun AdiAuthenticatedShell(
                                         onSendMessage = connectVm::sendMessage,
                                         onSendSticker = connectVm::sendSticker,
                                         onSendVoiceClip = connectVm::sendVoiceClip,
+                                        onSendImage = connectVm::sendImageMessage,
+                                        onSendVideo = connectVm::sendVideoMessage,
+                                        onLoadMediaFile = connectVm::loadMediaFile,
                                         onTogglePlayVoice = connectVm::togglePlayVoiceMessage,
                                         onEditMessage = connectVm::editMessage,
                                         onPinMessage = connectVm::pinMessage,
@@ -688,6 +693,8 @@ private fun AdiAuthenticatedShell(
                         onDecline = connectVm::declineCall,
                         onToggleMute = connectVm::toggleCallMute,
                         onToggleSpeaker = connectVm::toggleCallSpeaker,
+                        onToggleVideo = connectVm::toggleCallVideo,
+                        onSwitchCamera = connectVm::switchCallCamera,
                         onEndCall = connectVm::leaveOrEndCall
                     )
                 }

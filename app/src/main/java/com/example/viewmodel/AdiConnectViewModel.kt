@@ -865,6 +865,99 @@ class AdiConnectViewModel(
         }
     }
 
+    fun sendImageMessage(
+        room: ConnectRoom,
+        uri: Uri,
+        replyTo: ConnectMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            ConnectMediaHelper.prepareChatImage(appContext, uri)
+                .onSuccess { media ->
+                    connectRepo.sendMediaMessage(
+                        userId = currentUserId,
+                        room = room,
+                        myProfile = _myProfile.value,
+                        messageType = ConnectMessageType.IMAGE,
+                        mimeType = media.mimeType,
+                        mediaBase64 = media.mediaBase64,
+                        thumbDataUri = media.thumbDataUri,
+                        durationSec = 0,
+                        replyTo = replyTo
+                    ).onSuccess {
+                        soundEngine.playSuccess()
+                        onSent()
+                    }.onFailure {
+                        emitFeedback(it.localizedMessage ?: "تعذر إرسال الصورة.")
+                    }
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر تجهيز الصورة المختارة.")
+                }
+            _busy.value = false
+        }
+    }
+
+    fun sendVideoMessage(
+        room: ConnectRoom,
+        uri: Uri,
+        replyTo: ConnectMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            ConnectMediaHelper.prepareChatVideo(appContext, uri)
+                .onSuccess { media ->
+                    connectRepo.sendMediaMessage(
+                        userId = currentUserId,
+                        room = room,
+                        myProfile = _myProfile.value,
+                        messageType = ConnectMessageType.VIDEO,
+                        mimeType = media.mimeType,
+                        mediaBase64 = media.mediaBase64,
+                        thumbDataUri = media.thumbDataUri,
+                        durationSec = media.durationSec,
+                        replyTo = replyTo
+                    ).onSuccess {
+                        soundEngine.playSuccess()
+                        onSent()
+                    }.onFailure {
+                        emitFeedback(it.localizedMessage ?: "تعذر إرسال الفيديو.")
+                    }
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر تجهيز الفيديو المختار.")
+                }
+            _busy.value = false
+        }
+    }
+
+    fun loadMediaFile(
+        roomId: String,
+        msg: ConnectMessage,
+        onReady: (java.io.File) -> Unit
+    ) {
+        val isVideo = ConnectMessageType.fromRaw(msg.messageType) == ConnectMessageType.VIDEO
+        val cached = ConnectMediaHelper.getCachedMediaFile(appContext, msg.id, isVideo)
+        if (cached.exists() && cached.length() > 100L) {
+            onReady(cached)
+            return
+        }
+        viewModelScope.launch {
+            connectRepo.fetchMediaNote(roomId, msg.id)
+                .onSuccess { (mime, b64) ->
+                    runCatching {
+                        ConnectMediaHelper.writeBase64ToMediaCache(appContext, msg.id, mime, b64)
+                    }.onSuccess(onReady)
+                        .onFailure { emitFeedback("تعذر حفظ الوسائط للعرض.") }
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر تحميل الوسائط.")
+                }
+        }
+    }
+
     fun editMessage(roomId: String, messageId: String, newText: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             connectRepo.editMessage(currentUserId, roomId, messageId, newText)
@@ -979,22 +1072,22 @@ class AdiConnectViewModel(
         }
     }
 
-    // --- Real WebRTC Voice Calls ---
-    fun startCall(room: ConnectRoom) {
+    // --- Real WebRTC Voice & Video Calls ---
+    fun startCall(room: ConnectRoom, isVideo: Boolean = false) {
         if (activeCallState.value != null) {
             emitFeedback("لديك مكالمة نشطة بالفعل.")
             return
         }
         viewModelScope.launch {
             soundEngine.playPulse()
-            callRepo.createCall(currentUserId, room, _myProfile.value)
+            callRepo.createCall(currentUserId, room, _myProfile.value, isVideo = isVideo)
                 .onSuccess { call ->
-                    callManager.attachToCall(call) {
+                    callManager.attachToCall(call, enableCamera = isVideo) {
                         emitFeedback("انتهت المكالمة.")
                     }
                 }
                 .onFailure {
-                    emitFeedback(it.localizedMessage ?: "تعذر بدء المكالمة الصوتية.")
+                    emitFeedback(it.localizedMessage ?: "تعذر بدء المكالمة.")
                 }
         }
     }
@@ -1005,7 +1098,7 @@ class AdiConnectViewModel(
             callRepo.joinOrAnswerCall(currentUserId, call)
                 .onSuccess {
                     soundEngine.playSuccess()
-                    callManager.attachToCall(call.copy(status = CallStatus.ACTIVE.name)) {
+                    callManager.attachToCall(call.copy(status = CallStatus.ACTIVE.name), enableCamera = call.isVideo) {
                         emitFeedback("انتهت المكالمة.")
                     }
                 }
@@ -1042,6 +1135,8 @@ class AdiConnectViewModel(
 
     fun toggleCallMute() = callManager.toggleMute()
     fun toggleCallSpeaker() = callManager.toggleSpeaker()
+    fun toggleCallVideo() = callManager.toggleVideo()
+    fun switchCallCamera() = callManager.switchCamera()
 
     fun updateGroupTitle(room: ConnectRoom, newTitle: String) {
         viewModelScope.launch {

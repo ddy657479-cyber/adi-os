@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
@@ -51,7 +52,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -239,6 +244,7 @@ internal fun ConnectChatHeader(
     isMuted: Boolean,
     onBack: () -> Unit,
     onStartCall: () -> Unit,
+    onStartVideoCall: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onManageGroup: () -> Unit,
     onOpenPeerProfile: (() -> Unit)? = null,
@@ -257,9 +263,8 @@ internal fun ConnectChatHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onBack,
@@ -344,27 +349,14 @@ internal fun ConnectChatHeader(
                     onClick = onStartCall,
                     modifier = Modifier.testTag("connect_start_call_button")
                 ) {
-                    Icon(Icons.Default.Call, contentDescription = "بدء مكالمة صوتية", tint = primary)
+                    Icon(Icons.Default.Call, contentDescription = "بدء مكالمة صوتية", tint = primary, modifier = Modifier.size(21.dp))
                 }
 
                 IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier.testTag("connect_open_search_button")
+                    onClick = onStartVideoCall,
+                    modifier = Modifier.testTag("connect_start_video_call_button")
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = "بحث في المحادثة", tint = primary)
-                }
-
-                if (isGroup) {
-                    IconButton(
-                        onClick = onManageGroup,
-                        modifier = Modifier.testTag("connect_manage_group_button")
-                    ) {
-                        Icon(Icons.Default.Group, contentDescription = "إدارة المجموعة", tint = primary)
-                    }
-                } else if (onShareInvite != null) {
-                    IconButton(onClick = onShareInvite) {
-                        Icon(Icons.Default.Share, contentDescription = "مشاركة", tint = primary)
-                    }
+                    Icon(Icons.Default.Videocam, contentDescription = "بدء مكالمة فيديو", tint = secondary, modifier = Modifier.size(22.dp))
                 }
 
                 menuContent()
@@ -466,6 +458,7 @@ internal fun ConnectMessageBubble(
     isHighlighted: Boolean = false,
     playbackState: VoicePlaybackState,
     onToggleVoicePlay: () -> Unit,
+    onOpenMedia: () -> Unit = {},
     onToggleReaction: (String) -> Unit,
     onOpenReactionsDetail: () -> Unit,
     onOpenSenderProfile: (() -> Unit)? = null,
@@ -477,74 +470,89 @@ internal fun ConnectMessageBubble(
     val senderAccent = if (abs(msg.senderId.hashCode()) % 2 == 0) primary else secondary
     val incomingRing = if (isGroup) senderAccent else secondary
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMine) Arrangement.Start else Arrangement.End,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        if (!isMine) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
-            ) {
-                GlowingConnectAvatar(
-                    displayName = msg.senderName,
-                    photoUrl = msg.senderPhotoUrl,
-                    size = 34.dp,
-                    ringColor = incomingRing
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-
-        val bubbleShape = RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = 18.dp,
-            bottomStart = if (isMine) 4.dp else 18.dp,
-            bottomEnd = if (isMine) 18.dp else 4.dp
-        )
-        val bubbleBackground = if (isMine) {
-            Brush.linearGradient(
-                colors = listOf(
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
-                    Color(0xE6071813)
-                )
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
-                    Color(0xE60A0D12)
-                )
-            )
-        }
-        val bubbleBorder = when {
-            isHighlighted -> Color(0xFFFFD54F)
-            isMine -> primary.copy(alpha = 0.88f)
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
-        }
-
-        Box(
-            modifier = Modifier
-                .widthIn(min = 104.dp, max = 282.dp)
-                .clip(bubbleShape)
-                .background(bubbleBackground)
-                .border(if (isHighlighted) 2.dp else if (isMine) 1.2.dp else 1.dp, bubbleBorder, bubbleShape)
-                .combinedClickable(onClick = {}, onLongClick = onLongClick)
-                .padding(horizontal = 13.dp, vertical = 9.dp)
+    // Force physical alignment: my messages strictly RIGHT, other's messages strictly LEFT.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Bottom
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!isMine && isGroup && msg.senderName.isNotBlank()) {
-                    Text(
-                        text = msg.senderName,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = senderAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+            if (!isMine) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+                ) {
+                    GlowingConnectAvatar(
+                        displayName = msg.senderName,
+                        photoUrl = msg.senderPhotoUrl,
+                        size = 28.dp,
+                        ringColor = incomingRing
                     )
                 }
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            // In LTR parent: bottomEnd = physical right, bottomStart = physical left
+            val bubbleShape = RoundedCornerShape(
+                topStart = 15.dp,
+                topEnd = 15.dp,
+                bottomStart = if (isMine) 15.dp else 4.dp,
+                bottomEnd = if (isMine) 4.dp else 15.dp
+            )
+            val bubbleBackground = if (isMine) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                        Color(0xE6071813)
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+                        Color(0xE60A0D12)
+                    )
+                )
+            }
+            val bubbleBorder = when {
+                isHighlighted -> Color(0xFFFFD54F)
+                isMine -> primary.copy(alpha = 0.85f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+            }
+
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 76.dp, max = 248.dp)
+                    .clip(bubbleShape)
+                    .background(bubbleBackground)
+                    .border(if (isHighlighted) 2.dp else 1.dp, bubbleBorder, bubbleShape)
+                    .combinedClickable(
+                        onClick = {
+                            if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) {
+                                onOpenMedia()
+                            }
+                        },
+                        onLongClick = onLongClick
+                    )
+                    .padding(
+                        horizontal = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 10.dp,
+                        vertical = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 6.dp
+                    )
+            ) {
+                // Restore proper Arabic RTL reading direction inside each bubble
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        if (!isMine && isGroup && msg.senderName.isNotBlank()) {
+                            Text(
+                                text = msg.senderName,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                color = senderAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+                            )
+                        }
 
                 // Quoted Reply preview inside bubble
                 if (msg.replyToText.isNotBlank()) {
@@ -587,14 +595,90 @@ internal fun ConnectMessageBubble(
                         val sticker = ConnectStickers.byId(msg.stickerId)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            Text(text = sticker?.emoji ?: "✨", fontSize = 54.sp)
+                            Text(text = sticker?.emoji ?: "✨", fontSize = 40.sp)
                             Text(
                                 text = sticker?.labelAr ?: msg.text,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = sticker?.let { Color(it.accentHex) } ?: primary
                             )
+                        }
+                    }
+                    ConnectMessageType.IMAGE -> {
+                        val thumbBmp = remember(msg.mediaThumbUrl) {
+                            com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 130.dp, max = 200.dp)
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .clickable(onClick = onOpenMedia),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (thumbBmp != null) {
+                                AsyncImage(
+                                    model = thumbBmp,
+                                    contentDescription = "صورة مرسلة",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(Icons.Default.Image, contentDescription = "صورة", tint = primary, modifier = Modifier.size(32.dp))
+                            }
+                        }
+                    }
+                    ConnectMessageType.VIDEO -> {
+                        val thumbBmp = remember(msg.mediaThumbUrl) {
+                            com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 148.dp, max = 205.dp)
+                                .height(136.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable(onClick = onOpenMedia),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (thumbBmp != null) {
+                                AsyncImage(
+                                    model = thumbBmp,
+                                    contentDescription = "فيديو مرسل",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .border(1.2.dp, primary, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
+                            if (msg.mediaDurationSec > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = ConnectVoiceRecorder.formatDuration(msg.mediaDurationSec),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontFamily = JetBrainsMonoFontFamily),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     ConnectMessageType.VOICE -> {
@@ -610,13 +694,13 @@ internal fun ConnectMessageBubble(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(vertical = 2.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(40.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
                                     .background(if (isMine) primary else secondary)
                                     .clickable(onClick = onToggleVoicePlay),
@@ -626,21 +710,21 @@ internal fun ConnectMessageBubble(
                                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = if (isPlaying) "إيقاف" else "تشغيل الرسالة الصوتية",
                                     tint = Color.Black,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Canvas(
                                     modifier = Modifier
-                                        .width(138.dp)
-                                        .height(26.dp)
+                                        .width(114.dp)
+                                        .height(22.dp)
                                 ) {
                                     val barCount = WaveformHeights.size
                                     val step = size.width / barCount
                                     val barW = (step * 0.56f).coerceAtLeast(3f)
                                     WaveformHeights.forEachIndexed { idx, frac ->
                                         val activeBar = (idx.toFloat() / barCount) <= progress
-                                        val barH = (size.height * frac).coerceAtLeast(6f)
+                                        val barH = (size.height * frac).coerceAtLeast(5f)
                                         val top = (size.height - barH) / 2f
                                         val barColor = if (activeBar || isPlaying) {
                                             if (idx % 2 == 0) primary else secondary
@@ -657,20 +741,20 @@ internal fun ConnectMessageBubble(
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Mic,
                                         null,
                                         tint = if (isMine) primary else secondary,
-                                        modifier = Modifier.size(12.dp)
+                                        modifier = Modifier.size(11.dp)
                                     )
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
                                             text = ConnectVoiceRecorder.formatDuration(shownSec),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = 10.sp
+                                                fontSize = 9.sp
                                             ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -682,7 +766,10 @@ internal fun ConnectMessageBubble(
                     else -> {
                         Text(
                             text = msg.text,
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            ),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -748,9 +835,9 @@ internal fun ConnectMessageBubble(
                             text = timestampText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp
+                                fontSize = 9.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                         )
                     }
                     if (isMine) {
@@ -762,13 +849,15 @@ internal fun ConnectMessageBubble(
                                 else -> "جاري الإرسال"
                             },
                             tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
             }
+            }
         }
     }
+}
 }
 
 @Composable
@@ -786,7 +875,8 @@ internal fun ConnectComposerBar(
     onToggleEmoji: () -> Unit,
     onSelectSticker: (ConnectSticker) -> Unit,
     onCancelReplyOrEdit: () -> Unit,
-    onQuickPlus: () -> Unit,
+    onPickImage: () -> Unit = {},
+    onPickVideo: () -> Unit = {},
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onCancelRecording: () -> Unit,
@@ -799,6 +889,7 @@ internal fun ConnectComposerBar(
     val secondary = MaterialTheme.colorScheme.secondary
     val canSend = draft.isNotBlank()
     var pickerTab by remember { mutableIntStateOf(0) } // 0 = emoji, 1 = stickers
+    var showMediaMenu by remember { mutableStateOf(false) }
 
     Surface(
         color = Color.Black.copy(alpha = 0.92f),
@@ -1056,18 +1147,41 @@ internal fun ConnectComposerBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(primary.copy(alpha = 0.12f))
-                                .border(1.2.dp, primary.copy(alpha = 0.65f), CircleShape)
-                                .clickable(onClick = onQuickPlus)
-                                .testTag("connect_quick_action_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "خيارات سريعة", tint = primary, modifier = Modifier.size(22.dp))
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(primary.copy(alpha = 0.14f))
+                                    .border(1.2.dp, primary.copy(alpha = 0.65f), CircleShape)
+                                    .clickable(enabled = !busy) { showMediaMenu = true }
+                                    .testTag("connect_quick_media_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "إرسال صورة أو فيديو", tint = primary, modifier = Modifier.size(22.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showMediaMenu,
+                                onDismissRequest = { showMediaMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("إرسال صورة") },
+                                    leadingIcon = { Icon(Icons.Default.Image, null, tint = primary) },
+                                    onClick = {
+                                        showMediaMenu = false
+                                        onPickImage()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("إرسال فيديو قصير") },
+                                    leadingIcon = { Icon(Icons.Default.Videocam, null, tint = secondary) },
+                                    onClick = {
+                                        showMediaMenu = false
+                                        onPickVideo()
+                                    }
+                                )
+                            }
                         }
 
                         Row(

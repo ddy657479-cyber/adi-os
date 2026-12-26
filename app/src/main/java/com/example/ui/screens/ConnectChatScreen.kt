@@ -99,6 +99,15 @@ import com.example.core.RecordedVoiceClip
 import com.example.core.RoomThemeConfig
 import com.example.core.VoicePlaybackState
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.widget.MediaController
+import android.widget.VideoView
+import coil.compose.AsyncImage
 import com.example.data.ConnectCall
 import com.example.data.ConnectFriend
 import com.example.data.ConnectMessage
@@ -115,6 +124,7 @@ import com.example.ui.components.AdiGlassCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -135,10 +145,14 @@ fun ConnectChatScreen(
     activeGroupCall: ConnectCall? = null,
     onBack: () -> Unit,
     onStartCall: () -> Unit,
+    onStartVideoCall: () -> Unit = {},
     onJoinGroupCall: (ConnectCall) -> Unit,
     onSendMessage: (String, ConnectMessage?, () -> Unit) -> Unit,
     onSendSticker: (ConnectSticker, ConnectMessage?) -> Unit,
     onSendVoiceClip: (RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
+    onSendImage: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendVideo: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
+    onLoadMediaFile: (ConnectMessage, (File) -> Unit) -> Unit = { _, _ -> },
     onTogglePlayVoice: (ConnectMessage) -> Unit,
     onEditMessage: (String, String, () -> Unit) -> Unit,
     onPinMessage: (ConnectMessage) -> Unit,
@@ -198,6 +212,7 @@ fun ConnectChatScreen(
     var reactionsDetailMsg by remember { mutableStateOf<ConnectMessage?>(null) }
     var deletingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
     var pendingStartCall by remember { mutableStateOf(false) }
+    var viewingMedia by remember { mutableStateOf<Pair<ConnectMessage, File>?>(null) }
 
     val callMicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -213,6 +228,18 @@ fun ConnectChatScreen(
         }
     }
 
+    val callVideoPermsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micOk = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micOk) {
+            onStartVideoCall()
+        } else {
+            Toast.makeText(context, "يرجى السماح بإذن الميكروفون والكاميرا لإجراء مكالمة الفيديو.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val requestVoiceCall: () -> Unit = {
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO
@@ -220,6 +247,44 @@ fun ConnectChatScreen(
         if (granted) onStartCall() else {
             pendingStartCall = true
             callMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val requestVideoCall: () -> Unit = {
+        val micOk = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val camOk = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            onStartVideoCall()
+        } else {
+            val missing = buildList {
+                if (!micOk) add(Manifest.permission.RECORD_AUDIO)
+                if (!camOk) add(Manifest.permission.CAMERA)
+            }.toTypedArray()
+            callVideoPermsLauncher.launch(missing)
+        }
+    }
+
+    val chatImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendImage(uri, replyTarget) {
+                replyTarget = null
+            }
+        }
+    }
+
+    val chatVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendVideo(uri, replyTarget) {
+                replyTarget = null
+            }
         }
     }
 
@@ -369,6 +434,7 @@ fun ConnectChatScreen(
                 isMuted = isMuted,
                 onBack = onBack,
                 onStartCall = requestVoiceCall,
+                onStartVideoCall = requestVideoCall,
                 onOpenSearch = { showSearchBar = !showSearchBar },
                 onManageGroup = { showManageSheet = true },
                 onOpenPeerProfile = peerUidForProfile?.let { uid -> { onOpenUserProfile(uid) } },
@@ -388,6 +454,14 @@ fun ConnectChatScreen(
                                 onClick = {
                                     showRoomMenu = false
                                     showThemeDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("بحث في المحادثة") },
+                                leadingIcon = { Icon(Icons.Default.Search, null) },
+                                onClick = {
+                                    showRoomMenu = false
+                                    showSearchBar = !showSearchBar
                                 }
                             )
                             DropdownMenuItem(
@@ -539,8 +613,8 @@ fun ConnectChatScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 items(
                                     items = messagesList,
@@ -584,6 +658,11 @@ fun ConnectChatScreen(
                                             isHighlighted = msg.id == highlightedMessageId,
                                             playbackState = voicePlaybackState,
                                             onToggleVoicePlay = { onTogglePlayVoice(msg) },
+                                            onOpenMedia = {
+                                                onLoadMediaFile(msg) { file ->
+                                                    viewingMedia = msg to file
+                                                }
+                                            },
                                             onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
                                             onOpenReactionsDetail = { reactionsDetailMsg = msg },
                                             onOpenSenderProfile = if (!isMine) { { onOpenUserProfile(msg.senderId) } } else null,
@@ -643,8 +722,15 @@ fun ConnectChatScreen(
                         draft = ""
                     }
                 },
-                onQuickPlus = {
-                    if (isGroupLike) showManageSheet = true else showThemeDialog = true
+                onPickImage = {
+                    chatImagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onPickVideo = {
+                    chatVideoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                    )
                 },
                 onStartRecording = {
                     val granted = ContextCompat.checkSelfPermission(
@@ -1139,5 +1225,66 @@ fun ConnectChatScreen(
             },
             dismissButton = { TextButton(onClick = { confirmDeleteRoom = false }) { Text("إلغاء") } }
         )
+    }
+
+    viewingMedia?.let { (mediaMsg, file) ->
+        val isVideo = ConnectMessageType.fromRaw(mediaMsg.messageType) == ConnectMessageType.VIDEO
+        Dialog(
+            onDismissRequest = { viewingMedia = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isVideo) {
+                    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+                    DisposableEffect(file.absolutePath) {
+                        onDispose {
+                            runCatching { videoViewRef?.stopPlayback() }
+                        }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setVideoURI(Uri.fromFile(file))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = false
+                                    start()
+                                }
+                                videoViewRef = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = file,
+                        contentDescription = "عرض الصورة",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                IconButton(
+                    onClick = { viewingMedia = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "إغلاق",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
     }
 }
