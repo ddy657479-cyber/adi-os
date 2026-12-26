@@ -238,7 +238,7 @@ service cloud.firestore {
              (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
              (!('edited' in data) || data.edited is bool) &&
              (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() <= 64)) &&
-             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 600)) &&
              (!('hasVoiceData' in data) || data.hasVoiceData is bool) &&
              (!('mediaThumbUrl' in data) || (data.mediaThumbUrl is string && data.mediaThumbUrl.size() <= 35000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
@@ -269,7 +269,7 @@ service cloud.firestore {
              data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
              data.mimeType in ['audio/mp4', 'audio/m4a', 'audio/aac'] &&
              data.audioBase64 is string && data.audioBase64.size() >= 10 && data.audioBase64.size() <= 350000 &&
-             data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 60 &&
+             data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 600 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
              data.memberUids[0] is string;
     }

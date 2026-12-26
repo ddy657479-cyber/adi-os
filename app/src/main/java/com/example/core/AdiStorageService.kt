@@ -5,8 +5,10 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
+import com.google.firebase.storage.StorageReference
 import com.google.firebase.storage.storage
 import com.google.firebase.storage.storageMetadata
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import java.io.File
 
@@ -18,16 +20,20 @@ data class StorageUploadResult(
 )
 
 /**
- * Firebase Storage upload/delete service for high-resolution chat images (up to 15 MB)
- * and chat videos (up to 50 MB), replacing Base64 Firestore payloads.
+ * Reliable Firebase Storage upload service for chat images (<= 15 MB),
+ * videos (<= 50 MB), and long voice clips (<= 15 MB / up to 10 min).
  *
- * Emits upload progress (0f..1f) so the chat UI can display a smooth real-time progress bar.
+ * Guarantees upload completion before resolving `downloadUrl` via the
+ * completed [UploadTask.TaskSnapshot] reference with transient retry backoff,
+ * and maps raw Storage exceptions to clear, user-friendly Arabic errors.
  */
 object AdiStorageService {
     private const val TAG = "AdiStorageService"
 
     const val MAX_IMAGE_BYTES = 15L * 1024L * 1024L // 15 MB
     const val MAX_VIDEO_BYTES = 50L * 1024L * 1024L // 50 MB
+    const val MAX_VOICE_BYTES = 15L * 1024L * 1024L // 15 MB
+    const val FRIENDLY_UPLOAD_ERROR = "فشل رفع الوسائط — أعد المحاولة"
 
     private val storage: FirebaseStorage
         get() = Firebase.storage
@@ -39,35 +45,67 @@ object AdiStorageService {
         file: File,
         mimeType: String = "image/jpeg",
         onProgress: (Float) -> Unit = {}
-    ): Result<StorageUploadResult> = uploadFileInternal(
-        storagePath = AdiStoragePaths.roomImagePath(roomId, messageId),
-        roomId = roomId,
-        senderId = senderId,
-        uri = Uri.fromFile(file),
-        sizeBytes = file.length(),
-        maxBytes = MAX_IMAGE_BYTES,
-        mimeType = mimeType,
-        onProgress = onProgress
-    )
+    ): Result<StorageUploadResult> {
+        if (!file.exists() || file.length() <= 0L) {
+            return Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR))
+        }
+        return uploadFileInternal(
+            storagePath = AdiStoragePaths.roomImagePath(roomId, messageId),
+            roomId = roomId,
+            senderId = senderId,
+            uri = Uri.fromFile(file),
+            sizeBytes = file.length(),
+            maxBytes = MAX_IMAGE_BYTES,
+            mimeType = mimeType,
+            onProgress = onProgress
+        )
+    }
 
     suspend fun uploadChatVideo(
         roomId: String,
         messageId: String,
         senderId: String,
-        videoUri: Uri,
-        sizeBytes: Long,
+        file: File,
         mimeType: String = "video/mp4",
         onProgress: (Float) -> Unit = {}
-    ): Result<StorageUploadResult> = uploadFileInternal(
-        storagePath = AdiStoragePaths.roomVideoPath(roomId, messageId),
-        roomId = roomId,
-        senderId = senderId,
-        uri = videoUri,
-        sizeBytes = sizeBytes,
-        maxBytes = MAX_VIDEO_BYTES,
-        mimeType = mimeType,
-        onProgress = onProgress
-    )
+    ): Result<StorageUploadResult> {
+        if (!file.exists() || file.length() <= 0L) {
+            return Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR))
+        }
+        return uploadFileInternal(
+            storagePath = AdiStoragePaths.roomVideoPath(roomId, messageId),
+            roomId = roomId,
+            senderId = senderId,
+            uri = Uri.fromFile(file),
+            sizeBytes = file.length(),
+            maxBytes = MAX_VIDEO_BYTES,
+            mimeType = mimeType,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun uploadChatVoice(
+        roomId: String,
+        messageId: String,
+        senderId: String,
+        file: File,
+        mimeType: String = "audio/mp4",
+        onProgress: (Float) -> Unit = {}
+    ): Result<StorageUploadResult> {
+        if (!file.exists() || file.length() <= 0L) {
+            return Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR))
+        }
+        return uploadFileInternal(
+            storagePath = AdiStoragePaths.roomVoicePath(roomId, messageId),
+            roomId = roomId,
+            senderId = senderId,
+            uri = Uri.fromFile(file),
+            sizeBytes = file.length(),
+            maxBytes = MAX_VOICE_BYTES,
+            mimeType = mimeType,
+            onProgress = onProgress
+        )
+    }
 
     private suspend fun uploadFileInternal(
         storagePath: String,
@@ -80,6 +118,9 @@ object AdiStorageService {
         onProgress: (Float) -> Unit
     ): Result<StorageUploadResult> {
         return try {
+            require(roomId.isNotBlank() && senderId.isNotBlank() && storagePath.isNotBlank()) {
+                FRIENDLY_UPLOAD_ERROR
+            }
             if (sizeBytes <= 0L) {
                 return Result.failure(IllegalArgumentException("الملف المختار فارغ أو تعذر قراءة حجمه."))
             }
@@ -99,38 +140,97 @@ object AdiStorageService {
             task.addOnProgressListener { snap ->
                 val total = snap.totalByteCount
                 if (total > 0L) {
-                    val frac = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val frac = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 0.96f)
                     onProgress(frac)
                 }
             }
-            task.await()
-            val downloadUrl = ref.downloadUrl.await().toString()
+
+            // Wait for FULL upload completion before ever requesting downloadUrl
+            val snapshot = task.await()
+            if (snapshot.error != null || snapshot.bytesTransferred <= 0L) {
+                Log.e(TAG, "Upload incomplete at $storagePath: bytes=${snapshot.bytesTransferred}", snapshot.error)
+                return Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR, snapshot.error))
+            }
+
+            // Resolve downloadUrl from the snapshot's confirmed StorageReference with brief retry
+            val confirmedRef = snapshot.metadata?.reference ?: snapshot.storage
+            val downloadUrl = fetchDownloadUrlWithRetry(confirmedRef, storagePath)
+            if (!downloadUrl.startsWith("https://", ignoreCase = true)) {
+                Log.e(TAG, "Invalid downloadUrl for $storagePath")
+                return Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR))
+            }
+
             onProgress(1f)
             Result.success(
                 StorageUploadResult(
                     downloadUrl = downloadUrl,
-                    storagePath = storagePath,
+                    storagePath = confirmedRef.path.trimStart('/'),
                     mimeType = mimeType,
-                    sizeBytes = sizeBytes
+                    sizeBytes = snapshot.totalByteCount.takeIf { it > 0L } ?: sizeBytes
                 )
             )
         } catch (e: StorageException) {
-            Log.e(TAG, "Storage upload failed (${e.errorCode}): ${e.message}", e)
+            Log.e(TAG, "Storage upload failed (${e.errorCode}) at $storagePath: ${e.message}", e)
             val msg = when (e.errorCode) {
                 StorageException.ERROR_BUCKET_NOT_FOUND ->
-                    "Firebase Storage غير مفعّل بعد في المشروع. فعّل خدمة Storage من Firebase Console ثم انشر قواعد storage.rules."
+                    "فشل رفع الوسائط — فعّل Firebase Storage وانشر storage.rules"
                 StorageException.ERROR_NOT_AUTHORIZED ->
-                    "ليست لديك صلاحية رفع الملف. تأكد من تسجيل الدخول ونشر قواعد storage.rules."
+                    "فشل رفع الوسائط — ليست لديك صلاحية الرفع"
                 StorageException.ERROR_NOT_AUTHENTICATED ->
-                    "يرجى تسجيل الدخول عبر Google قبل رفع الوسائط."
+                    "فشل رفع الوسائط — يرجى تسجيل الدخول أولاً"
                 StorageException.ERROR_CANCELED ->
-                    "تم إلغاء رفع الملف."
-                else -> e.localizedMessage ?: "تعذر رفع الملف إلى Firebase Storage."
+                    "تم إلغاء رفع الملف"
+                StorageException.ERROR_OBJECT_NOT_FOUND ->
+                    FRIENDLY_UPLOAD_ERROR
+                else -> FRIENDLY_UPLOAD_ERROR
             }
             Result.failure(IllegalStateException(msg, e))
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected upload error", e)
-            Result.failure(e)
+            Log.e(TAG, "Unexpected upload error at $storagePath", e)
+            Result.failure(IllegalStateException(FRIENDLY_UPLOAD_ERROR, e))
+        }
+    }
+
+    private suspend fun fetchDownloadUrlWithRetry(
+        ref: StorageReference,
+        storagePath: String
+    ): String {
+        var lastError: Exception? = null
+        val delaysMs = longArrayOf(0L, 450L, 1_100L)
+        for (waitMs in delaysMs) {
+            if (waitMs > 0L) delay(waitMs)
+            try {
+                val uri = ref.downloadUrl.await()
+                val urlStr = uri.toString()
+                if (urlStr.startsWith("https://", ignoreCase = true)) {
+                    return urlStr
+                }
+            } catch (e: StorageException) {
+                lastError = e
+                Log.w(TAG, "downloadUrl attempt failed (${e.errorCode}) for $storagePath")
+                if (e.errorCode != StorageException.ERROR_OBJECT_NOT_FOUND &&
+                    e.errorCode != StorageException.ERROR_RETRY_LIMIT_EXCEEDED
+                ) {
+                    throw e
+                }
+            } catch (e: Exception) {
+                lastError = e
+                throw e
+            }
+        }
+        throw lastError ?: IllegalStateException(FRIENDLY_UPLOAD_ERROR)
+    }
+
+    /**
+     * Checks whether a Storage object currently exists without throwing raw errors to the UI.
+     */
+    suspend fun verifyObjectExists(storagePath: String): Boolean {
+        if (storagePath.isBlank()) return false
+        return try {
+            val meta = storage.reference.child(storagePath).metadata.await()
+            meta.sizeBytes > 0L
+        } catch (_: Exception) {
+            false
         }
     }
 

@@ -140,6 +140,9 @@ fun ConnectChatScreen(
     isMuted: Boolean,
     busy: Boolean,
     mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
+    failedMediaUpload: com.example.viewmodel.FailedMediaUpload? = null,
+    onRetryFailedMediaUpload: () -> Unit = {},
+    onDismissFailedMediaUpload: () -> Unit = {},
     voiceRecorder: ConnectVoiceRecorder,
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
@@ -297,7 +300,18 @@ fun ConnectChatScreen(
 
     val beginRecordingNow: () -> Unit = {
         voicePlayer.stop()
-        voiceRecorder.startRecording()
+        voiceRecorder.startRecording(
+            onMaxDurationReached = {
+                if (isRecording) {
+                    isRecording = false
+                    voiceRecorder.stopRecording()
+                        .onSuccess { previewClip = it }
+                        .onFailure {
+                            Toast.makeText(context, "تم الوصول للحد الأقصى للتسجيل (10 دقائق).", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        )
             .onSuccess {
                 isRecording = true
                 recordingSeconds = 0
@@ -725,6 +739,48 @@ fun ConnectChatScreen(
                 }
             }
 
+            if (failedMediaUpload != null && failedMediaUpload.roomId == room.id) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = failedMediaUpload.message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onRetryFailedMediaUpload) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "إعادة الرفع",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "إعادة الرفع",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                    IconButton(onClick = onDismissFailedMediaUpload) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "إغلاق التنبيه",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // Locked Bottom Composer
             ConnectComposerBar(
                 draft = draft,
@@ -780,6 +836,7 @@ fun ConnectChatScreen(
                     isRecording = false
                     recordingSeconds = 0
                     voiceRecorder.cancelRecording()
+                    Toast.makeText(context, "تم إلغاء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
                 },
                 onTogglePreviewPlay = {
                     previewClip?.let { voicePlayer.togglePlay("preview", it.file) }
@@ -1303,23 +1360,43 @@ fun ConnectChatScreen(
                                     mp.isLooping = false
                                     start()
                                 }
+                                setOnErrorListener { _, _, _ ->
+                                    Toast.makeText(ctx, "تعذر تشغيل الفيديو — ربما الملف غير متاح", Toast.LENGTH_SHORT).show()
+                                    dismissViewer()
+                                    true
+                                }
                                 videoViewRef = this
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    AsyncImage(
-                        model = coil.request.ImageRequest.Builder(context)
-                            .data(mediaUri)
-                            .crossfade(true)
-                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                            .build(),
-                        contentDescription = "عرض الصورة بدقة كاملة",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    var viewerImageFailed by remember(mediaUri.toString()) { mutableStateOf(false) }
+                    if (viewerImageFailed) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "تعذر تحميل الصورة",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        AsyncImage(
+                            model = coil.request.ImageRequest.Builder(context)
+                                .data(mediaUri)
+                                .crossfade(true)
+                                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                .build(),
+                            contentDescription = "عرض الصورة بدقة كاملة",
+                            contentScale = ContentScale.Fit,
+                            onError = { viewerImageFailed = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 IconButton(
                     onClick = dismissViewer,

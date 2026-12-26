@@ -609,17 +609,18 @@ internal fun ConnectMessageBubble(
                         val thumbBmp = remember(msg.mediaThumbUrl) {
                             com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
                         }
-                        val imageModel: Any? = msg.mediaUrl.takeIf { it.isNotBlank() } ?: thumbBmp
+                        val imageModel: Any? = msg.mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: thumbBmp
+                        var loadFailed by remember(msg.id, imageModel) { mutableStateOf(false) }
                         Box(
                             modifier = Modifier
                                 .widthIn(min = 148.dp, max = 216.dp)
                                 .height(168.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.55f))
-                                .clickable(onClick = onOpenMedia),
+                                .clickable(enabled = !loadFailed && imageModel != null, onClick = onOpenMedia),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (imageModel != null) {
+                            if (imageModel != null && !loadFailed) {
                                 AsyncImage(
                                     model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                                         .data(imageModel)
@@ -629,10 +630,22 @@ internal fun ConnectMessageBubble(
                                         .build(),
                                     contentDescription = "صورة مرسلة",
                                     contentScale = ContentScale.Crop,
+                                    onError = { loadFailed = true },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
-                                Icon(Icons.Default.Image, contentDescription = "صورة", tint = primary, modifier = Modifier.size(32.dp))
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Icon(Icons.Default.Image, contentDescription = "الصورة غير متاحة", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                                    Text(
+                                        text = "الصورة غير متاحة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -640,13 +653,14 @@ internal fun ConnectMessageBubble(
                         val thumbBmp = remember(msg.mediaThumbUrl) {
                             com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
                         }
+                        val hasPlayableSource = msg.mediaUrl.startsWith("https://", ignoreCase = true) || msg.hasMediaData
                         Box(
                             modifier = Modifier
                                 .widthIn(min = 156.dp, max = 216.dp)
                                 .height(148.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
-                                .clickable(onClick = onOpenMedia),
+                                .clickable(enabled = hasPlayableSource, onClick = onOpenMedia),
                             contentAlignment = Alignment.Center
                         ) {
                             if (thumbBmp != null) {
@@ -657,15 +671,29 @@ internal fun ConnectMessageBubble(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.68f))
-                                    .border(1.3.dp, primary, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(26.dp))
+                            if (hasPlayableSource) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.68f))
+                                        .border(1.3.dp, primary, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(26.dp))
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "الفيديو غير متاح", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                                    Text(
+                                        text = "الفيديو غير متاح",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (msg.mediaDurationSec > 0 || msg.mediaSizeBytes > 0L) {
                                 val sizeStr = if (msg.mediaSizeBytes > 0L) {
@@ -1080,7 +1108,7 @@ internal fun ConnectComposerBar(
                             }
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Text(
-                                    text = "${ConnectVoiceRecorder.formatDuration(recordingSeconds)} / 0:25",
+                                    text = "${ConnectVoiceRecorder.formatDuration(recordingSeconds)} / ${ConnectVoiceRecorder.formatDuration(ConnectVoiceRecorder.MAX_DURATION_SEC)}",
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
                                     color = MaterialTheme.colorScheme.error
                                 )

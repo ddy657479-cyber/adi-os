@@ -496,7 +496,7 @@ class ConnectRepository(
         return try {
             val uid = requireUserId(userId)
             require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
-            val safeDur = durationSec.coerceIn(1, 60)
+            val safeDur = durationSec.coerceIn(1, 600)
             val roomRef = db.collection("connect_rooms").document(room.id)
             val msgRef = roomRef.collection("messages").document()
             val voiceRef = roomRef.collection("voice_notes").document(msgRef.id)
@@ -568,6 +568,76 @@ class ConnectRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.GET, "connect_rooms/$roomId/voice_notes/$messageId")
         Result.failure(e)
+    }
+
+    // --- Send Long Voice Message backed by Firebase Storage URL ---
+    suspend fun sendStorageVoiceMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        messageId: String,
+        downloadUrl: String,
+        storagePath: String,
+        mimeType: String,
+        sizeBytes: Long,
+        durationSec: Int,
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/messages/$messageId"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
+            require(downloadUrl.startsWith("https://", ignoreCase = true) && storagePath.isNotBlank()) {
+                "فشل رفع الرسالة الصوتية — أعد المحاولة"
+            }
+            val safeDur = durationSec.coerceIn(1, 600)
+            val label = "رسالة صوتية (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})"
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document(messageId)
+
+            val msgPayload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to label,
+                "messageType" to ConnectMessageType.VOICE.name,
+                "memberUids" to room.memberUids,
+                "audioDurationSec" to safeDur,
+                "hasVoiceData" to true,
+                "mediaUrl" to downloadUrl.take(2048),
+                "storagePath" to storagePath.take(512),
+                "mediaMimeType" to mimeType.take(64),
+                "mediaSizeBytes" to sizeBytes.coerceAtLeast(0L),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                msgPayload["replyToId"] = replyTo.id.take(128)
+                msgPayload["replyToText"] = replyTo.text.take(200)
+                msgPayload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to label,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
     }
 
     // --- Send Image / Video Message (atomic message + protected media_notes payload) ---
@@ -689,6 +759,9 @@ class ConnectRepository(
             val uid = requireUserId(userId)
             require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
             require(messageType == ConnectMessageType.IMAGE || messageType == ConnectMessageType.VIDEO)
+            require(downloadUrl.startsWith("https://", ignoreCase = true) && storagePath.isNotBlank()) {
+                "فشل رفع الوسائط — أعد المحاولة"
+            }
             val safeDur = durationSec.coerceIn(0, 600)
             val label = if (messageType == ConnectMessageType.IMAGE) "صورة" else {
                 if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"

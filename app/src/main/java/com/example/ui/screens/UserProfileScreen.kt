@@ -17,22 +17,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Lock
@@ -44,9 +49,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -68,15 +73,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
 import com.example.data.UserProfile
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
-import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
@@ -90,8 +97,12 @@ private data class AchievementItem(
 private data class ActivityBar(
     val label: String,
     val value: Int,
+    val xpEach: Int,
+    val icon: ImageVector,
     val useSecondary: Boolean = false
-)
+) {
+    val xpTotal: Int get() = value * xpEach
+}
 
 @Composable
 fun UserProfileScreen(
@@ -119,6 +130,12 @@ fun UserProfileScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val bgColor = MaterialTheme.colorScheme.background
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var codename by remember(profile?.codename) { mutableStateOf(profile?.codename ?: "ADI-USER") }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
@@ -155,7 +172,9 @@ fun UserProfileScreen(
         completedTasks * 30 + vaultCount * 20 + creativeCount * 40 + mediaCount * 15 + secretLogCount * 25
     }
     val level = (totalXp / 150) + 1
-    val levelProgress = (totalXp % 150) / 150f
+    val xpIntoLevel = totalXp % 150
+    val levelProgress = (xpIntoLevel / 150f).coerceIn(0f, 1f)
+    val xpToNextLevel = 150 - xpIntoLevel
 
     val achievements = remember(completedTasks, vaultCount, creativeCount, mediaCount, secretLogCount, totalXp) {
         listOf(
@@ -170,14 +189,15 @@ fun UserProfileScreen(
 
     val activityBars = remember(completedTasks, vaultCount, creativeCount, mediaCount, secretLogCount) {
         listOf(
-            ActivityBar("المهام المنجزة", completedTasks, false),
-            ActivityBar("الخزنة الرقمية", vaultCount, true),
-            ActivityBar("مختبر الإبداع", creativeCount, false),
-            ActivityBar("مركز الوسائط", mediaCount, true),
-            ActivityBar("المختبر السري", secretLogCount, false)
+            ActivityBar("المهام المنجزة", completedTasks, 30, Icons.Default.CheckCircle, false),
+            ActivityBar("الخزنة الرقمية", vaultCount, 20, Icons.Default.FolderSpecial, true),
+            ActivityBar("مختبر الإبداع", creativeCount, 40, Icons.Default.AutoAwesome, false),
+            ActivityBar("مركز الوسائط", mediaCount, 15, Icons.Default.PermMedia, true),
+            ActivityBar("المختبر السري", secretLogCount, 25, Icons.Default.Science, false)
         )
     }
-    val maxBarValue = remember(activityBars) { activityBars.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1 }
+    val maxBarXp = remember(activityBars) { activityBars.maxOfOrNull { it.xpTotal }?.coerceAtLeast(1) ?: 1 }
+    val unlockedCount = remember(achievements) { achievements.count { it.unlocked } }
 
     val shareProfileCard: () -> Unit = {
         val text = buildString {
@@ -185,7 +205,7 @@ fun UserProfileScreen(
             appendLine("الاسم: ${profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI"}")
             appendLine("الرمز: ${profile?.codename ?: "ADI-USER"}")
             appendLine("المستوى: $level ($totalXp XP)")
-            appendLine("الإنجازات المفتوحة: ${achievements.count { it.unlocked }}/${achievements.size}")
+            appendLine("الإنجازات المفتوحة: $unlockedCount/${achievements.size}")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -194,63 +214,100 @@ fun UserProfileScreen(
         context.startActivity(Intent.createChooser(intent, "مشاركة بطاقة الملف الشخصي"))
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        AdiModuleTopBar(
-            titleAr = "الملف الشخصي",
-            codeEn = "USER PROFILE",
-            onBack = onBack,
-            trailing = {
-                IconButton(
-                    onClick = shareProfileCard,
-                    modifier = Modifier.testTag("profile_share_button")
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+        contentPadding = PaddingValues(top = 0.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Full-Bleed Edge-to-Edge Banner + Overlapping Avatar + Identity Section
+        item {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(268.dp)
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = "مشاركة البطاقة", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Identity Header Card with Banner (email intentionally hidden for privacy)
-            item {
-                AdiGlassCard(
-                    accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                    contentPadding = 0.dp
-                ) {
-                    Column {
+                    // Edge-to-edge cover image / gradient banner (zero side margins)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(224.dp)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        MaterialTheme.colorScheme.secondaryContainer,
+                                        bgColor
+                                    )
+                                )
+                            )
+                            .clickable {
+                                bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            .testTag("profile_banner_box")
+                    ) {
+                        if (bannerUrl.isNotBlank()) {
+                            ProfileBannerImage(
+                                bannerUrl = bannerUrl,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        // Top subtle scrim for crisp floating icon contrast
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(8f / 3f)
-                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                                .height(86.dp)
                                 .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.primaryContainer,
-                                            MaterialTheme.colorScheme.secondaryContainer
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)
+                                    )
+                                )
+                        )
+                        // Smooth bottom vertical gradient blending banner into dark background
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            bgColor.copy(alpha = 0.58f),
+                                            bgColor
                                         )
                                     )
                                 )
-                                .clickable {
-                                    bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                }
-                                .testTag("profile_banner_box")
+                        )
+                        // Floating top action buttons
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (bannerUrl.isNotBlank()) {
-                                ProfileBannerImage(
-                                    bannerUrl = bannerUrl,
-                                    modifier = Modifier.fillMaxSize()
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.48f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .testTag("module_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "رجوع",
+                                    tint = Color.White
                                 )
-                                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
                             }
                             Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
                                     onClick = {
@@ -258,10 +315,15 @@ fun UserProfileScreen(
                                     },
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .background(Color.Black.copy(alpha = 0.48f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                                         .testTag("profile_pick_banner_button")
                                 ) {
-                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = "تغيير صورة الغلاف", tint = Color.White)
+                                    Icon(
+                                        imageVector = Icons.Default.AddPhotoAlternate,
+                                        contentDescription = "تغيير صورة الغلاف",
+                                        tint = Color.White
+                                    )
                                 }
                                 if (bannerUrl.isNotBlank()) {
                                     IconButton(
@@ -273,164 +335,362 @@ fun UserProfileScreen(
                                         },
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .background(Color.Black.copy(alpha = 0.48f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "حذف صورة الغلاف", tint = MaterialTheme.colorScheme.error)
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "حذف صورة الغلاف",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
                                     }
+                                }
+                                IconButton(
+                                    onClick = shareProfileCard,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.48f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                        .testTag("profile_share_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "مشاركة البطاقة",
+                                        tint = primary
+                                    )
                                 }
                             }
                         }
+                    }
 
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer)
-                                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                        .clickable {
-                                            avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (customPhotoUrl.isNotBlank()) {
-                                        val bmp = remember(customPhotoUrl) {
-                                            if (customPhotoUrl.startsWith("data:image/")) ConnectMediaHelper.decodeDataUriBitmap(customPhotoUrl) else null
-                                        }
-                                        if (bmp != null) {
-                                            AsyncImage(
-                                                model = bmp,
-                                                contentDescription = "صورة المستخدم",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            AsyncImage(
-                                                model = customPhotoUrl,
-                                                contentDescription = "صورة المستخدم",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        }
-                                    } else {
-                                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                                    }
+                    // Overlapping 88.dp Avatar anchored cleanly on bottom-start (right in RTL)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 18.dp)
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(bgColor)
+                            .padding(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .border(2.2.dp, primary, CircleShape)
+                                .clickable {
+                                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (customPhotoUrl.isNotBlank()) {
+                                val bmp = remember(customPhotoUrl) {
+                                    if (customPhotoUrl.startsWith("data:image/")) {
+                                        ConnectMediaHelper.decodeDataUriBitmap(customPhotoUrl)
+                                    } else null
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI",
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text(
-                                            text = if (publicUsername.isNotBlank()) "@$publicUsername" else (profile?.codename ?: "ADI-USER"),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (!profile?.bio.isNullOrBlank()) {
-                                        Text(
-                                            text = profile?.bio.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2
-                                        )
-                                    }
-                                }
+                                AsyncImage(
+                                    model = bmp ?: customPhotoUrl,
+                                    contentDescription = "صورة المستخدم",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = primary,
+                                    modifier = Modifier.size(40.dp)
+                                )
                             }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(primary)
+                                .border(2.dp, bgColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = "تغيير الصورة الشخصية",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    // Level badge beside avatar at bottom-end (left in RTL)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 18.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AdiBadgePill("المستوى $level", primary)
+                        AdiBadgePill("$unlockedCount/${achievements.size} إنجاز", secondary)
+                    }
+                }
+
+                // Identity Info + Balanced Action Pills
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = profile?.displayName?.ifBlank { "مستكشف ADI" } ?: "مستكشف ADI",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = buildString {
+                                if (publicUsername.isNotBlank()) {
+                                    append("@$publicUsername")
+                                    if (!profile?.codename.isNullOrBlank()) append("  ·  ")
+                                }
+                                append(profile?.codename ?: "ADI-USER")
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!profile?.bio.isNullOrBlank()) {
+                        Text(
+                            text = profile?.bio.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                scope.launch { listState.animateScrollToItem(2) }
+                            },
+                            shape = RoundedCornerShape(50.dp),
+                            color = primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تعديل الملف", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                        Surface(
+                            onClick = shareProfileCard,
+                            shape = RoundedCornerShape(50.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = primary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("مشاركة الهوية", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expanded Activity Distribution synced harmoniously with Level & XP progress
+        item {
+            val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                AdiGlassCard(
+                    accentBorder = primary.copy(alpha = 0.48f),
+                    contentPadding = 18.dp
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("المستوى $level", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "توزيع نشاطك عبر الوحدات",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "يتزامن تلقائياً مع مستواك ونقاط الخبرة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
                                 text = "$totalXp XP",
-                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.tertiary
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = tertiary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Unified Level & XP Progress Strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "التقدم نحو المستوى ${level + 1}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = primary
+                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = "$xpIntoLevel / 150 XP  ·  متبقٍ $xpToNextLevel",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { levelProgress },
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50.dp)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    )
+                            .height(10.dp)
+                    ) {
+                        drawRoundRect(
+                            color = track,
+                            size = Size(size.width, size.height),
+                            cornerRadius = CornerRadius(20f, 20f)
+                        )
+                        if (levelProgress > 0f) {
+                            drawRoundRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(primary, secondary, tertiary)
+                                ),
+                                size = Size((size.width * levelProgress).coerceAtLeast(14f), size.height),
+                                cornerRadius = CornerRadius(20f, 20f)
+                            )
                         }
                     }
-                }
-            }
 
-            // Activity Distribution Bar Chart (Canvas)
-            item {
-                val primary = MaterialTheme.colorScheme.primary
-                val secondary = MaterialTheme.colorScheme.secondary
-                val tertiary = MaterialTheme.colorScheme.tertiary
-                val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                    Spacer(modifier = Modifier.height(18.dp))
 
-                AdiGlassCard(
-                    accentBorder = secondary.copy(alpha = 0.45f),
-                    contentPadding = 16.dp
-                ) {
-                    Text("توزيع نشاطك عبر الوحدات", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    activityBars.forEach { bar ->
-                        val ratio = (bar.value.toFloat() / maxBarValue.toFloat()).coerceIn(0f, 1f)
-                        Column(modifier = Modifier.padding(vertical = 5.dp)) {
+                    // Expanded Module Activity Bars with count, XP contribution, and % share
+                    activityBars.forEachIndexed { idx, bar ->
+                        val ratio = (bar.xpTotal.toFloat() / maxBarXp.toFloat()).coerceIn(0f, 1f)
+                        val sharePct = if (totalXp > 0) ((bar.xpTotal * 100f) / totalXp).toInt() else 0
+                        val barAccent = if (bar.useSecondary) secondary else primary
+
+                        Column(modifier = Modifier.padding(vertical = 7.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(bar.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text(
-                                    text = "${bar.value}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = if (bar.useSecondary) secondary else primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = bar.icon,
+                                        contentDescription = null,
+                                        tint = barAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = bar.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "(${bar.value})",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = "+${bar.xpTotal} XP · $sharePct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = barAccent
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(10.dp)
+                                    .height(12.dp)
                             ) {
                                 drawRoundRect(
                                     color = track,
                                     size = Size(size.width, size.height),
-                                    cornerRadius = CornerRadius(12f, 12f)
+                                    cornerRadius = CornerRadius(16f, 16f)
                                 )
                                 if (ratio > 0f) {
                                     drawRoundRect(
                                         brush = Brush.horizontalGradient(
-                                            colors = if (bar.useSecondary) listOf(secondary.copy(alpha = 0.7f), secondary)
-                                            else listOf(primary.copy(alpha = 0.7f), tertiary)
+                                            colors = if (bar.useSecondary) {
+                                                listOf(secondary.copy(alpha = 0.72f), secondary, tertiary)
+                                            } else {
+                                                listOf(primary.copy(alpha = 0.72f), primary, tertiary)
+                                            }
                                         ),
-                                        size = Size((size.width * ratio).coerceAtLeast(10f), size.height),
-                                        cornerRadius = CornerRadius(12f, 12f)
+                                        size = Size((size.width * ratio).coerceAtLeast(14f), size.height),
+                                        cornerRadius = CornerRadius(16f, 16f)
                                     )
                                 }
                             }
                         }
+                        if (idx < activityBars.lastIndex) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
                     }
                 }
             }
+        }
 
-            // Editable Profile Form
-            item {
+        // Editable Profile Form (index 2 for smooth scroll from "تعديل الملف")
+        item {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 AdiGlassCard(contentPadding = 16.dp) {
                     Text("تعديل بياناتك الشخصية", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(10.dp))
@@ -457,7 +717,7 @@ fun UserProfileScreen(
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     AdiGlowButton(
                         text = "حفظ التغييرات",
                         icon = Icons.Default.Save,
@@ -468,24 +728,28 @@ fun UserProfileScreen(
                     )
                 }
             }
+        }
 
-            // Achievements
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.EmojiEvents, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("الإنجازات المحققة", style = MaterialTheme.typography.titleLarge)
-                    }
-                    AdiBadgePill("${achievements.count { it.unlocked }}/${achievements.size}", MaterialTheme.colorScheme.primary)
+        // Achievements Header
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.EmojiEvents, null, tint = primary)
+                    Text("الإنجازات المحققة", style = MaterialTheme.typography.titleLarge)
                 }
+                AdiBadgePill("$unlockedCount/${achievements.size}", primary)
             }
-            items(achievements) { ach ->
+        }
+        items(achievements) { ach ->
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 AdiGlassCard(
-                    accentBorder = if (ach.unlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                    accentBorder = if (ach.unlocked) primary.copy(alpha = 0.65f)
                     else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                     contentPadding = 12.dp
                 ) {
@@ -497,7 +761,7 @@ fun UserProfileScreen(
                         Icon(
                             imageVector = if (ach.unlocked) ach.icon else Icons.Default.Lock,
                             contentDescription = null,
-                            tint = if (ach.unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (ach.unlocked) primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(ach.title, style = MaterialTheme.typography.titleMedium)
@@ -505,14 +769,16 @@ fun UserProfileScreen(
                         }
                         AdiBadgePill(
                             text = if (ach.unlocked) "مفتوح" else "مغلق",
-                            color = if (ach.unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (ach.unlocked) primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
+        }
 
-            // Sign Out
-            item {
+        // Sign Out
+        item {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 AdiGlowButton(
                     text = "تسجيل الخروج الآمن",
                     icon = Icons.AutoMirrored.Filled.Logout,

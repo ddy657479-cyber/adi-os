@@ -346,6 +346,7 @@ private fun AdiAuthenticatedShell(
     val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
+    val connectFailedMediaUpload by connectVm.failedMediaUpload.collectAsStateWithLifecycle()
     val connectBusy by connectVm.busy.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
@@ -513,10 +514,17 @@ private fun AdiAuthenticatedShell(
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
-                                modifier = Modifier.padding(
-                                    bottom = if (isWide || (isConnectFullScreen && connectSelectedRoomId == null)) 12.dp else 82.dp
-                                )
+                                modifier = Modifier.padding(bottom = 12.dp)
                             )
+                        },
+                        bottomBar = {
+                            if (!isWide && !isConnectFullScreen) {
+                                AdiBottomDock(
+                                    currentModule = currentModule,
+                                    onSelect = selectModule,
+                                    connectUnreadCount = connectUnreadRoomIds.size
+                                )
+                            }
                         }
                     ) { innerPadding ->
                         Box(
@@ -671,6 +679,9 @@ private fun AdiAuthenticatedShell(
                                         voicePlayer = connectVm.voicePlayer,
                                         voicePlaybackState = connectVoicePlayback,
                                         mediaUploadStatus = connectMediaUploadStatus,
+                                        failedMediaUpload = connectFailedMediaUpload,
+                                        onRetryFailedMediaUpload = connectVm::retryFailedMediaUpload,
+                                        onDismissFailedMediaUpload = connectVm::dismissFailedMediaUpload,
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,
@@ -736,15 +747,6 @@ private fun AdiAuthenticatedShell(
                                         }
                                     )
                                 }
-                            }
-
-                            if (!isWide && !isConnectFullScreen) {
-                                AdiBottomDock(
-                                    currentModule = currentModule,
-                                    onSelect = selectModule,
-                                    connectUnreadCount = connectUnreadRoomIds.size,
-                                    modifier = Modifier.align(Alignment.BottomCenter)
-                                )
                             }
                         }
                     }

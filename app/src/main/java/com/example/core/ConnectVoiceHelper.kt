@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class RecordedVoiceClip(
     val file: File,
@@ -26,12 +28,16 @@ data class VoicePlaybackState(
     val durationMs: Int = 0
 )
 
+/**
+ * Lightweight AAC voice recorder supporting up to 10 minutes per message
+ * (16 kHz / 24 kbps mono MPEG-4 AAC ≈ 180 KB/min, low memory & battery usage).
+ */
 class ConnectVoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var currentFile: File? = null
     private var startedAtMs: Long = 0L
 
-    fun startRecording(): Result<File> = runCatching {
+    fun startRecording(onMaxDurationReached: () -> Unit = {}): Result<File> = runCatching {
         cancelRecording()
         val dir = File(context.cacheDir, "voice_recordings").apply { mkdirs() }
         val file = File(dir, "voice_${System.currentTimeMillis()}.m4a")
@@ -48,6 +54,11 @@ class ConnectVoiceRecorder(private val context: Context) {
         mr.setAudioEncodingBitRate(24_000)
         mr.setAudioChannels(1)
         mr.setMaxDuration(MAX_DURATION_MS)
+        mr.setOnInfoListener { _, what, _ ->
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                onMaxDurationReached()
+            }
+        }
         mr.setOutputFile(file.absolutePath)
         mr.prepare()
         mr.start()
@@ -68,7 +79,7 @@ class ConnectVoiceRecorder(private val context: Context) {
         currentFile = null
         runCatching { mr.stop() }
         runCatching { mr.release() }
-        require(file.exists() && file.length() > 100L) { "التسجيل قصير جداً." }
+        require(file.exists() && file.length() > 100L) { "التسجيل قصير جداً أو لم يتم حفظ الصوت." }
         RecordedVoiceClip(file = file, durationSec = elapsedSec, sizeBytes = file.length())
     }
 
@@ -91,16 +102,17 @@ class ConnectVoiceRecorder(private val context: Context) {
             val bytes = file.readBytes()
             val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
             require(encoded.length <= MAX_BASE64_LEN) {
-                "حجم الرسالة الصوتية كبير؛ يرجى التسجيل لمدة أقصر (حتى 25 ثانية)."
+                "حجم التسجيل يتجاوز حد الإرسال المباشر وسيتم رفعه عبر التخزين السحابي."
             }
             encoded
         }
     }
 
     companion object {
-        const val MAX_DURATION_SEC = 25
+        const val MAX_DURATION_SEC = 600 // 10 minutes
         const val MAX_DURATION_MS = MAX_DURATION_SEC * 1000
         const val MAX_BASE64_LEN = 340_000
+        const val DIRECT_BASE64_MAX_BYTES = 240_000L // ~240 KB fast inline fallback; larger clips use Firebase Storage
 
         fun writeBase64ToCache(context: Context, key: String, base64: String): File {
             val safeKey = key.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
@@ -111,6 +123,47 @@ class ConnectVoiceRecorder(private val context: Context) {
                 FileOutputStream(out).use { it.write(bytes) }
             }
             return out
+        }
+
+        suspend fun downloadVoiceUrlToCache(
+            context: Context,
+            key: String,
+            httpsUrl: String
+        ): Result<File> = withContext(Dispatchers.IO) {
+            runCatching {
+                require(httpsUrl.startsWith("https://", ignoreCase = true)) {
+                    "رابط الرسالة الصوتية غير صالح."
+                }
+                val safeKey = key.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+                val dir = File(context.cacheDir, "voice_cache").apply { mkdirs() }
+                val out = File(dir, "$safeKey.m4a")
+                if (out.exists() && out.length() > 100L) return@runCatching out
+
+                val tmp = File(dir, "$safeKey.tmp")
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(httpsUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8_000
+                        readTimeout = 20_000
+                        instanceFollowRedirects = true
+                    }
+                    if (conn.responseCode !in 200..299) {
+                        error("تعذر تحميل الرسالة الصوتية.")
+                    }
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tmp).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    require(tmp.exists() && tmp.length() > 100L) { "الملف الصوتي فارغ." }
+                    if (out.exists()) runCatching { out.delete() }
+                    tmp.renameTo(out)
+                    out
+                } finally {
+                    runCatching { conn?.disconnect() }
+                    if (tmp.exists()) runCatching { tmp.delete() }
+                }
+            }
         }
 
         fun formatDuration(seconds: Int): String {
