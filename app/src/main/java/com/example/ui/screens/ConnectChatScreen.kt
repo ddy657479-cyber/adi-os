@@ -140,6 +140,9 @@ fun ConnectChatScreen(
     friends: List<ConnectFriend>,
     themeConfig: RoomThemeConfig,
     isMuted: Boolean,
+    aliasName: String = "",
+    peerProfile: com.example.data.ConnectProfile? = null,
+    onSetContactAlias: (String, String) -> Unit = { _, _ -> },
     busy: Boolean,
     mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
     failedMediaUpload: com.example.viewmodel.FailedMediaUpload? = null,
@@ -200,14 +203,17 @@ fun ConnectChatScreen(
     val isAdmin = room.isAdmin(currentUserId)
     val isOwner = room.isOwner(currentUserId)
     val roomTitle = room.displayTitleFor(currentUserId)
+    val effectiveRoomTitle = if (!isGroupLike && aliasName.isNotBlank()) aliasName else roomTitle
     val roomPhoto = room.displayPhotoFor(currentUserId)
     val peerUid = room.peerUid(currentUserId)
+    val peerIsOnline = !isGroupLike && peerProfile?.showOnlineStatus == true && peerProfile.online
 
     var draft by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
     var showRoomMenu by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showManageSheet by remember { mutableStateOf(false) }
+    var showAliasDialog by remember { mutableStateOf(false) }
     var confirmDeleteRoom by remember { mutableStateOf(false) }
     var confirmLeaveGroup by remember { mutableStateOf(false) }
     var reportingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
@@ -422,15 +428,16 @@ fun ConnectChatScreen(
         }
     }
 
-    val typingSubtitle = remember(typingUsers, isGroupLike, isPublic, room.memberUids.size) {
+    val typingSubtitle = remember(typingUsers, isGroupLike, isPublic, room.memberUids.size, peerIsOnline) {
         when {
             typingUsers.isNotEmpty() -> {
                 val names = typingUsers.joinToString("، ") { it.displayName.ifBlank { "مستخدم" } }
                 if (typingUsers.size == 1) "$names يكتب الآن..." else "$names يكتبون الآن..."
             }
+            peerIsOnline -> "متصل الآن"
             isPublic -> "${room.memberUids.size} مشارك · غرفة عامة"
             isGroupLike -> "${room.memberUids.size} أعضاء · مجموعة خاصة"
-            else -> "محادثة خاصة محمية"
+            else -> "محادثة خاصة"
         }
     }
 
@@ -460,11 +467,12 @@ fun ConnectChatScreen(
         ) {
             val peerUidForProfile = room.peerUid(currentUserId)
             ConnectChatHeader(
-                roomTitle = roomTitle,
+                roomTitle = effectiveRoomTitle,
                 roomPhoto = roomPhoto,
                 subtitle = typingSubtitle,
                 isGroup = isGroupLike,
                 isMuted = isMuted,
+                peerOnline = peerIsOnline && typingUsers.isEmpty(),
                 onBack = onBack,
                 onStartCall = requestVoiceCall,
                 onStartVideoCall = requestVideoCall,
@@ -530,6 +538,14 @@ fun ConnectChatScreen(
                                     )
                                 }
                             } else if (peerUid != null) {
+                                DropdownMenuItem(
+                                    text = { Text("تغيير الاسم عندي فقط") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.secondary) },
+                                    onClick = {
+                                        showRoomMenu = false
+                                        showAliasDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("حظر المستخدم") },
                                     leadingIcon = { Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error) },
@@ -646,7 +662,7 @@ fun ConnectChatScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 items(
@@ -718,6 +734,7 @@ fun ConnectChatScreen(
                                             },
                                             onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
                                             onOpenReactionsDetail = { reactionsDetailMsg = msg },
+                                            onJumpToReply = { targetId -> jumpToMessageId(targetId) },
                                             onOpenSenderProfile = if (!isMine) { { onOpenUserProfile(msg.senderId) } } else null,
                                             onLongClick = { selectedMessageForActions = msg }
                                         )
@@ -777,7 +794,9 @@ fun ConnectChatScreen(
                     com.example.viewmodel.FailedMediaKind.VIDEO -> "تعذر إرسال الفيديو"
                     com.example.viewmodel.FailedMediaKind.FILE -> "تعذر إرسال الملف"
                     com.example.viewmodel.FailedMediaKind.IMAGE -> "تعذر إرسال الصورة"
+                    com.example.viewmodel.FailedMediaKind.VOICE -> "تعذر إرسال الصوتية"
                 }
+                val retryLabel = if (failedMediaUpload.needsFirestoreSaveOnly) "إرسال الرابط" else "إعادة"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -815,7 +834,7 @@ fun ConnectChatScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "إعادة",
+                            text = retryLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -1123,6 +1142,18 @@ fun ConnectChatScreen(
             onUpdateDimOnly = onUpdateWallpaperDim,
             onResetDefault = onResetWallpaper,
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showAliasDialog && peerUid != null) {
+        LocalAliasDialog(
+            realName = roomTitle,
+            currentAlias = aliasName,
+            onSave = { next ->
+                onSetContactAlias(peerUid, next)
+                showAliasDialog = false
+            },
+            onDismiss = { showAliasDialog = false }
         )
     }
 

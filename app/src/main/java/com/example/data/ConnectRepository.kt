@@ -92,28 +92,67 @@ class ConnectRepository(
                 docRef.set(payload).await()
             } else {
                 val existing = snap.toObject(ConnectProfile::class.java)
-                val keepExistingPhoto = existing?.photoUrl?.startsWith("data:image/") == true
-                val finalPhoto = if (keepExistingPhoto) existing!!.photoUrl else safePhoto
+                val existingPhoto = existing?.photoUrl.orEmpty()
+                val keepExistingPhoto = existingPhoto.startsWith("data:image/") ||
+                    existingPhoto.contains("res.cloudinary.com/", ignoreCase = true)
+                val finalPhoto = if (keepExistingPhoto) existingPhoto else safePhoto
                 inviteCode = existing?.inviteCode?.takeIf { it.length >= 6 }
                     ?: ConnectNotificationHelper.generateInviteCode("ADI")
+                val safeFinalPhoto = finalPhoto.take(45_000)
                 if (existing?.displayName != safeName ||
                     existing.codename != safeCode ||
-                    existing.photoUrl != finalPhoto ||
+                    existing.photoUrl != safeFinalPhoto ||
                     existing.inviteCode != inviteCode
                 ) {
                     docRef.update(
                         mapOf(
                             "displayName" to safeName,
                             "codename" to safeCode,
-                            "photoUrl" to finalPhoto.take(45_000),
+                            "photoUrl" to safeFinalPhoto,
                             "inviteCode" to inviteCode,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
+                val existingUsername = com.example.core.ConnectQrHelper.normalizeUsername(existing?.username)
+                if (existingUsername.isNotEmpty()) {
+                    runCatching {
+                        val uRef = db.collection("connect_usernames").document(existingUsername)
+                        val uSnap = uRef.get().await()
+                        if (!uSnap.exists()) {
+                            uRef.set(
+                                mapOf(
+                                    "username" to existingUsername,
+                                    "userId" to uid,
+                                    "displayName" to safeName,
+                                    "photoUrl" to safeFinalPhoto,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        } else if (uSnap.getString("userId") == uid) {
+                            val uName = uSnap.getString("displayName").orEmpty()
+                            val uPhoto = uSnap.getString("photoUrl").orEmpty()
+                            if (uName != safeName || uPhoto != safeFinalPhoto) {
+                                uRef.update(
+                                    mapOf(
+                                        "displayName" to safeName,
+                                        "photoUrl" to safeFinalPhoto,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
+                    }
+                }
             }
 
             // Ensure personal invite lookup doc exists & stays synced
+            val invitePhoto = (snap.toObject(ConnectProfile::class.java)?.photoUrl
+                ?.takeIf {
+                    it.startsWith("data:image/") ||
+                        it.contains("res.cloudinary.com/", ignoreCase = true)
+                } ?: safePhoto).take(45_000)
             val inviteRef = db.collection("connect_invites").document(inviteCode)
             val inviteSnap = inviteRef.get().await()
             if (!inviteSnap.exists()) {
@@ -124,7 +163,7 @@ class ConnectRepository(
                         "targetId" to uid,
                         "creatorId" to uid,
                         "displayTitle" to safeName.take(80),
-                        "photoUrl" to safePhoto,
+                        "photoUrl" to invitePhoto,
                         "active" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -134,7 +173,7 @@ class ConnectRepository(
                 inviteRef.update(
                     mapOf(
                         "displayTitle" to safeName.take(80),
-                        "photoUrl" to safePhoto,
+                        "photoUrl" to invitePhoto,
                         "active" to true,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,9 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,9 +32,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +72,8 @@ fun UserPublicProfileSheet(
     isFriend: Boolean,
     hasPendingRequest: Boolean,
     isBlocked: Boolean,
+    localAlias: String = "",
+    onSetLocalAlias: (String, String) -> Unit = { _, _ -> },
     onStartChat: (ConnectProfile) -> Unit,
     onSendFriendRequest: (ConnectProfile) -> Unit,
     onBlockUser: (ConnectProfile) -> Unit,
@@ -74,6 +83,7 @@ fun UserPublicProfileSheet(
     val clipboard = LocalClipboardManager.current
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    var showAliasDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -82,6 +92,7 @@ fun UserPublicProfileSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -90,7 +101,7 @@ fun UserPublicProfileSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp),
+                            .height(200.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -107,13 +118,15 @@ fun UserPublicProfileSheet(
                     }
                 }
                 is UiState.Error -> {
-                    Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
+                    Box(modifier = Modifier.padding(vertical = 24.dp)) {
                         AdiErrorBanner(message = profileState.message)
                     }
                 }
                 is UiState.Success -> {
                     val profile = profileState.data
                     val isSelf = profile.userId == currentUserId
+                    val realName = profile.displayName.ifBlank { "مستخدم ADI" }
+                    val effectiveName = if (!isSelf && localAlias.isNotBlank()) localAlias else realName
                     val bioPrivacy = PrivacyLevel.fromRaw(profile.bioPrivacy)
                     val canShowBio = isSelf || bioPrivacy == PrivacyLevel.EVERYONE ||
                         (bioPrivacy == PrivacyLevel.FRIENDS && isFriend)
@@ -122,52 +135,17 @@ fun UserPublicProfileSheet(
                         isSelf || photoPrivacy == PrivacyLevel.EVERYONE ||
                         (photoPrivacy == PrivacyLevel.FRIENDS && isFriend)
                     ) profile.photoUrl else ""
+                    val showOnline = !isSelf && profile.showOnlineStatus && profile.online
 
-                    // Banner + overlapping avatar
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    ) {
+                    // Clean minimal avatar header without unnecessary banner clutter
+                    Box(contentAlignment = Alignment.BottomEnd) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(132.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .border(
-                                    1.dp,
-                                    Brush.linearGradient(
-                                        listOf(secondary.copy(alpha = 0.65f), primary.copy(alpha = 0.5f))
-                                    ),
-                                    RoundedCornerShape(22.dp)
-                                )
-                        ) {
-                            ProfileBannerImage(
-                                bannerUrl = profile.bannerUrl,
-                                modifier = Modifier.fillMaxWidth().height(132.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(132.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
-                                        )
-                                    )
-                            )
-                        }
-
-                        // Overlapping avatar
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .offset(y = 36.dp)
-                                .size(86.dp)
+                                .size(92.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
                                 .border(
-                                    2.5.dp,
+                                    2.dp,
                                     Brush.linearGradient(listOf(primary, secondary)),
                                     CircleShape
                                 )
@@ -175,24 +153,32 @@ fun UserPublicProfileSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             ConnectAvatar(
-                                displayName = profile.displayName,
+                                displayName = effectiveName,
                                 photoUrl = shownPhoto,
-                                size = 76.dp,
+                                size = 82.dp,
                                 accent = primary
+                            )
+                        }
+                        if (showOnline) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                                    .border(3.dp, MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(44.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Name & handle
+                    // Display name (local alias if set)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 20.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = profile.displayName.ifBlank { "مستخدم ADI" },
+                            text = effectiveName,
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
@@ -202,11 +188,20 @@ fun UserPublicProfileSheet(
                             imageVector = Icons.Default.Verified,
                             contentDescription = "حساب موثق",
                             tint = primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    if (!isSelf && localAlias.isNotBlank() && localAlias != realName) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "الاسم الأصلي: $realName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(3.dp))
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(
                             text = profile.handleDisplay,
@@ -218,41 +213,36 @@ fun UserPublicProfileSheet(
                         )
                     }
 
-                    if (profile.statusText.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                    if (showOnline) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "متصل الآن",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF22C55E)
+                        )
+                    } else if (profile.statusText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         AdiBadgePill(
                             text = profile.statusText,
                             color = primary
                         )
                     }
 
-                    // Bio card
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Bio (shown only when present or privacy allows)
+                    if (canShowBio && profile.bio.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
                             Text(
-                                text = "النبذة التعريفية",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = when {
-                                    !canShowBio -> "النبذة مخفية حسب إعدادات الخصوصية."
-                                    profile.bio.isBlank() -> "لم يضف المستخدم نبذة تعريفية بعد."
-                                    else -> profile.bio
-                                },
+                                text = profile.bio,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (canShowBio && profile.bio.isNotBlank()) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Start
                             )
                         }
@@ -260,7 +250,7 @@ fun UserPublicProfileSheet(
 
                     // Copyable invite code
                     if (profile.inviteCode.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50.dp))
@@ -290,14 +280,11 @@ fun UserPublicProfileSheet(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // Action buttons
                     if (isSelf) {
                         AdiBadgePill("هذا ملفك الشخصي", secondary)
                     } else {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
@@ -306,7 +293,7 @@ fun UserPublicProfileSheet(
                                     onDismiss()
                                 },
                                 enabled = !isBlocked,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = primary,
                                     contentColor = Color.Black
@@ -326,7 +313,7 @@ fun UserPublicProfileSheet(
                                     OutlinedButton(
                                         onClick = {},
                                         enabled = false,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
                                         Text("صديق ✓", color = primary)
@@ -336,7 +323,7 @@ fun UserPublicProfileSheet(
                                     OutlinedButton(
                                         onClick = {},
                                         enabled = false,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
                                         Text("طلب مُرسل")
@@ -345,7 +332,7 @@ fun UserPublicProfileSheet(
                                 !isBlocked -> {
                                     OutlinedButton(
                                         onClick = { onSendFriendRequest(profile) },
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
@@ -359,6 +346,20 @@ fun UserPublicProfileSheet(
                             }
                         }
 
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showAliasDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("public_profile_edit_alias_button")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (localAlias.isNotBlank()) "تعديل الاسم المحلي ($localAlias)" else "تغيير الاسم عندي فقط")
+                        }
+
                         if (!isBlocked) {
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
@@ -366,11 +367,10 @@ fun UserPublicProfileSheet(
                                     onBlockUser(profile)
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp)
                                     .height(48.dp)
                             ) {
                                 Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -382,8 +382,74 @@ fun UserPublicProfileSheet(
                             AdiBadgePill("هذا المستخدم محظور", MaterialTheme.colorScheme.error)
                         }
                     }
+
+                    if (showAliasDialog) {
+                        LocalAliasDialog(
+                            realName = realName,
+                            currentAlias = localAlias,
+                            onSave = { next ->
+                                onSetLocalAlias(profile.userId, next)
+                                showAliasDialog = false
+                            },
+                            onDismiss = { showAliasDialog = false }
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun LocalAliasDialog(
+    realName: String,
+    currentAlias: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draftAlias by remember(currentAlias) { mutableStateOf(currentAlias) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = { Text("تغيير الاسم محلياً") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "هذا الاسم يظهر لك على جهازك فقط ولن يتغير الاسم الحقيقي ($realName) عند باقي المستخدمين.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = draftAlias,
+                    onValueChange = { draftAlias = it.take(60) },
+                    label = { Text("الاسم المحلي") },
+                    placeholder = { Text(realName) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_alias_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(draftAlias.trim()) },
+                modifier = Modifier.testTag("save_local_alias_button")
+            ) {
+                Text("حفظ")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (currentAlias.isNotBlank()) {
+                    TextButton(onClick = { onSave("") }) {
+                        Text("الأصلي", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("إلغاء")
+                }
+            }
+        }
+    )
 }

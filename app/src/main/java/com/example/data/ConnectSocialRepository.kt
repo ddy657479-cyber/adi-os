@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.core.ConnectNotificationHelper
 import com.example.core.ConnectQrHelper
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
@@ -20,6 +21,17 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Locale
+
+sealed interface UsernameAvailability {
+    data object Idle : UsernameAvailability
+    data object Checking : UsernameAvailability
+    data class Current(val username: String) : UsernameAvailability
+    data class Available(val username: String) : UsernameAvailability
+    data class Taken(val username: String) : UsernameAvailability
+    data class Invalid(val message: String) : UsernameAvailability
+    data class Error(val message: String) : UsernameAvailability
+}
 
 class ConnectSocialRepository(
     private val db: FirebaseFirestore,
@@ -32,6 +44,26 @@ class ConnectSocialRepository(
             throw IllegalStateException("تغيّرت الجلسة الحالية؛ أُوقفت العملية.")
         }
         return uid
+    }
+
+    private fun friendlyFirestoreError(e: Exception, fallback: String): Exception {
+        val fs = generateSequence(e as Throwable) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        val message = when (fs?.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "لا تملك صلاحية تنفيذ هذه العملية الآن. تأكد من تسجيل الدخول وحاول مجدداً."
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                "تعذر الاتصال بالخادم. تحقق من الإنترنت وأعد المحاولة."
+            FirebaseFirestoreException.Code.ALREADY_EXISTS ->
+                "اسم المستخدم مستخدم بالفعل. اختر اسماً آخر."
+            FirebaseFirestoreException.Code.NOT_FOUND ->
+                "لم يُعثر على البيانات المطلوبة."
+            else -> e.localizedMessage?.takeIf { it.isNotBlank() && it.any { ch -> ch in '\u0600'..'\u06FF' } }
+                ?: fallback
+        }
+        return IllegalStateException(message, e)
     }
 
     private fun <T> Flow<T>.guardStream(op: OperationType, path: String, uid: String): Flow<T> =
@@ -48,6 +80,30 @@ class ConnectSocialRepository(
         }
 
     // --- Profile, Unique @Username, Privacy & Presence ---
+    suspend fun checkUsernameAvailability(rawUsername: String, myUid: String): UsernameAvailability {
+        val candidate = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        if (candidate.isEmpty()) return UsernameAvailability.Idle
+        val validationError = ConnectQrHelper.validateUsernameError(candidate, allowEmpty = false)
+        if (validationError != null) return UsernameAvailability.Invalid(validationError)
+        return try {
+            val uid = requireUserId(myUid)
+            val snap = db.collection("connect_usernames").document(candidate).get().await()
+            when {
+                !snap.exists() -> UsernameAvailability.Available(candidate)
+                snap.getString("userId") == uid -> UsernameAvailability.Current(candidate)
+                else -> UsernameAvailability.Taken(candidate)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "connect_usernames/$candidate")
+            UsernameAvailability.Error(
+                friendlyFirestoreError(e, "تعذر التحقق من توفر اسم المستخدم.").localizedMessage
+                    ?: "تعذر التحقق من توفر اسم المستخدم."
+            )
+        }
+    }
+
     suspend fun updateProfileDetails(
         userId: String,
         currentProfile: ConnectProfile,
@@ -70,85 +126,155 @@ class ConnectSocialRepository(
             val safeBanner = bannerUrl.trim().take(65_000)
             val safeOffsetY = bannerOffsetY.coerceIn(-1.0, 1.0)
             val safeZoom = bannerZoom.coerceIn(1.0, 3.0)
-            val newUsername = ConnectQrHelper.normalizeUsername(rawUsername)
-            val oldUsername = ConnectQrHelper.normalizeUsername(currentProfile.username)
+            val safeCodename = currentProfile.codename.trim()
+                .ifBlank { "ADI-${uid.take(5).uppercase(Locale.ROOT)}" }
+                .take(30)
 
-            if (rawUsername.trim().isNotEmpty() && !ConnectQrHelper.isValidUsername(rawUsername)) {
-                return Result.failure(
-                    IllegalArgumentException("اسم المستخدم يجب أن يكون 3–24 حرفاً إنجليزياً صغيراً أو أرقاماً أو (_).")
-                )
+            val usernameError = ConnectQrHelper.validateUsernameError(rawUsername, allowEmpty = true)
+            if (usernameError != null) {
+                return Result.failure(IllegalArgumentException(usernameError))
             }
+            val newUsername = ConnectQrHelper.canonicalizeUsername(rawUsername)
+            val fallbackOldUsername = ConnectQrHelper.normalizeUsername(currentProfile.username)
+            val profileRef = db.collection("connect_profiles").document(uid)
+            val newUsernameRef = if (newUsername.isNotEmpty()) {
+                db.collection("connect_usernames").document(newUsername)
+            } else null
 
-            // Atomically reserve new @username and release old one if changed
-            if (newUsername.isNotEmpty() && newUsername != oldUsername) {
-                val newRef = db.collection("connect_usernames").document(newUsername)
-                val oldRef = if (oldUsername.isNotEmpty()) {
-                    db.collection("connect_usernames").document(oldUsername)
-                } else null
+            val effectiveInviteCode = currentProfile.inviteCode.takeIf { it.length >= 6 }
+                ?: ConnectNotificationHelper.generateInviteCode("ADI")
 
-                db.runTransaction { tx ->
-                    val existingNew = tx.get(newRef)
-                    if (existingNew.exists() && existingNew.getString("userId") != uid) {
+            // Single atomic transaction for BOTH connect_usernames and connect_profiles
+            // (all reads first, then all writes — prevents stuck/orphaned usernames).
+            val savedInviteCode = db.runTransaction { tx ->
+                val profileSnap = tx.get(profileRef)
+                val serverOldUsername = ConnectQrHelper.normalizeUsername(profileSnap.getString("username"))
+                val serverInviteCode = profileSnap.getString("inviteCode")?.takeIf { it.length >= 6 }
+                    ?: effectiveInviteCode
+
+                val oldNamesToRelease = setOf(serverOldUsername, fallbackOldUsername)
+                    .filter { it.isNotEmpty() && it != newUsername }
+                val oldUsernameSnaps = oldNamesToRelease.map { oldName ->
+                    val oldRef = db.collection("connect_usernames").document(oldName)
+                    tx.get(oldRef)
+                }
+                val existingNewSnap = newUsernameRef?.let { tx.get(it) }
+
+                if (newUsername.isNotEmpty() && existingNewSnap != null && existingNewSnap.exists()) {
+                    val ownerUid = existingNewSnap.getString("userId").orEmpty()
+                    if (ownerUid != uid) {
                         throw IllegalStateException("اسم المستخدم @$newUsername مستخدم بالفعل. اختر اسماً آخر.")
                     }
-                    if (oldRef != null) {
-                        val existingOld = tx.get(oldRef)
-                        if (existingOld.exists() && existingOld.getString("userId") == uid) {
-                            tx.delete(oldRef)
-                        }
+                }
+
+                // Release old username(s) when changed OR cleared
+                for (oldSnap in oldUsernameSnaps) {
+                    if (oldSnap.exists() && oldSnap.getString("userId") == uid) {
+                        tx.delete(oldSnap.reference)
                     }
-                    tx.set(
-                        newRef,
+                }
+
+                // Reserve or sync new username without touching immutable createdAt
+                if (newUsernameRef != null && existingNewSnap != null) {
+                    if (!existingNewSnap.exists()) {
+                        tx.set(
+                            newUsernameRef,
+                            mapOf(
+                                "username" to newUsername,
+                                "userId" to uid,
+                                "displayName" to safeName,
+                                "photoUrl" to safePhoto,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.update(
+                            newUsernameRef,
+                            mapOf(
+                                "displayName" to safeName,
+                                "photoUrl" to safePhoto,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (profileSnap.exists()) {
+                    tx.update(
+                        profileRef,
                         mapOf(
+                            "displayName" to safeName,
                             "username" to newUsername,
+                            "bio" to safeBio,
+                            "statusText" to safeStatus,
+                            "photoUrl" to safePhoto,
+                            "bannerUrl" to safeBanner,
+                            "bannerOffsetY" to safeOffsetY,
+                            "bannerZoom" to safeZoom,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        profileRef,
+                        mapOf(
                             "userId" to uid,
                             "displayName" to safeName,
+                            "codename" to safeCodename,
                             "photoUrl" to safePhoto,
+                            "inviteCode" to serverInviteCode,
+                            "username" to newUsername,
+                            "bio" to safeBio,
+                            "statusText" to safeStatus,
+                            "bannerUrl" to safeBanner,
+                            "bannerOffsetY" to safeOffsetY,
+                            "bannerZoom" to safeZoom,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                }.await()
-            } else if (newUsername.isNotEmpty()) {
-                runCatching {
-                    db.collection("connect_usernames").document(newUsername).update(
-                        mapOf(
-                            "displayName" to safeName,
-                            "photoUrl" to safePhoto,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
                 }
-            }
+                serverInviteCode
+            }.await()
 
-            db.collection("connect_profiles").document(uid).update(
-                mapOf(
-                    "displayName" to safeName,
-                    "username" to newUsername,
-                    "bio" to safeBio,
-                    "statusText" to safeStatus,
-                    "photoUrl" to safePhoto,
-                    "bannerUrl" to safeBanner,
-                    "bannerOffsetY" to safeOffsetY,
-                    "bannerZoom" to safeZoom,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            if (currentProfile.inviteCode.length >= 6) {
+            if (savedInviteCode.length >= 6) {
                 runCatching {
-                    db.collection("connect_invites").document(currentProfile.inviteCode).update(
-                        mapOf(
-                            "displayTitle" to safeName.take(80),
-                            "photoUrl" to safePhoto,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                    val inviteRef = db.collection("connect_invites").document(savedInviteCode)
+                    val inviteSnap = inviteRef.get().await()
+                    if (inviteSnap.exists()) {
+                        inviteRef.update(
+                            mapOf(
+                                "displayTitle" to safeName.take(80),
+                                "photoUrl" to safePhoto,
+                                "active" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } else {
+                        inviteRef.set(
+                            mapOf(
+                                "inviteCode" to savedInviteCode,
+                                "targetType" to ConnectInviteType.USER.name,
+                                "targetId" to uid,
+                                "creatorId" to uid,
+                                "displayTitle" to safeName.take(80),
+                                "photoUrl" to safePhoto,
+                                "active" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                 }
             }
 
             Result.success(
                 currentProfile.copy(
+                    id = uid,
+                    userId = uid,
+                    codename = safeCodename,
+                    inviteCode = savedInviteCode,
                     displayName = safeName,
                     username = newUsername,
                     bio = safeBio,
@@ -163,7 +289,7 @@ class ConnectSocialRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+            Result.failure(friendlyFirestoreError(e, "تعذر حفظ اسم المستخدم والملف الشخصي."))
         }
     }
 
@@ -199,7 +325,7 @@ class ConnectSocialRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+            Result.failure(friendlyFirestoreError(e, "تعذر حفظ الإعدادات."))
         }
     }
 
@@ -217,6 +343,7 @@ class ConnectSocialRepository(
     }
 
     suspend fun fetchUserProfile(userId: String): ConnectProfile? = runCatching {
+        if (userId.isBlank()) return@runCatching null
         val snap = db.collection("connect_profiles").document(userId).get().await()
         if (snap.exists()) {
             snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -225,19 +352,26 @@ class ConnectSocialRepository(
 
     // --- Exact @username Search ---
     suspend fun searchByUsername(rawUsername: String): Result<ConnectProfile> {
-        val clean = ConnectQrHelper.normalizeUsername(rawUsername)
+        val clean = ConnectQrHelper.canonicalizeUsername(rawUsername)
         val path = "connect_usernames/$clean"
         return try {
             requireUserId()
-            if (clean.length < 3) {
-                return Result.failure(IllegalArgumentException("أدخل اسم مستخدم لا يقل عن 3 أحرف (مثال: @ali_adi)."))
+            val validationError = ConnectQrHelper.validateUsernameError(clean, allowEmpty = false)
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
             }
             val uSnap = db.collection("connect_usernames").document(clean).get().await()
             if (!uSnap.exists()) {
                 return Result.failure(IllegalArgumentException("لم يُعثر على حساب بالاسم @$clean."))
             }
-            val targetUid = uSnap.getString("userId").orEmpty()
+            val targetUid = uSnap.getString("userId").orEmpty().trim()
+            if (targetUid.isEmpty()) {
+                return Result.failure(IllegalStateException("بيانات اسم المستخدم @$clean غير مكتملة."))
+            }
             val pSnap = db.collection("connect_profiles").document(targetUid).get().await()
+            if (!pSnap.exists()) {
+                return Result.failure(IllegalArgumentException("لم يُعثر على حساب نشط بالاسم @$clean."))
+            }
             val profile = pSnap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات الحساب."))
             Result.success(profile)
@@ -245,7 +379,7 @@ class ConnectSocialRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(e)
+            Result.failure(friendlyFirestoreError(e, "تعذر البحث عن اسم المستخدم الآن."))
         }
     }
 

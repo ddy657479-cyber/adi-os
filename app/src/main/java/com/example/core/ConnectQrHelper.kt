@@ -14,20 +14,65 @@ import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 object ConnectQrHelper {
     private val usernameRegex = Regex("^[a-z0-9_]{3,24}$")
 
-    fun normalizeUsername(raw: String?): String =
+    /**
+     * Strips only leading '@' and surrounding whitespace and lowercases with Locale.ROOT.
+     * Does NOT delete invalid characters so validation can accurately inform the user.
+     */
+    fun canonicalizeUsername(raw: String?): String =
         raw.orEmpty()
             .trim()
-            .removePrefix("@")
-            .lowercase()
-            .replace(Regex("[^a-z0-9_]"), "")
+            .trimStart('@')
+            .lowercase(Locale.ROOT)
+
+    /**
+     * Keeps typing responsive in text fields: trims leading '@', rejects newlines/tabs,
+     * lowercases ASCII letters, and caps at 24 characters without swallowing Arabic/symbols
+     * so the user immediately sees why a character isn't allowed.
+     */
+    fun sanitizeUsernameInput(raw: String): String =
+        raw.replace("\n", "")
+            .replace("\r", "")
+            .replace("\t", "")
+            .trimStart('@')
+            .lowercase(Locale.ROOT)
             .take(24)
 
+    /**
+     * Best-effort normalized username strictly matching ^[a-z0-9_]{3,24}$ (or empty).
+     * Never silently strips bad characters inside an otherwise invalid name.
+     */
+    fun normalizeUsername(raw: String?): String {
+        val candidate = canonicalizeUsername(raw)
+        return if (usernameRegex.matches(candidate)) candidate else ""
+    }
+
+    fun validateUsernameError(raw: String?, allowEmpty: Boolean = true): String? {
+        val candidate = canonicalizeUsername(raw)
+        if (candidate.isEmpty()) {
+            return if (allowEmpty) null else "أدخل اسم مستخدم لا يقل عن 3 أحرف (مثال: ali_adi)."
+        }
+        if (candidate.length < 3) {
+            return "اسم المستخدم يجب أن يكون 3 أحرف على الأقل."
+        }
+        if (candidate.length > 24) {
+            return "اسم المستخدم يجب ألا يتجاوز 24 حرفاً."
+        }
+        if (candidate.any { it.isWhitespace() }) {
+            return "لا يمكن استخدام مسافات في اسم المستخدم. استخدم (_) بدلاً منها."
+        }
+        if (!usernameRegex.matches(candidate)) {
+            return "مسموح فقط بالأحرف الإنجليزية (a-z) والأرقام (0-9) والشرطة السفلية (_)."
+        }
+        return null
+    }
+
     fun isValidUsername(raw: String?): Boolean =
-        usernameRegex.matches(normalizeUsername(raw))
+        usernameRegex.matches(canonicalizeUsername(raw))
 
     fun buildUserQrPayload(username: String, inviteCode: String): String {
         val cleanUser = normalizeUsername(username)
@@ -43,12 +88,14 @@ object ConnectQrHelper {
         if (text.isEmpty()) return null
         return when {
             text.contains("user/", ignoreCase = true) -> {
-                val u = normalizeUsername(text.substringAfterLast("user/").substringBefore("?").substringBefore("/"))
-                if (u.length >= 3) "USERNAME" to u else null
+                val u = canonicalizeUsername(
+                    text.substringAfterLast("user/").substringBefore("?").substringBefore("/")
+                )
+                if (usernameRegex.matches(u)) "USERNAME" to u else null
             }
             text.startsWith("@") -> {
-                val u = normalizeUsername(text)
-                if (u.length >= 3) "USERNAME" to u else null
+                val u = canonicalizeUsername(text)
+                if (usernameRegex.matches(u)) "USERNAME" to u else null
             }
             else -> {
                 val code = ConnectNotificationHelper.extractInviteCode(text)

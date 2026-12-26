@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -245,6 +246,7 @@ internal fun ConnectChatHeader(
     subtitle: String,
     isGroup: Boolean,
     isMuted: Boolean,
+    peerOnline: Boolean = false,
     onBack: () -> Unit,
     onStartCall: () -> Unit,
     onStartVideoCall: () -> Unit = {},
@@ -335,12 +337,15 @@ internal fun ConnectChatHeader(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(primary)
+                                .background(
+                                    if (peerOnline) Color(0xFF22C55E)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                )
                         )
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (peerOnline) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -464,6 +469,7 @@ internal fun ConnectMessageBubble(
     onOpenMedia: () -> Unit = {},
     onToggleReaction: (String) -> Unit,
     onOpenReactionsDetail: () -> Unit,
+    onJumpToReply: (String) -> Unit = {},
     onOpenSenderProfile: (() -> Unit)? = null,
     onLongClick: () -> Unit
 ) {
@@ -473,117 +479,106 @@ internal fun ConnectMessageBubble(
     val senderAccent = if (abs(msg.senderId.hashCode()) % 2 == 0) primary else secondary
     val incomingRing = if (isGroup) senderAccent else secondary
 
-    // Force physical alignment: my messages strictly RIGHT, other's messages strictly LEFT.
+    // Force physical alignment: my sent messages strictly LEFT, received messages strictly RIGHT.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            if (!isMine) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val bubbleMaxWidth = (maxWidth * 0.85f).coerceIn(248.dp, 360.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (isMine) Arrangement.Start else Arrangement.End,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                // In LTR parent: bottomStart = physical left, bottomEnd = physical right
+                val bubbleShape = RoundedCornerShape(
+                    topStart = 16.dp,
+                    topEnd = 16.dp,
+                    bottomStart = if (isMine) 4.dp else 16.dp,
+                    bottomEnd = if (isMine) 16.dp else 4.dp
+                )
+                val bubbleBackground = if (isMine) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                            Color(0xE6071813)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+                            Color(0xE60A0D12)
+                        )
+                    )
+                }
+                val bubbleBorder = when {
+                    isHighlighted -> Color(0xFFFFD54F)
+                    isMine -> primary.copy(alpha = 0.85f)
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                }
+
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+                        .widthIn(min = 74.dp, max = bubbleMaxWidth)
+                        .clip(bubbleShape)
+                        .background(bubbleBackground)
+                        .border(if (isHighlighted) 2.dp else 1.dp, bubbleBorder, bubbleShape)
+                        .combinedClickable(
+                            onClick = {
+                                if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
+                                    onOpenMedia()
+                                }
+                            },
+                            onLongClick = onLongClick
+                        )
+                        .padding(
+                            horizontal = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 12.dp,
+                            vertical = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 7.dp
+                        )
                 ) {
-                    GlowingConnectAvatar(
-                        displayName = msg.senderName,
-                        photoUrl = msg.senderPhotoUrl,
-                        size = 28.dp,
-                        ringColor = incomingRing
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-
-            // In LTR parent: bottomEnd = physical right, bottomStart = physical left
-            val bubbleShape = RoundedCornerShape(
-                topStart = 15.dp,
-                topEnd = 15.dp,
-                bottomStart = if (isMine) 15.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 15.dp
-            )
-            val bubbleBackground = if (isMine) {
-                Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
-                        Color(0xE6071813)
-                    )
-                )
-            } else {
-                Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
-                        Color(0xE60A0D12)
-                    )
-                )
-            }
-            val bubbleBorder = when {
-                isHighlighted -> Color(0xFFFFD54F)
-                isMine -> primary.copy(alpha = 0.85f)
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
-            }
-
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 76.dp, max = 248.dp)
-                    .clip(bubbleShape)
-                    .background(bubbleBackground)
-                    .border(if (isHighlighted) 2.dp else 1.dp, bubbleBorder, bubbleShape)
-                    .combinedClickable(
-                        onClick = {
-                            if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
-                                onOpenMedia()
+                    // Restore proper Arabic RTL reading direction inside each bubble
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (!isMine && isGroup && msg.senderName.isNotBlank()) {
+                                Text(
+                                    text = msg.senderName,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                    color = senderAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+                                )
                             }
-                        },
-                        onLongClick = onLongClick
-                    )
-                    .padding(
-                        horizontal = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 10.dp,
-                        vertical = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 6.dp
-                    )
-            ) {
-                // Restore proper Arabic RTL reading direction inside each bubble
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        if (!isMine && isGroup && msg.senderName.isNotBlank()) {
-                            Text(
-                                text = msg.senderName,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                                color = senderAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
-                            )
-                        }
 
-                // Quoted Reply preview inside bubble
-                if (msg.replyToText.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.Black.copy(alpha = 0.36f))
-                            .border(1.dp, (if (isMine) primary else secondary).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Column {
-                            Text(
-                                text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isMine) primary else secondary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = msg.replyToText,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                            // Quoted Reply preview inside bubble — tap jumps to original message
+                            if (msg.replyToText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.Black.copy(alpha = 0.36f))
+                                        .border(1.dp, (if (isMine) primary else secondary).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = msg.replyToId.isNotBlank()) {
+                                            onJumpToReply(msg.replyToId)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isMine) primary else secondary,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = msg.replyToText,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
 
                 if (msg.deletedForEveryone) {
                     Text(
@@ -616,8 +611,8 @@ internal fun ConnectMessageBubble(
                         var loadFailed by remember(msg.id, imageModel) { mutableStateOf(false) }
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 148.dp, max = 216.dp)
-                                .height(168.dp)
+                                .widthIn(min = 168.dp, max = 272.dp)
+                                .height(186.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.55f))
                                 .clickable(enabled = !loadFailed && imageModel != null, onClick = onOpenMedia),
@@ -662,8 +657,8 @@ internal fun ConnectMessageBubble(
                         val hasPlayableSource = msg.mediaUrl.startsWith("https://", ignoreCase = true) || msg.hasMediaData
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 156.dp, max = 216.dp)
-                                .height(148.dp)
+                                .widthIn(min = 176.dp, max = 272.dp)
+                                .height(162.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
                                 .clickable(enabled = hasPlayableSource, onClick = onOpenMedia),
@@ -738,13 +733,14 @@ internal fun ConnectMessageBubble(
                         val accent = when (typeLabel) {
                             "PDF" -> Color(0xFFFF6B81)
                             "ZIP", "RAR", "7Z" -> secondary
+                            "APK" -> Color(0xFF4ADE80)
                             "DOC", "DOCX", "TXT" -> Color(0xFF60A5FA)
                             else -> primary
                         }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(min = 196.dp, max = 236.dp)
+                                .widthIn(min = 210.dp, max = 290.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.Black.copy(alpha = 0.42f))
                                 .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
@@ -976,11 +972,27 @@ internal fun ConnectMessageBubble(
                         )
                     }
                 }
-            }
+                    }
+                }
+                }
+                if (!isMine) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
+                    ) {
+                        GlowingConnectAvatar(
+                            displayName = msg.senderName,
+                            photoUrl = msg.senderPhotoUrl,
+                            size = 26.dp,
+                            ringColor = incomingRing
+                        )
+                    }
+                }
             }
         }
     }
-}
 }
 
 @Composable

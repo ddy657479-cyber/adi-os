@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -86,6 +88,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -100,6 +104,7 @@ import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectProfile
 import com.example.data.FriendRequestStatus
 import com.example.data.PrivacyLevel
+import com.example.data.UsernameAvailability
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiEmptyState
 import com.example.ui.components.AdiGlassCard
@@ -112,6 +117,8 @@ import java.io.File
 fun ConnectProfileSheet(
     profile: ConnectProfile,
     busy: Boolean,
+    usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
+    onCheckUsername: (String) -> Unit = {},
     onSave: (
         displayName: String,
         rawUsername: String,
@@ -140,8 +147,11 @@ fun ConnectProfileSheet(
     var pendingBannerUri by remember { mutableStateOf<Uri?>(null) }
     var encodingPhoto by remember { mutableStateOf(false) }
 
-    val normalizedUser = ConnectQrHelper.normalizeUsername(username)
-    val userValid = username.isBlank() || ConnectQrHelper.isValidUsername(username)
+    val canonicalUser = ConnectQrHelper.canonicalizeUsername(username)
+    val userError = ConnectQrHelper.validateUsernameError(username, allowEmpty = true)
+    val userTaken = usernameAvailability is UsernameAvailability.Taken &&
+        usernameAvailability.username == canonicalUser
+    val userValid = userError == null && !userTaken
 
     val bannerPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -300,24 +310,61 @@ fun ConnectProfileSheet(
                     .fillMaxWidth()
                     .testTag("connect_profile_name_input")
             )
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = ConnectQrHelper.normalizeUsername(it) },
-                label = { Text("اسم المستخدم الفريد (@username)") },
-                placeholder = { Text("مثال: ali_adi") },
-                prefix = { Text("@") },
-                isError = !userValid,
-                supportingText = {
-                    Text(
-                        if (userValid) "حروف إنجليزية صغيرة وأرقام و(_) فقط (3–24)."
-                        else "يجب أن يكون 3 أحرف على الأقل."
-                    )
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("connect_profile_username_input")
-            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { raw ->
+                        val sanitized = ConnectQrHelper.sanitizeUsernameInput(raw)
+                        username = sanitized
+                        onCheckUsername(sanitized)
+                    },
+                    label = { Text("اسم المستخدم الفريد (@username)") },
+                    placeholder = { Text("ali_adi") },
+                    prefix = { Text("@") },
+                    trailingIcon = if (username.isNotEmpty()) {
+                        {
+                            IconButton(onClick = {
+                                username = ""
+                                onCheckUsername("")
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "مسح اسم المستخدم", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    } else null,
+                    isError = !userValid,
+                    supportingText = {
+                        val (hint, color) = when {
+                            userError != null -> userError to MaterialTheme.colorScheme.error
+                            canonicalUser.isEmpty() ->
+                                "اختياري: حروف إنجليزية (a-z) وأرقام (0-9) و(_) من 3 إلى 24 حرفاً." to MaterialTheme.colorScheme.onSurfaceVariant
+                            usernameAvailability is UsernameAvailability.Checking ->
+                                "جاري التحقق من التوفر..." to MaterialTheme.colorScheme.onSurfaceVariant
+                            usernameAvailability is UsernameAvailability.Available &&
+                                usernameAvailability.username == canonicalUser ->
+                                "@$canonicalUser متاح للحجز ✓" to MaterialTheme.colorScheme.primary
+                            usernameAvailability is UsernameAvailability.Current &&
+                                usernameAvailability.username == canonicalUser ->
+                                "هذا هو اسم المستخدم الحالي لحسابك." to MaterialTheme.colorScheme.primary
+                            usernameAvailability is UsernameAvailability.Taken &&
+                                usernameAvailability.username == canonicalUser ->
+                                "@$canonicalUser مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
+                            usernameAvailability is UsernameAvailability.Error ->
+                                usernameAvailability.message to MaterialTheme.colorScheme.error
+                            else -> "حروف إنجليزية صغيرة وأرقام و(_) فقط (3–24)." to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(hint, color = color)
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Next,
+                        autoCorrectEnabled = false
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("connect_profile_username_input")
+                )
+            }
             OutlinedTextField(
                 value = bio,
                 onValueChange = { bio = it.take(200) },
@@ -341,8 +388,9 @@ fun ConnectProfileSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val shareText = if (normalizedUser.length >= 3) {
-                            "أضفني على ADI CONNECT عبر اسم المستخدم:\n@$normalizedUser\n${ConnectQrHelper.buildUserQrPayload(normalizedUser, profile.inviteCode)}"
+                        val validUser = ConnectQrHelper.normalizeUsername(canonicalUser)
+                        val shareText = if (validUser.length >= 3) {
+                            "أضفني على ADI CONNECT عبر اسم المستخدم:\n@$validUser\n${ConnectQrHelper.buildUserQrPayload(validUser, profile.inviteCode)}"
                         } else {
                             "أضفني على ADI CONNECT عبر رمز الدعوة:\n${profile.inviteCode}"
                         }
@@ -360,9 +408,10 @@ fun ConnectProfileSheet(
                 }
                 Button(
                     onClick = {
-                        onSave(displayName, normalizedUser, bio, statusText, photoUrl, bannerUrl, bannerOffsetY, bannerZoom)
+                        onSave(displayName, canonicalUser, bio, statusText, photoUrl, bannerUrl, bannerOffsetY, bannerZoom)
                     },
-                    enabled = !busy && !encodingPhoto && userValid && displayName.isNotBlank(),
+                    enabled = !busy && !encodingPhoto && userValid && displayName.isNotBlank() &&
+                        usernameAvailability !is UsernameAvailability.Checking,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("connect_profile_save_button")
@@ -541,6 +590,7 @@ fun ConnectFriendsSheet(
     searching: Boolean,
     searchError: String?,
     onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit = {},
     onSendRequest: (ConnectProfile) -> Unit,
     onAcceptRequest: (ConnectFriendRequest) -> Unit,
     onDeclineOrCancel: (ConnectFriendRequest) -> Unit,
@@ -737,27 +787,75 @@ fun ConnectFriendsSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(bottom = 24.dp)
                     ) {
+                        val queryError = if (query.isNotEmpty()) {
+                            ConnectQrHelper.validateUsernameError(query, allowEmpty = true)
+                        } else null
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = query,
-                                onValueChange = { query = ConnectQrHelper.normalizeUsername(it) },
-                                label = { Text("اسم المستخدم الدقيق") },
-                                prefix = { Text("@") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("connect_username_search_input")
-                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                OutlinedTextField(
+                                    value = query,
+                                    onValueChange = { raw ->
+                                        query = ConnectQrHelper.sanitizeUsernameInput(raw)
+                                        onClearSearch()
+                                    },
+                                    label = { Text("اسم المستخدم الدقيق") },
+                                    placeholder = { Text("ali_adi") },
+                                    prefix = { Text("@") },
+                                    trailingIcon = if (query.isNotEmpty()) {
+                                        {
+                                            IconButton(onClick = {
+                                                query = ""
+                                                onClearSearch()
+                                            }) {
+                                                Icon(Icons.Default.Close, contentDescription = "مسح البحث", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    } else null,
+                                    isError = queryError != null,
+                                    supportingText = {
+                                        Text(
+                                            queryError ?: "أدخل اسم المستخدم بدون مسافات (3–24 حرفاً).",
+                                            color = if (queryError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Ascii,
+                                        imeAction = ImeAction.Search,
+                                        autoCorrectEnabled = false
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            if (!searching && query.isNotBlank() && queryError == null) {
+                                                onSearch(query)
+                                            }
+                                        }
+                                    ),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("connect_username_search_input")
+                                )
+                            }
                             Button(
                                 onClick = { onSearch(query) },
-                                enabled = !searching && query.length >= 3,
-                                modifier = Modifier.testTag("connect_username_search_button")
+                                enabled = !searching && query.isNotBlank() && queryError == null,
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .height(52.dp)
+                                    .testTag("connect_username_search_button")
                             ) {
-                                Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                                Icon(Icons.Default.Search, contentDescription = "بحث", modifier = Modifier.size(18.dp))
                             }
+                        }
+                        if (searching) {
+                            Text(
+                                "جاري البحث...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                         if (!searchError.isNullOrBlank()) {
                             Text(searchError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

@@ -345,10 +345,13 @@ private fun AdiAuthenticatedShell(
     val connectBlockedState by connectVm.blockedUsersState.collectAsStateWithLifecycle()
     val connectUnreadRoomIds by connectVm.unreadRoomIds.collectAsStateWithLifecycle()
     val connectMutedRoomIds by connectVm.mutedRoomIds.collectAsStateWithLifecycle()
+    val connectContactAliases by connectVm.contactAliases.collectAsStateWithLifecycle()
+    val connectActivePeerProfile by connectVm.activePeerProfile.collectAsStateWithLifecycle()
     val connectThemeVersion by connectVm.roomThemeVersion.collectAsStateWithLifecycle()
     val connectSearchResult by connectVm.searchResult.collectAsStateWithLifecycle()
     val connectSearching by connectVm.searching.collectAsStateWithLifecycle()
     val connectSearchError by connectVm.searchError.collectAsStateWithLifecycle()
+    val connectUsernameAvailability by connectVm.usernameAvailability.collectAsStateWithLifecycle()
     val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
@@ -655,11 +658,17 @@ private fun AdiAuthenticatedShell(
                                         creativeCount = creativeEntries.size,
                                         mediaCount = mediaItems.size,
                                         secretLogCount = secretLogs.size,
+                                        usernameAvailability = connectUsernameAvailability,
+                                        onCheckUsername = connectVm::checkUsernameAvailability,
+                                        onSaveUsername = { newUsername -> connectVm.updateUsernameOnly(newUsername) },
                                         onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom ->
                                             vm.updateProfileDetails(name, codename, bio, pUrl, bUrl, bOff, bZoom)
                                         },
                                         onSignOut = performSignOut,
-                                        onBack = { selectModule(AdiModule.DASHBOARD) }
+                                        onBack = {
+                                            connectVm.resetUsernameAvailability()
+                                            selectModule(AdiModule.DASHBOARD)
+                                        }
                                     )
                                     AdiModule.SYSTEM_SETTINGS -> SystemSettingsScreen(
                                         profile = profile,
@@ -695,11 +704,15 @@ private fun AdiAuthenticatedShell(
                                         activeCalls = connectActiveCalls,
                                         unreadRoomIds = connectUnreadRoomIds,
                                         mutedRoomIds = connectMutedRoomIds,
+                                        contactAliases = connectContactAliases,
+                                        activePeerProfile = connectActivePeerProfile,
+                                        onSetContactAlias = connectVm::setContactAlias,
                                         roomThemeVersion = connectThemeVersion,
                                         getRoomTheme = connectVm::getRoomTheme,
                                         searchResult = connectSearchResult,
                                         searching = connectSearching,
                                         searchError = connectSearchError,
+                                        usernameAvailability = connectUsernameAvailability,
                                         viewedProfileState = connectViewedProfileState,
                                         pendingInviteCode = pendingInviteCode,
                                         busy = connectBusy,
@@ -735,6 +748,9 @@ private fun AdiAuthenticatedShell(
                                         onMarkStatusViewed = connectVm::markStatusViewed,
                                         onDeleteStatus = connectVm::deleteStatus,
                                         onSearchUsername = connectVm::searchUsername,
+                                        onClearUsernameSearch = connectVm::clearUsernameSearch,
+                                        onCheckUsernameAvailability = connectVm::checkUsernameAvailability,
+                                        onResetUsernameAvailability = connectVm::resetUsernameAvailability,
                                         onHandleQrPayload = connectVm::handleQrPayload,
                                         onOpenUserProfile = connectVm::openUserProfile,
                                         onCloseUserProfile = connectVm::closeUserProfile,

@@ -72,6 +72,39 @@ class ConnectLocalStore(context: Context) {
         return generated
     }
 
+    /**
+     * Local contact aliases (nicknames) stored strictly on this device.
+     * Never written to Firestore and never changes the user's real name for others.
+     */
+    fun getAllContactAliases(): Map<String, String> = runCatching {
+        val raw = prefs.getString(KEY_CONTACT_ALIASES, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val json = org.json.JSONObject(raw)
+        val out = linkedMapOf<String, String>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val uid = keys.next()
+            val value = json.optString(uid).trim()
+            if (uid.isNotBlank() && value.isNotBlank()) {
+                out[uid] = value
+            }
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    fun getContactAlias(uid: String): String? =
+        if (uid.isBlank()) null else getAllContactAliases()[uid]
+
+    fun setContactAlias(uid: String, alias: String) {
+        if (uid.isBlank()) return
+        val map = getAllContactAliases().toMutableMap()
+        val trimmed = alias.trim().take(60)
+        if (trimmed.isBlank()) map.remove(uid) else map[uid] = trimmed
+        val json = org.json.JSONObject()
+        map.forEach { (k, v) -> json.put(k, v) }
+        prefs.edit().putString(KEY_CONTACT_ALIASES, json.toString()).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "adi_connect_local_prefs"
         const val KEY_MUTED_ROOMS = "muted_room_ids"
@@ -79,5 +112,6 @@ class ConnectLocalStore(context: Context) {
         const val KEY_NOTIFY_FRIENDS = "notify_friends"
         const val KEY_NOTIFY_GROUPS = "notify_groups"
         const val KEY_DEVICE_ID = "device_session_id"
+        const val KEY_CONTACT_ALIASES = "local_contact_aliases_json"
     }
 }

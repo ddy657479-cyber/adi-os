@@ -44,6 +44,7 @@ import com.example.data.PrivacyLevel
 import com.example.data.ReportReason
 import com.example.data.TypingStatus
 import com.example.data.UiState
+import com.example.data.UsernameAvailability
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -66,17 +67,32 @@ data class MediaUploadStatus(
     val progress: Float
 )
 
-enum class FailedMediaKind { IMAGE, VIDEO, FILE }
+enum class FailedMediaKind { IMAGE, VIDEO, FILE, VOICE }
+
+data class PendingCloudMessage(
+    val roomId: String,
+    val messageType: ConnectMessageType,
+    val secureUrl: String,
+    val publicId: String,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val thumbDataUri: String = "",
+    val durationSec: Int = 0,
+    val replyTo: ConnectMessage? = null
+)
 
 data class FailedMediaUpload(
     val id: String,
     val roomId: String,
-    val uri: Uri,
+    val uri: Uri?,
     val kind: FailedMediaKind,
     val replyTo: ConnectMessage?,
-    val message: String = "تعذر إرسال المرفق — أعد المحاولة"
+    val message: String = "تعذر إرسال المرفق — أعد المحاولة",
+    val pendingSavedMedia: PendingCloudMessage? = null
 ) {
     val isVideo: Boolean get() = kind == FailedMediaKind.VIDEO
+    val needsFirestoreSaveOnly: Boolean get() = pendingSavedMedia != null
 }
 
 data class LargeMediaPrompt(
@@ -175,6 +191,23 @@ class AdiConnectViewModel(
     private val _mutedRoomIds = MutableStateFlow(localStore.getMutedRoomIds())
     val mutedRoomIds: StateFlow<Set<String>> = _mutedRoomIds.asStateFlow()
 
+    private val _contactAliases = MutableStateFlow(localStore.getAllContactAliases())
+    val contactAliases: StateFlow<Map<String, String>> = _contactAliases.asStateFlow()
+
+    private val _activePeerProfile = MutableStateFlow<ConnectProfile?>(null)
+    val activePeerProfile: StateFlow<ConnectProfile?> = _activePeerProfile.asStateFlow()
+
+    fun setContactAlias(uid: String, alias: String) {
+        if (uid.isBlank()) return
+        val cleaned = alias.trim().take(60)
+        localStore.setContactAlias(uid, cleaned)
+        _contactAliases.value = localStore.getAllContactAliases()
+        emitFeedback(
+            if (cleaned.isNotBlank()) "تم حفظ الاسم المحلي «$cleaned» على جهازك فقط."
+            else "تمت استعادة الاسم الأصلي."
+        )
+    }
+
     private val _roomThemeVersion = MutableStateFlow(0)
     val roomThemeVersion: StateFlow<Int> = _roomThemeVersion.asStateFlow()
 
@@ -186,6 +219,10 @@ class AdiConnectViewModel(
 
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _usernameAvailability = MutableStateFlow<UsernameAvailability>(UsernameAvailability.Idle)
+    val usernameAvailability: StateFlow<UsernameAvailability> = _usernameAvailability.asStateFlow()
+    private var usernameCheckJob: Job? = null
 
     private val _viewedProfileState = MutableStateFlow<UiState<ConnectProfile>?>(null)
     val viewedProfileState: StateFlow<UiState<ConnectProfile>?> = _viewedProfileState.asStateFlow()
@@ -213,11 +250,66 @@ class AdiConnectViewModel(
     fun retryFailedMediaUpload(room: ConnectRoom) {
         val pending = _failedMediaUpload.value ?: return
         if (pending.roomId != room.id) return
+        val saved = pending.pendingSavedMedia
+        if (saved != null) {
+            savePendingCloudMessageOnly(room, pending.id, pending.kind, saved)
+            return
+        }
+        val uri = pending.uri ?: return
         _failedMediaUpload.value = null
         when (pending.kind) {
-            FailedMediaKind.IMAGE -> sendImageMessage(room, pending.uri, pending.replyTo)
-            FailedMediaKind.VIDEO -> sendVideoMessage(room, pending.uri, pending.replyTo)
-            FailedMediaKind.FILE -> sendFileMessage(room, pending.uri, pending.replyTo)
+            FailedMediaKind.IMAGE -> sendImageMessage(room, uri, pending.replyTo)
+            FailedMediaKind.VIDEO -> sendVideoMessage(room, uri, pending.replyTo)
+            FailedMediaKind.FILE -> sendFileMessage(room, uri, pending.replyTo)
+            FailedMediaKind.VOICE -> emitFeedback("أعد تسجيل الرسالة الصوتية للمحاولة مجدداً.")
+        }
+    }
+
+    private fun savePendingCloudMessageOnly(
+        room: ConnectRoom,
+        attemptId: String,
+        kind: FailedMediaKind,
+        saved: PendingCloudMessage
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            _failedMediaUpload.value = null
+            _mediaUploadStatus.value = MediaUploadStatus("جاري إعادة إرسال الرابط...", 0.96f)
+            try {
+                connectRepo.sendCloudMediaMessage(
+                    userId = currentUserId,
+                    room = room,
+                    myProfile = _myProfile.value,
+                    messageType = saved.messageType,
+                    secureUrl = saved.secureUrl,
+                    publicId = saved.publicId,
+                    fileName = saved.fileName,
+                    mimeType = saved.mimeType,
+                    sizeBytes = saved.sizeBytes,
+                    thumbDataUri = saved.thumbDataUri,
+                    durationSec = saved.durationSec,
+                    replyTo = saved.replyTo
+                ).onSuccess {
+                    _failedMediaUpload.value = null
+                    soundEngine.playSuccess()
+                }.onFailure { err ->
+                    Log.w(TAG, "Retry Firestore save-only failed ($kind)", err)
+                    val msg = "تم رفع الملف مسبقاً، تعذر حفظ الرسالة — أعد المحاولة لإرسال الرابط فقط."
+                    _failedMediaUpload.value = FailedMediaUpload(
+                        id = attemptId,
+                        roomId = room.id,
+                        uri = null,
+                        kind = kind,
+                        replyTo = saved.replyTo,
+                        message = msg,
+                        pendingSavedMedia = saved
+                    )
+                    emitFeedback(msg)
+                }
+            } finally {
+                _mediaUploadStatus.value = null
+                _busy.value = false
+            }
         }
     }
 
@@ -230,6 +322,7 @@ class AdiConnectViewModel(
 
     private var messageListenerJob: Job? = null
     private var typingListenerJob: Job? = null
+    private var peerProfileListenerJob: Job? = null
     private var typingResetJob: Job? = null
     private var playbackProgressJob: Job? = null
     private var lastTypingSent = false
@@ -525,6 +618,21 @@ class AdiConnectViewModel(
             _busy.value = false
             result.onSuccess { updated ->
                 _myProfile.value = updated
+                // Keep users/{uid} displayName/photoUrl in sync so LaunchedEffect doesn't revert them
+                launch {
+                    runCatching {
+                        adiRepo.updateProfile(
+                            userId = currentUserId,
+                            displayName = updated.displayName,
+                            photoUrl = updated.photoUrl
+                        )
+                    }
+                }
+                _usernameAvailability.value = if (updated.username.isNotBlank()) {
+                    UsernameAvailability.Current(updated.username)
+                } else {
+                    UsernameAvailability.Idle
+                }
                 soundEngine.playSuccess()
                 emitFeedback("تم حفظ الملف الشخصي بنجاح.")
                 onDone()
@@ -532,6 +640,55 @@ class AdiConnectViewModel(
                 emitFeedback(it.localizedMessage ?: "تعذر حفظ الملف الشخصي.")
             }
         }
+    }
+
+    fun checkUsernameAvailability(rawUsername: String) {
+        usernameCheckJob?.cancel()
+        val candidate = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        if (candidate.isEmpty()) {
+            _usernameAvailability.value = UsernameAvailability.Idle
+            return
+        }
+        val validationError = ConnectQrHelper.validateUsernameError(candidate, allowEmpty = false)
+        if (validationError != null) {
+            _usernameAvailability.value = UsernameAvailability.Invalid(validationError)
+            return
+        }
+        val currentUser = ConnectQrHelper.normalizeUsername(_myProfile.value.username)
+        if (candidate == currentUser) {
+            _usernameAvailability.value = UsernameAvailability.Current(candidate)
+            return
+        }
+        _usernameAvailability.value = UsernameAvailability.Checking
+        usernameCheckJob = viewModelScope.launch {
+            delay(400)
+            _usernameAvailability.value = socialRepo.checkUsernameAvailability(candidate, currentUserId)
+        }
+    }
+
+    fun resetUsernameAvailability() {
+        usernameCheckJob?.cancel()
+        _usernameAvailability.value = UsernameAvailability.Idle
+    }
+
+    fun updateUsernameOnly(rawUsername: String, onDone: (Boolean) -> Unit = {}) {
+        val cur = _myProfile.value
+        val candidate = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        if (candidate == ConnectQrHelper.normalizeUsername(cur.username)) {
+            onDone(true)
+            return
+        }
+        updateProfileDetails(
+            displayName = cur.displayName.ifBlank { defaultDisplayName },
+            rawUsername = candidate,
+            bio = cur.bio,
+            statusText = cur.statusText,
+            photoUrl = cur.photoUrl.ifBlank { defaultPhotoUrl },
+            bannerUrl = cur.bannerUrl,
+            bannerOffsetY = cur.bannerOffsetY,
+            bannerZoom = cur.bannerZoom,
+            onDone = { onDone(true) }
+        )
     }
 
     fun updatePrivacyAndNotifications(
@@ -575,6 +732,11 @@ class AdiConnectViewModel(
                 .onFailure { _searchError.value = it.localizedMessage ?: "لم يُعثر على الحساب." }
             _searching.value = false
         }
+    }
+
+    fun clearUsernameSearch() {
+        _searchResult.value = null
+        _searchError.value = null
     }
 
     fun handleQrPayload(rawPayload: String) {
@@ -718,6 +880,19 @@ class AdiConnectViewModel(
                 .catch { /* keep quiet if room closes */ }
                 .collect { list -> _typingUsers.value = list }
         }
+
+        peerProfileListenerJob?.cancel()
+        _activePeerProfile.value = null
+        val peerUid = (roomsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == roomId }
+            ?.peerUid(currentUserId)
+        if (!peerUid.isNullOrBlank()) {
+            peerProfileListenerJob = viewModelScope.launch {
+                connectRepo.observeConnectProfile(peerUid)
+                    .catch { /* keep quiet if unavailable */ }
+                    .collect { profile -> _activePeerProfile.value = profile }
+            }
+        }
     }
 
     fun closeRoom() {
@@ -725,9 +900,12 @@ class AdiConnectViewModel(
         voiceRecorder.cancelRecording()
         messageListenerJob?.cancel()
         typingListenerJob?.cancel()
+        peerProfileListenerJob?.cancel()
         typingResetJob?.cancel()
         messageListenerJob = null
         typingListenerJob = null
+        peerProfileListenerJob = null
+        _activePeerProfile.value = null
         _selectedRoomId.value = null
         _typingUsers.value = emptyList()
         _messagesState.value = UiState.Success(emptyList())
@@ -879,47 +1057,80 @@ class AdiConnectViewModel(
     ) {
         viewModelScope.launch {
             _busy.value = true
-            _mediaUploadStatus.value = MediaUploadStatus("جاري رفع الرسالة الصوتية...", 0.08f)
-            CloudinaryUploader.uploadFile(
-                file = clip.file,
-                fileName = "voice_${System.currentTimeMillis()}.m4a",
-                mimeType = "audio/mp4",
-                resourceType = CloudinaryResourceType.VIDEO,
-                folder = "adi_os_chat/${room.id}",
-                onProgress = { frac ->
-                    _mediaUploadStatus.value = MediaUploadStatus(
-                        label = "جاري رفع الرسالة الصوتية... ${(frac * 100).toInt()}%",
-                        progress = frac
-                    )
-                }
-            ).onSuccess { uploaded ->
-                connectRepo.sendCloudMediaMessage(
-                    userId = currentUserId,
-                    room = room,
-                    myProfile = _myProfile.value,
-                    messageType = ConnectMessageType.VOICE,
-                    secureUrl = uploaded.secureUrl,
-                    publicId = uploaded.publicId,
-                    fileName = "voice.m4a",
+            _failedMediaUpload.value = null
+            _mediaUploadStatus.value = MediaUploadStatus("جاري رفع الرسالة الصوتية... 0%", 0.02f)
+            val attemptId = connectRepo.newMessageId(room.id)
+            try {
+                val uploadResult = CloudinaryUploader.uploadFile(
+                    file = clip.file,
+                    fileName = "voice_${System.currentTimeMillis()}.m4a",
                     mimeType = "audio/mp4",
-                    sizeBytes = uploaded.bytes,
-                    durationSec = clip.durationSec.takeIf { it > 0 } ?: uploaded.durationSec.coerceAtLeast(1),
-                    replyTo = replyTo
-                ).onSuccess {
-                    soundEngine.playSuccess()
-                    runCatching { clip.file.delete() }
-                    onSent()
-                }.onFailure { err ->
-                    Log.w(TAG, "Voice metadata save failed", err)
-                    emitFeedback("تعذر إرسال الرسالة الصوتية — أعد المحاولة.")
+                    resourceType = CloudinaryResourceType.VIDEO,
+                    folder = "adi_os_chat/${room.id}",
+                    onProgress = { frac ->
+                        val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                        _mediaUploadStatus.value = MediaUploadStatus(
+                            label = "جاري رفع الرسالة الصوتية... $pct%",
+                            progress = frac
+                        )
+                    }
+                )
+                uploadResult.onSuccess { uploaded ->
+                    val dur = clip.durationSec.takeIf { it > 0 } ?: uploaded.durationSec.coerceAtLeast(1)
+                    val pendingSave = PendingCloudMessage(
+                        roomId = room.id,
+                        messageType = ConnectMessageType.VOICE,
+                        secureUrl = uploaded.secureUrl,
+                        publicId = uploaded.publicId,
+                        fileName = "voice.m4a",
+                        mimeType = "audio/mp4",
+                        sizeBytes = uploaded.bytes,
+                        durationSec = dur,
+                        replyTo = replyTo
+                    )
+                    _mediaUploadStatus.value = MediaUploadStatus("جاري حفظ الرسالة الصوتية... 98%", 0.98f)
+                    connectRepo.sendCloudMediaMessage(
+                        userId = currentUserId,
+                        room = room,
+                        myProfile = _myProfile.value,
+                        messageType = ConnectMessageType.VOICE,
+                        secureUrl = uploaded.secureUrl,
+                        publicId = uploaded.publicId,
+                        fileName = "voice.m4a",
+                        mimeType = "audio/mp4",
+                        sizeBytes = uploaded.bytes,
+                        durationSec = dur,
+                        replyTo = replyTo
+                    ).onSuccess {
+                        _failedMediaUpload.value = null
+                        soundEngine.playSuccess()
+                        runCatching { clip.file.delete() }
+                        onSent()
+                    }.onFailure { err ->
+                        Log.w(TAG, "Voice metadata save failed", err)
+                        val msg = "تم رفع الصوت، تعذر حفظ الرسالة — أعد المحاولة لإرسال الرابط فقط."
+                        _failedMediaUpload.value = FailedMediaUpload(
+                            id = attemptId,
+                            roomId = room.id,
+                            uri = null,
+                            kind = FailedMediaKind.VOICE,
+                            replyTo = replyTo,
+                            message = msg,
+                            pendingSavedMedia = pendingSave
+                        )
+                        runCatching { clip.file.delete() }
+                        onSent()
+                        emitFeedback(msg)
+                    }
+                }.onFailure { error ->
+                    val friendly = (error as? CloudinaryUploadException)?.userMessage
+                        ?: "تعذر رفع الرسالة الصوتية — أعد المحاولة."
+                    emitFeedback(friendly)
                 }
-            }.onFailure { error ->
-                val friendly = (error as? CloudinaryUploadException)?.userMessage
-                    ?: "تعذر رفع الرسالة الصوتية — أعد المحاولة."
-                emitFeedback(friendly)
+            } finally {
+                _mediaUploadStatus.value = null
+                _busy.value = false
             }
-            _mediaUploadStatus.value = null
-            _busy.value = false
         }
     }
 
@@ -1019,78 +1230,121 @@ class AdiConnectViewModel(
         viewModelScope.launch {
             _busy.value = true
             _failedMediaUpload.value = null
-            _mediaUploadStatus.value = MediaUploadStatus(preparingLabel, 0.05f)
+            _mediaUploadStatus.value = MediaUploadStatus(preparingLabel, 0.02f)
             val attemptId = connectRepo.newMessageId(room.id)
-            ConnectMediaHelper.prepareUriForCloudUpload(
-                context = appContext,
-                sourceUri = uri,
-                isImage = kind == FailedMediaKind.IMAGE,
-                isVideo = kind == FailedMediaKind.VIDEO
-            ).onSuccess { prepared ->
-                try {
-                    val sizeLabel = ConnectMediaHelper.formatFileSize(prepared.sizeBytes)
-                    val prefix = if (sizeLabel.isNotBlank()) "$uploadingLabel ($sizeLabel)" else uploadingLabel
-                    _mediaUploadStatus.value = MediaUploadStatus(prefix, 0.08f)
-
-                    CloudinaryUploader.uploadFile(
-                        file = prepared.file,
-                        fileName = prepared.fileName,
-                        mimeType = prepared.mimeType,
-                        resourceType = resourceType,
-                        folder = "adi_os_chat/${room.id}",
-                        onProgress = { frac ->
-                            _mediaUploadStatus.value = MediaUploadStatus(
-                                label = "$prefix ${(frac * 100).toInt()}%",
-                                progress = frac
-                            )
+            try {
+                val prepareResult = ConnectMediaHelper.prepareUriForCloudUpload(
+                    context = appContext,
+                    sourceUri = uri,
+                    isImage = kind == FailedMediaKind.IMAGE,
+                    isVideo = kind == FailedMediaKind.VIDEO
+                )
+                prepareResult.onSuccess { prepared ->
+                    try {
+                        val preCheck = CloudinaryUploader.inspectBeforeUpload(
+                            file = prepared.file,
+                            mimeType = prepared.mimeType,
+                            isImage = kind == FailedMediaKind.IMAGE,
+                            isVideo = kind == FailedMediaKind.VIDEO
+                        )
+                        if (!preCheck.ok) {
+                            val errMsg = preCheck.errorMessage ?: "تعذر فحص الملف المختار."
+                            _failedMediaUpload.value = FailedMediaUpload(attemptId, room.id, uri, kind, replyTo, errMsg)
+                            emitFeedback(errMsg)
+                            return@onSuccess
                         }
-                    ).onSuccess { uploaded ->
-                        val resolvedDur = if (prepared.durationSec > 0) prepared.durationSec else uploaded.durationSec
-                        val resolvedBytes = if (uploaded.bytes > 0L) uploaded.bytes else prepared.sizeBytes
-                        connectRepo.sendCloudMediaMessage(
-                            userId = currentUserId,
-                            room = room,
-                            myProfile = _myProfile.value,
-                            messageType = messageType,
-                            secureUrl = uploaded.secureUrl,
-                            publicId = uploaded.publicId,
+                        preCheck.warningMessage?.let { emitFeedback(it) }
+
+                        val sizeLabel = preCheck.approxSizeLabel
+                        val prefix = if (sizeLabel.isNotBlank()) "$uploadingLabel ($sizeLabel)" else uploadingLabel
+                        _mediaUploadStatus.value = MediaUploadStatus("$prefix 0%", 0.04f)
+
+                        val uploadResult = CloudinaryUploader.uploadFile(
+                            file = prepared.file,
                             fileName = prepared.fileName,
                             mimeType = prepared.mimeType,
-                            sizeBytes = resolvedBytes,
-                            thumbDataUri = prepared.thumbDataUri,
-                            durationSec = resolvedDur,
-                            replyTo = replyTo
-                        ).onSuccess {
-                            _failedMediaUpload.value = null
-                            soundEngine.playSuccess()
-                            onSent()
+                            resourceType = resourceType,
+                            folder = "adi_os_chat/${room.id}",
+                            onProgress = { frac ->
+                                val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                                _mediaUploadStatus.value = MediaUploadStatus(
+                                    label = "$prefix $pct%",
+                                    progress = frac
+                                )
+                            }
+                        )
+                        uploadResult.onSuccess { uploaded ->
+                            val resolvedDur = if (prepared.durationSec > 0) prepared.durationSec else uploaded.durationSec
+                            val resolvedBytes = if (uploaded.bytes > 0L) uploaded.bytes else prepared.sizeBytes
+                            val pendingSave = PendingCloudMessage(
+                                roomId = room.id,
+                                messageType = messageType,
+                                secureUrl = uploaded.secureUrl,
+                                publicId = uploaded.publicId,
+                                fileName = prepared.fileName,
+                                mimeType = prepared.mimeType,
+                                sizeBytes = resolvedBytes,
+                                thumbDataUri = prepared.thumbDataUri,
+                                durationSec = resolvedDur,
+                                replyTo = replyTo
+                            )
+                            _mediaUploadStatus.value = MediaUploadStatus("جاري حفظ الرسالة... 98%", 0.98f)
+                            connectRepo.sendCloudMediaMessage(
+                                userId = currentUserId,
+                                room = room,
+                                myProfile = _myProfile.value,
+                                messageType = messageType,
+                                secureUrl = uploaded.secureUrl,
+                                publicId = uploaded.publicId,
+                                fileName = prepared.fileName,
+                                mimeType = prepared.mimeType,
+                                sizeBytes = resolvedBytes,
+                                thumbDataUri = prepared.thumbDataUri,
+                                durationSec = resolvedDur,
+                                replyTo = replyTo
+                            ).onSuccess {
+                                _mediaUploadStatus.value = MediaUploadStatus("تم الإرسال 100%", 1f)
+                                _failedMediaUpload.value = null
+                                soundEngine.playSuccess()
+                                onSent()
+                            }.onFailure { err ->
+                                Log.w(TAG, "Cloud media metadata save failed ($kind)", err)
+                                val msg = "تم رفع الملف بنجاح، تعذر حفظ الرسالة — أعد المحاولة لإرسال الرابط فقط."
+                                _failedMediaUpload.value = FailedMediaUpload(
+                                    id = attemptId,
+                                    roomId = room.id,
+                                    uri = uri,
+                                    kind = kind,
+                                    replyTo = replyTo,
+                                    message = msg,
+                                    pendingSavedMedia = pendingSave
+                                )
+                                emitFeedback(msg)
+                            }
                         }.onFailure { err ->
-                            Log.w(TAG, "Cloud media metadata save failed ($kind)", err)
-                            val msg = "تم الرفع لكن تعذر إرسال الرسالة — أعد المحاولة."
+                            val msg = (err as? CloudinaryUploadException)?.userMessage
+                                ?: "تعذر رفع المرفق — أعد المحاولة."
                             _failedMediaUpload.value = FailedMediaUpload(attemptId, room.id, uri, kind, replyTo, msg)
                             emitFeedback(msg)
                         }
-                    }.onFailure { err ->
-                        val msg = (err as? CloudinaryUploadException)?.userMessage
-                            ?: "تعذر رفع المرفق — أعد المحاولة."
-                        _failedMediaUpload.value = FailedMediaUpload(attemptId, room.id, uri, kind, replyTo, msg)
-                        emitFeedback(msg)
+                    } finally {
+                        runCatching { prepared.file.delete() }
                     }
-                } finally {
-                    runCatching { prepared.file.delete() }
+                }.onFailure { err ->
+                    Log.w(TAG, "Prepare media for Cloudinary failed ($kind)", err)
+                    val msg = when (kind) {
+                        FailedMediaKind.IMAGE -> "تعذر قراءة الصورة المختارة — أعد المحاولة."
+                        FailedMediaKind.VIDEO -> "تعذر قراءة الفيديو المختار — أعد المحاولة."
+                        FailedMediaKind.FILE -> "تعذر قراءة الملف المختار — أعد المحاولة."
+                        FailedMediaKind.VOICE -> "تعذر قراءة الرسالة الصوتية — أعد المحاولة."
+                    }
+                    _failedMediaUpload.value = FailedMediaUpload(attemptId, room.id, uri, kind, replyTo, msg)
+                    emitFeedback(msg)
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Prepare media for Cloudinary failed ($kind)", err)
-                val msg = when (kind) {
-                    FailedMediaKind.IMAGE -> "تعذر قراءة الصورة المختارة — أعد المحاولة."
-                    FailedMediaKind.VIDEO -> "تعذر قراءة الفيديو المختار — أعد المحاولة."
-                    FailedMediaKind.FILE -> "تعذر قراءة الملف المختار — أعد المحاولة."
-                }
-                _failedMediaUpload.value = FailedMediaUpload(attemptId, room.id, uri, kind, replyTo, msg)
-                emitFeedback(msg)
+            } finally {
+                _mediaUploadStatus.value = null
+                _busy.value = false
             }
-            _mediaUploadStatus.value = null
-            _busy.value = false
         }
     }
 
