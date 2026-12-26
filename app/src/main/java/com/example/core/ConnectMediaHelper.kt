@@ -10,9 +10,13 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Base64
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -40,6 +44,37 @@ data class PreparedUploadMedia(
     val durationSec: Int = 0
 )
 
+data class LargeMediaInfo(
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val durationSec: Int = 0,
+    val thumbDataUri: String = "",
+    val isVideo: Boolean = false
+)
+
+sealed interface MediaPrepareOutcome {
+    data class ReadyInline(
+        val fileName: String,
+        val mimeType: String,
+        val mediaBase64: String,
+        val thumbDataUri: String,
+        val sizeBytes: Long,
+        val durationSec: Int = 0
+    ) : MediaPrepareOutcome
+
+    data class TooLarge(val info: LargeMediaInfo) : MediaPrepareOutcome
+}
+
+data class PreparedCloudinaryUpload(
+    val file: File,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val thumbDataUri: String = "",
+    val durationSec: Int = 0
+)
+
 object ConnectMediaHelper {
     private const val MAX_AVATAR_BYTES = 30_000
     private const val MAX_BANNER_BYTES = 45_000
@@ -49,8 +84,385 @@ object ConnectMediaHelper {
     private const val MAX_CHAT_THUMB_BYTES = 26_000
     private const val MAX_CHAT_IMAGE_HD_PX = 1920
     private const val MAX_CHAT_VIDEO_BYTES = 580_000L
-    private const val MAX_CHAT_VIDEO_UPLOAD_BYTES = 50L * 1024L * 1024L // 50 MB
+    const val INLINE_SAFE_RAW_BYTES = 580_000L // ~773 KB Base64 — safely under Firestore 850k rule ceiling
+    private const val MAX_INLINE_IMAGE_BYTES = 380_000 // crisp auto-compressed JPEG inline in Firestore
+    private const val MAX_CHAT_VIDEO_UPLOAD_BYTES = 50L * 1024L * 1024L // kept for legacy helper compatibility
     private const val MAX_WALLPAPER_PX = 1440
+
+    private val allowedFileMimes = setOf(
+        "application/pdf",
+        "text/plain",
+        "application/json",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/octet-stream"
+    )
+
+    fun formatFileSize(bytes: Long): String = when {
+        bytes <= 0L -> ""
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+
+    fun fileTypeBadge(fileName: String, mimeType: String): String {
+        val ext = fileName.substringAfterLast('.', "").uppercase(Locale.US)
+            .replace(Regex("[^A-Z0-9]"), "")
+            .take(6)
+        if (ext.isNotBlank() && fileName.contains('.')) return ext
+        return when {
+            mimeType.contains("pdf", ignoreCase = true) -> "PDF"
+            mimeType.contains("zip", ignoreCase = true) -> "ZIP"
+            mimeType.contains("wordprocessingml", ignoreCase = true) -> "DOCX"
+            mimeType.contains("msword", ignoreCase = true) -> "DOC"
+            mimeType.contains("spreadsheetml", ignoreCase = true) -> "XLSX"
+            mimeType.contains("ms-excel", ignoreCase = true) -> "XLS"
+            mimeType.contains("plain", ignoreCase = true) -> "TXT"
+            mimeType.contains("json", ignoreCase = true) -> "JSON"
+            mimeType.contains("apk", ignoreCase = true) || mimeType.contains("android.package", ignoreCase = true) -> "APK"
+            mimeType.startsWith("video/", ignoreCase = true) -> "VIDEO"
+            mimeType.startsWith("image/", ignoreCase = true) -> "IMAGE"
+            mimeType.startsWith("audio/", ignoreCase = true) -> "AUDIO"
+            else -> "FILE"
+        }
+    }
+
+    /**
+     * Copies any selected image, video, or document URI into `cacheDir/media_upload` safely
+     * (64 KB streaming) with NO hardcoded file-size limit for direct Cloudinary Unsigned Upload.
+     */
+    suspend fun prepareUriForCloudUpload(
+        context: Context,
+        sourceUri: Uri,
+        isImage: Boolean,
+        isVideo: Boolean
+    ): Result<PreparedCloudinaryUpload> = withContext(Dispatchers.IO) {
+        runCatching {
+            tryPersistReadPermission(context, sourceUri)
+            val fallbackName = when {
+                isImage -> "image.jpg"
+                isVideo -> "video.mp4"
+                else -> "file"
+            }
+            val fileName = resolveFileDisplayName(context, sourceUri, fallbackName)
+            val detectedMime = context.contentResolver.getType(sourceUri)?.trim().orEmpty()
+            val safeMime = when {
+                detectedMime.isNotBlank() -> detectedMime
+                isImage -> "image/jpeg"
+                isVideo -> "video/mp4"
+                else -> normalizeAllowedFileMime(null, fileName)
+            }
+            val ext = safeExtensionForMimeOrName(safeMime, fileName)
+            val tempFile = copyUriToTempFileResult(context, sourceUri, ext).getOrThrow()
+            try {
+                verifyTempFileReadable(tempFile)
+                var thumbDataUri = ""
+                var durationSec = 0
+                if (isVideo) {
+                    val retriever = MediaMetadataRetriever()
+                    runCatching {
+                        retriever.setDataSource(tempFile.absolutePath)
+                        val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 3600)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (frame != null) {
+                            try {
+                                thumbDataUri = compressBitmapToDataUri(
+                                    source = frame,
+                                    maxDim = 360,
+                                    maxBytes = MAX_CHAT_THUMB_BYTES,
+                                    startQuality = 64
+                                ).orEmpty()
+                            } finally {
+                                frame.recycle()
+                            }
+                        }
+                    }
+                    runCatching { retriever.release() }
+                } else if (isImage) {
+                    runCatching {
+                        val bmp = decodeFileOrUriRobust(context, sourceUri, tempFile, 420)
+                        if (bmp != null) {
+                            try {
+                                thumbDataUri = compressBitmapToDataUri(
+                                    source = bmp,
+                                    maxDim = 360,
+                                    maxBytes = MAX_CHAT_THUMB_BYTES,
+                                    startQuality = 66
+                                ).orEmpty()
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                    }
+                }
+                PreparedCloudinaryUpload(
+                    file = tempFile,
+                    fileName = fileName,
+                    mimeType = safeMime,
+                    sizeBytes = tempFile.length(),
+                    thumbDataUri = thumbDataUri,
+                    durationSec = durationSec
+                )
+            } catch (e: Exception) {
+                runCatching { tempFile.delete() }
+                throw e
+            }
+        }
+    }
+
+    fun resolveFileDisplayName(context: Context, uri: Uri, fallback: String = "ملف مرفق"): String {
+        val queried = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.trim() else null
+            }
+        }.getOrNull()
+        if (!queried.isNullOrBlank()) return queried.take(120)
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.take(120) ?: fallback
+    }
+
+    fun safeExtensionForMimeOrName(mimeType: String, fileName: String): String {
+        val nameExt = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]"), "")
+            .take(8)
+        if (nameExt.isNotBlank() && nameExt.length <= 6) return nameExt
+        return when {
+            mimeType.contains("pdf") -> "pdf"
+            mimeType.contains("plain") -> "txt"
+            mimeType.contains("json") -> "json"
+            mimeType.contains("zip") -> "zip"
+            mimeType.contains("wordprocessingml") -> "docx"
+            mimeType.contains("msword") -> "doc"
+            mimeType.contains("spreadsheetml") -> "xlsx"
+            mimeType.contains("ms-excel") -> "xls"
+            mimeType.contains("webm") -> "webm"
+            mimeType.contains("3gpp") -> "3gp"
+            mimeType.startsWith("video/") -> "mp4"
+            mimeType.contains("png") -> "png"
+            mimeType.contains("webp") -> "webp"
+            mimeType.startsWith("image/") -> "jpg"
+            else -> "bin"
+        }
+    }
+
+    fun normalizeAllowedFileMime(rawMime: String?, fileName: String): String {
+        val lower = rawMime?.lowercase(Locale.US)?.trim().orEmpty()
+        if (lower in allowedFileMimes) return lower
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "txt", "md", "csv", "log" -> "text/plain"
+            "json" -> "application/json"
+            "zip" -> "application/zip"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            "3gp", "3gpp" -> "video/3gpp"
+            else -> "application/octet-stream"
+        }
+    }
+
+    /**
+     * Auto-compresses any picked photo so it always fits safely inside Firestore `media_notes`
+     * with zero Firebase Storage dependency and crisp visual quality.
+     */
+    suspend fun prepareChatImageInline(context: Context, sourceUri: Uri): Result<MediaPrepareOutcome.ReadyInline> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val fileName = resolveFileDisplayName(context, sourceUri, "image.jpg")
+                val full = decodeUriRobust(context, sourceUri, 1280)
+                    ?: error("تعذر قراءة الصورة المختارة — تأكد أنها JPG أو PNG أو WEBP.")
+                try {
+                    val thumbUri = compressBitmapToDataUri(
+                        source = full,
+                        maxDim = 360,
+                        maxBytes = MAX_CHAT_THUMB_BYTES,
+                        startQuality = 68
+                    ).orEmpty()
+                    val fullUri = compressBitmapToDataUri(
+                        source = full,
+                        maxDim = 1200,
+                        maxBytes = MAX_INLINE_IMAGE_BYTES,
+                        startQuality = 82
+                    ) ?: error("تعذر ضغط الصورة — اختر صورة أخرى.")
+                    val b64 = fullUri.substringAfter("base64,", "")
+                    require(b64.length in 10..840_000) { "تعذر ضغط الصورة — اختر صورة أخرى." }
+                    val approxBytes = (b64.length * 3L) / 4L
+                    MediaPrepareOutcome.ReadyInline(
+                        fileName = fileName,
+                        mimeType = "image/jpeg",
+                        mediaBase64 = b64,
+                        thumbDataUri = thumbUri,
+                        sizeBytes = approxBytes,
+                        durationSec = 0
+                    )
+                } finally {
+                    full.recycle()
+                }
+            }
+        }
+
+    /**
+     * Checks picked video size and extracts duration + thumbnail.
+     * - If <= 580 KB: prepares inline Base64 payload for direct in-app Firestore delivery.
+     * - If > 580 KB: returns [MediaPrepareOutcome.TooLarge] so user can send a clean direct download link card.
+     */
+    suspend fun prepareChatVideoInlineOrLarge(context: Context, sourceUri: Uri): Result<MediaPrepareOutcome> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val fileName = resolveFileDisplayName(context, sourceUri, "video.mp4")
+                val detectedMime = context.contentResolver.getType(sourceUri)?.lowercase(Locale.US).orEmpty()
+                val safeMime = when {
+                    detectedMime.contains("webm") -> "video/webm"
+                    detectedMime.contains("3gpp") -> "video/3gpp"
+                    else -> "video/mp4"
+                }
+                val ext = safeExtensionForMimeOrName(safeMime, fileName)
+                val tempFile = copyUriToTempFileResult(context, sourceUri, ext).getOrThrow()
+                try {
+                    verifyTempFileReadable(tempFile)
+                    val size = tempFile.length()
+                    var durationSec = 0
+                    var thumbDataUri = ""
+                    val retriever = MediaMetadataRetriever()
+                    runCatching {
+                        retriever.setDataSource(tempFile.absolutePath)
+                        val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 600)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (frame != null) {
+                            try {
+                                thumbDataUri = compressBitmapToDataUri(
+                                    source = frame,
+                                    maxDim = 360,
+                                    maxBytes = MAX_CHAT_THUMB_BYTES,
+                                    startQuality = 62
+                                ).orEmpty()
+                            } finally {
+                                frame.recycle()
+                            }
+                        }
+                    }
+                    runCatching { retriever.release() }
+
+                    if (size <= INLINE_SAFE_RAW_BYTES) {
+                        val b64 = Base64.encodeToString(tempFile.readBytes(), Base64.NO_WRAP)
+                        if (b64.length <= 845_000) {
+                            return@runCatching MediaPrepareOutcome.ReadyInline(
+                                fileName = fileName,
+                                mimeType = safeMime,
+                                mediaBase64 = b64,
+                                thumbDataUri = thumbDataUri,
+                                sizeBytes = size,
+                                durationSec = durationSec
+                            )
+                        }
+                    }
+                    MediaPrepareOutcome.TooLarge(
+                        LargeMediaInfo(
+                            fileName = fileName,
+                            mimeType = safeMime,
+                            sizeBytes = size,
+                            durationSec = durationSec,
+                            thumbDataUri = thumbDataUri,
+                            isVideo = true
+                        )
+                    )
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+        }
+
+    /**
+     * Checks picked document/file size via SAF.
+     * - If <= 580 KB: encodes inline Base64 for direct Firestore delivery.
+     * - If > 580 KB: returns [MediaPrepareOutcome.TooLarge] to offer a direct download link card.
+     */
+    suspend fun prepareChatFileInlineOrLarge(context: Context, sourceUri: Uri): Result<MediaPrepareOutcome> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val fileName = resolveFileDisplayName(context, sourceUri, "document")
+                val rawMime = context.contentResolver.getType(sourceUri)
+                val safeMime = normalizeAllowedFileMime(rawMime, fileName)
+                val ext = safeExtensionForMimeOrName(safeMime, fileName)
+
+                // Fast size check before copying huge files
+                val reportedSize = runCatching {
+                    context.contentResolver.query(sourceUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+                    } ?: -1L
+                }.getOrDefault(-1L)
+
+                if (reportedSize > INLINE_SAFE_RAW_BYTES) {
+                    return@runCatching MediaPrepareOutcome.TooLarge(
+                        LargeMediaInfo(
+                            fileName = fileName,
+                            mimeType = safeMime,
+                            sizeBytes = reportedSize,
+                            isVideo = false
+                        )
+                    )
+                }
+
+                val tempFile = copyUriToTempFileResult(context, sourceUri, ext).getOrThrow()
+                try {
+                    verifyTempFileReadable(tempFile)
+                    val size = tempFile.length()
+                    if (size <= INLINE_SAFE_RAW_BYTES) {
+                        val b64 = Base64.encodeToString(tempFile.readBytes(), Base64.NO_WRAP)
+                        if (b64.length <= 845_000) {
+                            return@runCatching MediaPrepareOutcome.ReadyInline(
+                                fileName = fileName,
+                                mimeType = safeMime,
+                                mediaBase64 = b64,
+                                thumbDataUri = "",
+                                sizeBytes = size,
+                                durationSec = 0
+                            )
+                        }
+                    }
+                    MediaPrepareOutcome.TooLarge(
+                        LargeMediaInfo(
+                            fileName = fileName,
+                            mimeType = safeMime,
+                            sizeBytes = size,
+                            isVideo = false
+                        )
+                    )
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+        }
+
+    fun openFileWithSystem(context: Context, file: File, mimeType: String) {
+        runCatching {
+            val authority = "${context.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(context, authority, file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "فتح الملف"))
+        }.onFailure {
+            Toast.makeText(context, "لا يوجد تطبيق مناسب لفتح هذا الملف.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     /**
      * Decodes a gallery image (JPG, PNG, WEBP, HEIF) reliably across Android Photo Picker,
@@ -416,10 +828,20 @@ object ConnectMediaHelper {
             }
         }
 
-    fun getCachedMediaFile(context: Context, messageId: String, isVideo: Boolean): File {
+    fun getCachedMediaFile(
+        context: Context,
+        messageId: String,
+        isVideo: Boolean,
+        mimeType: String = "",
+        fileName: String = ""
+    ): File {
         val dir = File(context.cacheDir, "media_cache").apply { mkdirs() }
         val safeId = messageId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
-        val ext = if (isVideo) "mp4" else "jpg"
+        val ext = when {
+            fileName.isNotBlank() || mimeType.isNotBlank() -> safeExtensionForMimeOrName(mimeType, fileName)
+            isVideo -> "mp4"
+            else -> "jpg"
+        }
         return File(dir, "m_${safeId}.$ext")
     }
 
@@ -427,14 +849,21 @@ object ConnectMediaHelper {
         context: Context,
         messageId: String,
         mimeType: String,
-        base64: String
+        base64: String,
+        fileName: String = ""
     ): File = withContext(Dispatchers.IO) {
         val isVideo = mimeType.startsWith("video/")
-        val ext = when {
-            mimeType.contains("webm") -> "webm"
-            mimeType.contains("3gpp") -> "3gpp"
-            isVideo -> "mp4"
-            else -> "jpg"
+        val ext = if (fileName.isNotBlank() || !isVideo && !mimeType.startsWith("image/")) {
+            safeExtensionForMimeOrName(mimeType, fileName)
+        } else {
+            when {
+                mimeType.contains("webm") -> "webm"
+                mimeType.contains("3gpp") -> "3gp"
+                isVideo -> "mp4"
+                mimeType.contains("png") -> "png"
+                mimeType.contains("webp") -> "webp"
+                else -> "jpg"
+            }
         }
         val dir = File(context.cacheDir, "media_cache").apply { mkdirs() }
         val safeId = messageId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)

@@ -230,7 +230,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
              data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 45000 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
-             data.messageType in ['TEXT', 'SYSTEM', 'STICKER', 'VOICE', 'IMAGE', 'VIDEO'] &&
+             data.messageType in ['TEXT', 'SYSTEM', 'STICKER', 'VOICE', 'IMAGE', 'VIDEO', 'FILE'] &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
              data.memberUids[0] is string &&
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
@@ -243,8 +243,8 @@ service cloud.firestore {
              (!('mediaThumbUrl' in data) || (data.mediaThumbUrl is string && data.mediaThumbUrl.size() <= 35000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
              (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 512)) &&
-             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 64)) &&
-             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 60000000)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 128)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 2000000000)) &&
              (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 600)) &&
              (!('hasMediaData' in data) || data.hasMediaData is bool) &&
              (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
@@ -256,9 +256,18 @@ service cloud.firestore {
       return data.roomId == roomId &&
              data.messageId == messageId &&
              data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
-             data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/3gpp', 'video/webm'] &&
+             data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 128 &&
+             data.mimeType in [
+               'image/jpeg', 'image/png', 'image/webp',
+               'video/mp4', 'video/3gpp', 'video/webm',
+               'application/pdf', 'text/plain', 'application/json',
+               'application/zip', 'application/x-zip-compressed',
+               'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+               'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+               'application/octet-stream'
+             ] &&
              data.mediaBase64 is string && data.mediaBase64.size() >= 10 && data.mediaBase64.size() <= 850000 &&
-             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 180 &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 600 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
              data.memberUids[0] is string;
     }
@@ -268,7 +277,7 @@ service cloud.firestore {
              data.messageId == messageId &&
              data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
              data.mimeType in ['audio/mp4', 'audio/m4a', 'audio/aac'] &&
-             data.audioBase64 is string && data.audioBase64.size() >= 10 && data.audioBase64.size() <= 350000 &&
+             data.audioBase64 is string && data.audioBase64.size() >= 10 && data.audioBase64.size() <= 850000 &&
              data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 600 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 100 &&
              data.memberUids[0] is string;

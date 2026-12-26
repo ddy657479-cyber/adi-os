@@ -58,6 +58,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
@@ -141,8 +143,10 @@ fun ConnectChatScreen(
     busy: Boolean,
     mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
     failedMediaUpload: com.example.viewmodel.FailedMediaUpload? = null,
+    largeMediaPrompt: com.example.viewmodel.LargeMediaPrompt? = null,
     onRetryFailedMediaUpload: () -> Unit = {},
     onDismissFailedMediaUpload: () -> Unit = {},
+    onDismissLargeMediaPrompt: () -> Unit = {},
     voiceRecorder: ConnectVoiceRecorder,
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
@@ -156,6 +160,8 @@ fun ConnectChatScreen(
     onSendVoiceClip: (RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
     onSendImage: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
     onSendVideo: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendFile: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendDirectLinkCard: (String, String, Long, String, Boolean, String, Int, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onLoadMediaFile: (ConnectMessage, (File) -> Unit) -> Unit = { _, _ -> },
     onTogglePlayVoice: (ConnectMessage) -> Unit,
     onEditMessage: (String, String, () -> Unit) -> Unit,
@@ -218,6 +224,7 @@ fun ConnectChatScreen(
     var pendingStartCall by remember { mutableStateOf(false) }
     var viewingMediaUrl by remember { mutableStateOf<Pair<ConnectMessage, String>?>(null) }
     var viewingMediaFile by remember { mutableStateOf<Pair<ConnectMessage, File>?>(null) }
+    var showManualLinkDialog by remember { mutableStateOf(false) }
 
     val callMicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -288,6 +295,16 @@ fun ConnectChatScreen(
     ) { uri ->
         if (uri != null) {
             onSendVideo(uri, replyTarget) {
+                replyTarget = null
+            }
+        }
+    }
+
+    val chatFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onSendFile(uri, replyTarget) {
                 replyTarget = null
             }
         }
@@ -675,7 +692,23 @@ fun ConnectChatScreen(
                                             playbackState = voicePlaybackState,
                                             onToggleVoicePlay = { onTogglePlayVoice(msg) },
                                             onOpenMedia = {
-                                                if (msg.mediaUrl.isNotBlank()) {
+                                                val type = ConnectMessageType.fromRaw(msg.messageType)
+                                                if (type == ConnectMessageType.FILE) {
+                                                    if (msg.mediaUrl.startsWith("https://", ignoreCase = true)) {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(msg.mediaUrl))
+                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            )
+                                                        }.onFailure {
+                                                            Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    } else if (msg.hasMediaData) {
+                                                        onLoadMediaFile(msg) { file ->
+                                                            ConnectMediaHelper.openFileWithSystem(context, file, msg.mediaMimeType)
+                                                        }
+                                                    }
+                                                } else if (msg.mediaUrl.startsWith("https://", ignoreCase = true)) {
                                                     viewingMediaUrl = msg to msg.mediaUrl
                                                 } else {
                                                     onLoadMediaFile(msg) { file ->
@@ -740,8 +773,12 @@ fun ConnectChatScreen(
             }
 
             if (failedMediaUpload != null && failedMediaUpload.roomId == room.id) {
-                var showDiagnostics by remember(failedMediaUpload.id) { mutableStateOf(false) }
-                Column(
+                val failureTitle = when (failedMediaUpload.kind) {
+                    com.example.viewmodel.FailedMediaKind.VIDEO -> "تعذر إرسال الفيديو"
+                    com.example.viewmodel.FailedMediaKind.FILE -> "تعذر إرسال الملف"
+                    com.example.viewmodel.FailedMediaKind.IMAGE -> "تعذر إرسال الصورة"
+                }
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -749,103 +786,50 @@ fun ConnectChatScreen(
                         .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f))
                         .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (failedMediaUpload.isVideo) "تعذر رفع الفيديو" else "تعذر رفع الصورة",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = failedMediaUpload.message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TextButton(onClick = onRetryFailedMediaUpload) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "إعادة الرفع",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "إعادة",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        IconButton(onClick = onDismissFailedMediaUpload) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "إغلاق التنبيه",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = failureTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = failedMediaUpload.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-
-                    failedMediaUpload.diagnostics?.let { diag ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
-                                Text(
-                                    text = if (showDiagnostics) "إخفاء التشخيص" else "تفاصيل للمطور",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
-                                )
-                            }
-                            if (showDiagnostics) {
-                                TextButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(diag.toCopyableReport()))
-                                        Toast.makeText(context, "تم نسخ تقرير التشخيص", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = "نسخ التشخيص",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "نسخ",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                            }
-                        }
-
-                        if (showDiagnostics) {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = diag.toCopyableReport(),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily
-                                    ),
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.Black.copy(alpha = 0.28f))
-                                        .padding(10.dp)
-                                )
-                            }
-                        }
+                    TextButton(
+                        onClick = onRetryFailedMediaUpload,
+                        modifier = Modifier.testTag("retry_media_upload_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "إعادة المحاولة",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "إعادة",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismissFailedMediaUpload,
+                        modifier = Modifier.testTag("dismiss_media_error_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "إغلاق التنبيه",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -887,6 +871,12 @@ fun ConnectChatScreen(
                     chatVideoPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                     )
+                },
+                onPickFile = {
+                    chatFilePicker.launch(arrayOf("*/*"))
+                },
+                onSendDirectLink = {
+                    showManualLinkDialog = true
                 },
                 onStartRecording = {
                     val granted = ContextCompat.checkSelfPermission(
@@ -1384,6 +1374,138 @@ fun ConnectChatScreen(
         )
     }
 
+    val activeLargePrompt = largeMediaPrompt?.takeIf { it.roomId == room.id }
+    if (activeLargePrompt != null || showManualLinkDialog) {
+        val info = activeLargePrompt?.info
+        var linkName by remember(info, showManualLinkDialog) {
+            mutableStateOf(info?.fileName.orEmpty())
+        }
+        var linkUrl by remember(info, showManualLinkDialog) {
+            mutableStateOf("")
+        }
+        var sizeMbInput by remember(info, showManualLinkDialog) {
+            val mb = info?.sizeBytes?.takeIf { it > 0L }?.let {
+                String.format(Locale.US, "%.1f", it / (1024.0 * 1024.0))
+            }.orEmpty()
+            mutableStateOf(mb)
+        }
+        var linkIsVideo by remember(info, showManualLinkDialog) {
+            mutableStateOf(info?.isVideo ?: false)
+        }
+        val dismissLinkDialog = {
+            showManualLinkDialog = false
+            onDismissLargeMediaPrompt()
+        }
+        AlertDialog(
+            onDismissRequest = dismissLinkDialog,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    if (info != null) {
+                        if (info.isVideo) "الفيديو كبير للإرسال المباشر" else "الملف كبير للإرسال المباشر"
+                    } else "بطاقة رابط تحميل مباشر"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (info != null) {
+                        val sizeText = ConnectMediaHelper.formatFileSize(info.sizeBytes)
+                        Text(
+                            text = "حجم \"${info.fileName}\" هو $sizeText (أكبر من حد الإرسال المباشر 580 KB). ارفعه على Google Drive أو MediaFire أو رابط مباشر والصق الرابط هنا ليصل كبطاقة منظمة مع الاسم والحجم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "شارك ملفاً أو فيديو كبير الحجم كبطاقة تحميل مباشرة منظمة تحتوي على الاسم والحجم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedTextField(
+                        value = linkName,
+                        onValueChange = { linkName = it.take(120) },
+                        label = { Text("اسم الملف أو الفيديو") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = linkUrl,
+                            onValueChange = { linkUrl = it.take(2048) },
+                            label = { Text("https://...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("direct_link_url_input")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = sizeMbInput,
+                        onValueChange = { raw ->
+                            sizeMbInput = raw.filter { it.isDigit() || it == '.' }.take(8)
+                        },
+                        label = { Text("الحجم بالميجابايت (اختياري)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !linkIsVideo,
+                            onClick = { linkIsVideo = false },
+                            label = { Text("ملف") }
+                        )
+                        FilterChip(
+                            selected = linkIsVideo,
+                            onClick = { linkIsVideo = true },
+                            label = { Text("فيديو") }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmedUrl = linkUrl.trim()
+                        if (!trimmedUrl.startsWith("https://", ignoreCase = true)) {
+                            Toast.makeText(context, "أدخل رابط تحميل يبدأ بـ https://", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val computedBytes = info?.sizeBytes?.takeIf { it > 0L && sizeMbInput.isBlank() }
+                            ?: sizeMbInput.toDoubleOrNull()?.let { (it * 1024.0 * 1024.0).toLong() }
+                            ?: 0L
+                        val finalMime = info?.mimeType?.ifBlank {
+                            if (linkIsVideo) "video/mp4" else "application/octet-stream"
+                        } ?: if (linkIsVideo) "video/mp4" else "application/octet-stream"
+                        onSendDirectLinkCard(
+                            linkName.trim().ifBlank { if (linkIsVideo) "فيديو" else "ملف للتحميل" },
+                            trimmedUrl,
+                            computedBytes,
+                            finalMime,
+                            linkIsVideo,
+                            info?.thumbDataUri.orEmpty(),
+                            info?.durationSec ?: 0,
+                            activeLargePrompt?.replyTo ?: replyTarget
+                        ) {
+                            replyTarget = null
+                            dismissLinkDialog()
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.testTag("send_direct_link_card_button")
+                ) {
+                    Text("إرسال البطاقة")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = dismissLinkDialog) { Text("إلغاء") }
+            }
+        )
+    }
+
     val activeMediaView: Triple<ConnectMessage, Uri, Boolean>? = when {
         viewingMediaUrl != null -> {
             val (m, url) = viewingMediaUrl!!
@@ -1430,7 +1552,18 @@ fun ConnectChatScreen(
                                     start()
                                 }
                                 setOnErrorListener { _, _, _ ->
-                                    Toast.makeText(ctx, "تعذر تشغيل الفيديو — ربما الملف غير متاح", Toast.LENGTH_SHORT).show()
+                                    if (mediaMsg.mediaUrl.startsWith("https://", ignoreCase = true)) {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(mediaMsg.mediaUrl))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }.onFailure {
+                                            Toast.makeText(ctx, "تعذر فتح رابط الفيديو.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        Toast.makeText(ctx, "تعذر تشغيل الفيديو.", Toast.LENGTH_SHORT).show()
+                                    }
                                     dismissViewer()
                                     true
                                 }

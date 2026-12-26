@@ -361,6 +361,12 @@ object AdiStorageService {
             val userMsg = when (e.errorCode) {
                 StorageException.ERROR_BUCKET_NOT_FOUND ->
                     "فشل رفع الوسائط — فعّل Firebase Storage وتأكد من الـ Bucket"
+                StorageException.ERROR_OBJECT_NOT_FOUND ->
+                    if (e.httpResultCode == 404) {
+                        "تخزين Firebase Storage غير مفعّل أو الـ Bucket غير موجود (404) — فعّله من Firebase Console وانشر storage.rules"
+                    } else {
+                        FRIENDLY_UPLOAD_ERROR
+                    }
                 StorageException.ERROR_NOT_AUTHORIZED ->
                     "فشل رفع الوسائط — قواعد الأمان ترفض الرفع (تحقّق من Storage Rules)"
                 StorageException.ERROR_NOT_AUTHENTICATED ->

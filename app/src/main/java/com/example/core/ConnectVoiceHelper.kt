@@ -102,7 +102,7 @@ class ConnectVoiceRecorder(private val context: Context) {
             val bytes = file.readBytes()
             val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
             require(encoded.length <= MAX_BASE64_LEN) {
-                "حجم التسجيل يتجاوز حد الإرسال المباشر وسيتم رفعه عبر التخزين السحابي."
+                "حجم التسجيل كبير جداً للإرسال المباشر — سجّل مقطعاً أقصر."
             }
             encoded
         }
@@ -111,8 +111,8 @@ class ConnectVoiceRecorder(private val context: Context) {
     companion object {
         const val MAX_DURATION_SEC = 600 // 10 minutes
         const val MAX_DURATION_MS = MAX_DURATION_SEC * 1000
-        const val MAX_BASE64_LEN = 340_000
-        const val DIRECT_BASE64_MAX_BYTES = 240_000L // ~240 KB fast inline fallback; larger clips use Firebase Storage
+        const val MAX_BASE64_LEN = 820_000
+        const val DIRECT_BASE64_MAX_BYTES = 580_000L // ~580 KB inline Firestore voice (no Firebase Storage needed)
 
         fun writeBase64ToCache(context: Context, key: String, base64: String): File {
             val safeKey = key.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)

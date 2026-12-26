@@ -640,7 +640,7 @@ class ConnectRepository(
         }
     }
 
-    // --- Send Image / Video Message (atomic message + protected media_notes payload) ---
+    // --- Send Image / Video / Small File Message (atomic message + protected media_notes payload) ---
     suspend fun sendMediaMessage(
         userId: String,
         room: ConnectRoom,
@@ -650,17 +650,27 @@ class ConnectRepository(
         mediaBase64: String,
         thumbDataUri: String,
         durationSec: Int = 0,
+        fileName: String = "",
+        sizeBytes: Long = 0L,
         replyTo: ConnectMessage? = null
     ): Result<Unit> {
         val path = "connect_rooms/${room.id}/media_notes"
         return try {
             val uid = requireUserId(userId)
             require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
-            require(messageType == ConnectMessageType.IMAGE || messageType == ConnectMessageType.VIDEO)
-            val safeDur = durationSec.coerceIn(0, 180)
-            val label = if (messageType == ConnectMessageType.IMAGE) "صورة" else {
-                if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"
+            require(
+                messageType == ConnectMessageType.IMAGE ||
+                    messageType == ConnectMessageType.VIDEO ||
+                    messageType == ConnectMessageType.FILE
+            )
+            val safeDur = durationSec.coerceIn(0, 600)
+            val label = when (messageType) {
+                ConnectMessageType.IMAGE -> "صورة"
+                ConnectMessageType.VIDEO -> if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"
+                ConnectMessageType.FILE -> fileName.trim().take(180).ifBlank { "ملف مرفق" }
+                else -> "مرفق"
             }
+            val safeLastText = if (messageType == ConnectMessageType.FILE) "ملف: $label".take(200) else label
             val roomRef = db.collection("connect_rooms").document(room.id)
             val msgRef = roomRef.collection("messages").document()
             val mediaRef = roomRef.collection("media_notes").document(msgRef.id)
@@ -674,6 +684,8 @@ class ConnectRepository(
                 "messageType" to messageType.name,
                 "memberUids" to room.memberUids,
                 "mediaThumbUrl" to thumbDataUri.take(35_000),
+                "mediaMimeType" to mimeType.take(128),
+                "mediaSizeBytes" to sizeBytes.coerceAtLeast(0L),
                 "mediaDurationSec" to safeDur,
                 "hasMediaData" to true,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -693,7 +705,7 @@ class ConnectRepository(
                     "roomId" to room.id,
                     "messageId" to msgRef.id,
                     "senderId" to uid,
-                    "mimeType" to mimeType,
+                    "mimeType" to mimeType.take(128),
                     "mediaBase64" to mediaBase64,
                     "durationSec" to safeDur,
                     "memberUids" to room.memberUids,
@@ -704,7 +716,167 @@ class ConnectRepository(
             batch.update(
                 roomRef,
                 mapOf(
-                    "lastMessageText" to label,
+                    "lastMessageText" to safeLastText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Send Direct Download Link Card (for large videos & files without Firebase Storage) ---
+    suspend fun sendDirectLinkCardMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        messageType: ConnectMessageType,
+        fileName: String,
+        downloadUrl: String,
+        mimeType: String,
+        sizeBytes: Long,
+        thumbDataUri: String = "",
+        durationSec: Int = 0,
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/messages"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
+            require(messageType == ConnectMessageType.VIDEO || messageType == ConnectMessageType.FILE)
+            val safeUrl = downloadUrl.trim()
+            require(safeUrl.startsWith("https://", ignoreCase = true) && safeUrl.length <= 2048) {
+                "أدخل رابط تحميل يبدأ بـ https://"
+            }
+            val safeName = fileName.trim().take(180).ifBlank {
+                if (messageType == ConnectMessageType.VIDEO) "فيديو" else "ملف للتحميل"
+            }
+            val safeLastText = if (messageType == ConnectMessageType.VIDEO) "فيديو: $safeName".take(200) else "ملف: $safeName".take(200)
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document()
+
+            val msgPayload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to safeName,
+                "messageType" to messageType.name,
+                "memberUids" to room.memberUids,
+                "mediaUrl" to safeUrl,
+                "mediaMimeType" to mimeType.take(128),
+                "mediaSizeBytes" to sizeBytes.coerceIn(0L, 2_000_000_000L),
+                "mediaThumbUrl" to thumbDataUri.take(35_000),
+                "mediaDurationSec" to durationSec.coerceIn(0, 600),
+                "hasMediaData" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                msgPayload["replyToId"] = replyTo.id.take(128)
+                msgPayload["replyToText"] = replyTo.text.take(200)
+                msgPayload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to safeLastText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Send Image / Video / File / Voice Message backed by Cloudinary HTTPS URL (zero media bytes in Firestore) ---
+    suspend fun sendCloudMediaMessage(
+        userId: String,
+        room: ConnectRoom,
+        myProfile: ConnectProfile,
+        messageType: ConnectMessageType,
+        secureUrl: String,
+        publicId: String,
+        fileName: String,
+        mimeType: String,
+        sizeBytes: Long,
+        thumbDataUri: String = "",
+        durationSec: Int = 0,
+        replyTo: ConnectMessage? = null
+    ): Result<Unit> {
+        val path = "connect_rooms/${room.id}/messages"
+        return try {
+            val uid = requireUserId(userId)
+            require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
+            require(secureUrl.startsWith("https://", ignoreCase = true) && secureUrl.length <= 2048) {
+                "تعذر حفظ رابط الوسائط."
+            }
+            val safeDur = durationSec.coerceIn(0, 600)
+            val label = when (messageType) {
+                ConnectMessageType.IMAGE -> "صورة"
+                ConnectMessageType.VIDEO -> if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"
+                ConnectMessageType.VOICE -> "رسالة صوتية (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur.coerceAtLeast(1))})"
+                ConnectMessageType.FILE -> fileName.trim().take(180).ifBlank { "ملف مرفق" }
+                else -> fileName.trim().take(180).ifBlank { "مرفق" }
+            }
+            val safeLastText = when (messageType) {
+                ConnectMessageType.FILE -> "ملف: $label".take(200)
+                else -> label.take(200)
+            }
+            val roomRef = db.collection("connect_rooms").document(room.id)
+            val msgRef = roomRef.collection("messages").document()
+
+            val msgPayload = mutableMapOf<String, Any>(
+                "roomId" to room.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to label,
+                "messageType" to messageType.name,
+                "memberUids" to room.memberUids,
+                "mediaUrl" to secureUrl.take(2048),
+                "storagePath" to if (publicId.isNotBlank()) "cloudinary:${publicId.take(490)}" else "",
+                "mediaMimeType" to mimeType.take(128),
+                "mediaSizeBytes" to sizeBytes.coerceIn(0L, 2_000_000_000L),
+                "mediaThumbUrl" to thumbDataUri.take(35_000),
+                "mediaDurationSec" to safeDur,
+                "hasMediaData" to false,
+                "hasVoiceData" to (messageType == ConnectMessageType.VOICE),
+                "audioDurationSec" to if (messageType == ConnectMessageType.VOICE) safeDur else 0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                msgPayload["replyToId"] = replyTo.id.take(128)
+                msgPayload["replyToText"] = replyTo.text.take(200)
+                msgPayload["replyToSenderName"] = replyTo.senderName.take(60)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to safeLastText,
                     "lastMessageSenderId" to uid,
                     "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
                     "lastMessageAt" to FieldValue.serverTimestamp(),

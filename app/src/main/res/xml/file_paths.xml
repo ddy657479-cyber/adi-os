@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Least-privilege scope: expose only downloaded verified update APKs -->
+    <!-- Least-privilege scope: expose only downloaded verified update APKs and cached chat attachments -->
     <external-files-path
         name="adi_os_updates"
         path="Download/updates/" />
+    <cache-path
+        name="adi_chat_media"
+        path="media_cache/" />
 </paths>

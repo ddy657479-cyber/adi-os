@@ -38,11 +38,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
@@ -529,7 +532,7 @@ internal fun ConnectMessageBubble(
                     .border(if (isHighlighted) 2.dp else 1.dp, bubbleBorder, bubbleShape)
                     .combinedClickable(
                         onClick = {
-                            if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) {
+                            if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
                                 onOpenMedia()
                             }
                         },
@@ -653,6 +656,9 @@ internal fun ConnectMessageBubble(
                         val thumbBmp = remember(msg.mediaThumbUrl) {
                             com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
                         }
+                        val posterModel: Any? = thumbBmp ?: remember(msg.mediaUrl) {
+                            com.example.core.CloudinaryUploader.deriveVideoPosterUrl(msg.mediaUrl).takeIf { it.isNotBlank() }
+                        }
                         val hasPlayableSource = msg.mediaUrl.startsWith("https://", ignoreCase = true) || msg.hasMediaData
                         Box(
                             modifier = Modifier
@@ -663,9 +669,9 @@ internal fun ConnectMessageBubble(
                                 .clickable(enabled = hasPlayableSource, onClick = onOpenMedia),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (thumbBmp != null) {
+                            if (posterModel != null) {
                                 AsyncImage(
-                                    model = thumbBmp,
+                                    model = posterModel,
                                     contentDescription = "فيديو مرسل",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -696,10 +702,9 @@ internal fun ConnectMessageBubble(
                                 }
                             }
                             if (msg.mediaDurationSec > 0 || msg.mediaSizeBytes > 0L) {
-                                val sizeStr = if (msg.mediaSizeBytes > 0L) {
-                                    String.format(java.util.Locale.US, " · %.1fMB", msg.mediaSizeBytes / (1024.0 * 1024.0))
-                                } else ""
+                                val sizeStr = com.example.core.ConnectMediaHelper.formatFileSize(msg.mediaSizeBytes)
                                 val durStr = if (msg.mediaDurationSec > 0) ConnectVoiceRecorder.formatDuration(msg.mediaDurationSec) else "فيديو"
+                                val badgeText = if (sizeStr.isNotBlank()) "$durStr · $sizeStr" else durStr
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
@@ -710,13 +715,93 @@ internal fun ConnectMessageBubble(
                                 ) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
-                                            text = "$durStr$sizeStr",
+                                            text = badgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontFamily = JetBrainsMonoFontFamily),
                                             color = Color.White
                                         )
                                     }
                                 }
                             }
+                        }
+                    }
+                    ConnectMessageType.FILE -> {
+                        val isExternalLink = msg.mediaUrl.startsWith("https://", ignoreCase = true)
+                        val typeLabel = com.example.core.ConnectMediaHelper.fileTypeBadge(msg.text, msg.mediaMimeType)
+                        val sizeText = com.example.core.ConnectMediaHelper.formatFileSize(msg.mediaSizeBytes)
+                        val subtitle = buildString {
+                            append(typeLabel)
+                            if (sizeText.isNotBlank()) {
+                                append(" · ")
+                                append(sizeText)
+                            }
+                        }
+                        val accent = when (typeLabel) {
+                            "PDF" -> Color(0xFFFF6B81)
+                            "ZIP", "RAR", "7Z" -> secondary
+                            "DOC", "DOCX", "TXT" -> Color(0xFF60A5FA)
+                            else -> primary
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(min = 196.dp, max = 236.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .clickable(enabled = isExternalLink || msg.hasMediaData, onClick = onOpenMedia)
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accent.copy(alpha = 0.18f))
+                                    .border(0.8.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = typeLabel.take(4),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = accent,
+                                    maxLines = 1
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = msg.text.ifBlank { "ملف مرفق" },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "فتح أو تحميل الملف",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                     ConnectMessageType.VOICE -> {
@@ -915,6 +1000,8 @@ internal fun ConnectComposerBar(
     onCancelReplyOrEdit: () -> Unit,
     onPickImage: () -> Unit = {},
     onPickVideo: () -> Unit = {},
+    onPickFile: () -> Unit = {},
+    onSendDirectLink: () -> Unit = {},
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onCancelRecording: () -> Unit,
@@ -1212,11 +1299,27 @@ internal fun ConnectComposerBar(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("إرسال فيديو قصير") },
+                                    text = { Text("إرسال فيديو") },
                                     leadingIcon = { Icon(Icons.Default.Videocam, null, tint = secondary) },
                                     onClick = {
                                         showMediaMenu = false
                                         onPickVideo()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("إرسال ملف") },
+                                    leadingIcon = { Icon(Icons.Default.Description, null, tint = primary) },
+                                    onClick = {
+                                        showMediaMenu = false
+                                        onPickFile()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("بطاقة رابط تحميل مباشر") },
+                                    leadingIcon = { Icon(Icons.Default.Link, null, tint = secondary) },
+                                    onClick = {
+                                        showMediaMenu = false
+                                        onSendDirectLink()
                                     }
                                 )
                             }

@@ -353,6 +353,7 @@ private fun AdiAuthenticatedShell(
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
     val connectFailedMediaUpload by connectVm.failedMediaUpload.collectAsStateWithLifecycle()
+    val connectLargeMediaPrompt by connectVm.largeMediaPrompt.collectAsStateWithLifecycle()
     val connectBusy by connectVm.busy.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
@@ -707,8 +708,10 @@ private fun AdiAuthenticatedShell(
                                         voicePlaybackState = connectVoicePlayback,
                                         mediaUploadStatus = connectMediaUploadStatus,
                                         failedMediaUpload = connectFailedMediaUpload,
+                                        largeMediaPrompt = connectLargeMediaPrompt,
                                         onRetryFailedMediaUpload = connectVm::retryFailedMediaUpload,
                                         onDismissFailedMediaUpload = connectVm::dismissFailedMediaUpload,
+                                        onDismissLargeMediaPrompt = connectVm::dismissLargeMediaPrompt,
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,
@@ -746,6 +749,8 @@ private fun AdiAuthenticatedShell(
                                         onSendVoiceClip = connectVm::sendVoiceClip,
                                         onSendImage = connectVm::sendImageMessage,
                                         onSendVideo = connectVm::sendVideoMessage,
+                                        onSendFile = connectVm::sendFileMessage,
+                                        onSendDirectLinkCard = connectVm::sendDirectLinkCard,
                                         onLoadMediaFile = connectVm::loadMediaFile,
                                         onTogglePlayVoice = connectVm::togglePlayVoiceMessage,
                                         onEditMessage = connectVm::editMessage,

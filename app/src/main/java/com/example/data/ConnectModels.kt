@@ -24,7 +24,8 @@ enum class ConnectMessageType {
     STICKER,
     VOICE,
     IMAGE,
-    VIDEO;
+    VIDEO,
+    FILE;
 
     companion object {
         fun fromRaw(raw: String?): ConnectMessageType =
