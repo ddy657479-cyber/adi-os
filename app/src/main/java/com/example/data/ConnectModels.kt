@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class ConnectRoomType(val labelAr: String) {
@@ -286,6 +287,10 @@ data class ConnectMessage(
     val audioDurationSec: Int = 0,
     val hasVoiceData: Boolean = false,
     val mediaThumbUrl: String = "",
+    val mediaUrl: String = "",
+    val storagePath: String = "",
+    val mediaMimeType: String = "",
+    val mediaSizeBytes: Long = 0L,
     val mediaDurationSec: Int = 0,
     val hasMediaData: Boolean = false,
     val deletedForEveryone: Boolean = false,
@@ -408,7 +413,8 @@ data class ConnectCall(
     @DocumentId val id: String = "",
     val roomId: String = "",
     val roomType: String = ConnectRoomType.DIRECT.name,
-    val callType: String = "DIRECT",
+    val callType: String = "audio",
+    val callScope: String = "DIRECT",
     val roomTitle: String = "",
     val callerUid: String = "",
     val callerName: String = "",
@@ -416,12 +422,20 @@ data class ConnectCall(
     val memberUids: List<String> = emptyList(),
     val participantUids: List<String> = emptyList(),
     val status: String = CallStatus.RINGING.name,
-    val isVideo: Boolean = false,
+    @get:PropertyName("isVideo") @set:PropertyName("isVideo") var isVideo: Boolean = false,
     val startedAt: Timestamp? = null,
     val endedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isVideoCall: Boolean
+        get() = callType.equals("video", ignoreCase = true) || isVideo
+
+    val isGroupCall: Boolean
+        get() = callScope.equals("GROUP", ignoreCase = true) ||
+            callType.equals("GROUP", ignoreCase = true) ||
+            !roomType.equals(ConnectRoomType.DIRECT.name, ignoreCase = true)
+}
 
 @Keep
 @IgnoreExtraProperties

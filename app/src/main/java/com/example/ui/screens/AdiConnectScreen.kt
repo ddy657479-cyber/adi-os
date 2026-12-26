@@ -152,6 +152,7 @@ fun AdiConnectScreen(
     viewedProfileState: UiState<ConnectProfile>? = null,
     pendingInviteCode: String?,
     busy: Boolean,
+    mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
     voiceRecorder: ConnectVoiceRecorder,
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
@@ -288,7 +289,7 @@ fun AdiConnectScreen(
         val activeGroupCall = remember(activeCalls, selectedRoom.id, currentUserId) {
             activeCalls.firstOrNull {
                 it.roomId == selectedRoom.id &&
-                    it.callType == "GROUP" &&
+                    it.isGroupCall &&
                     (it.status == "RINGING" || it.status == "ACTIVE") &&
                     currentUserId !in it.participantUids
             }
@@ -302,6 +303,7 @@ fun AdiConnectScreen(
             themeConfig = activeTheme,
             isMuted = selectedRoom.id in mutedRoomIds,
             busy = busy,
+            mediaUploadStatus = mediaUploadStatus,
             voiceRecorder = voiceRecorder,
             voicePlayer = voicePlayer,
             voicePlaybackState = voicePlaybackState,

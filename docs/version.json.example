@@ -1,0 +1,14 @@
+{
+  "app_name": "ADI OS",
+  "latest_version_name": "1.1.0",
+  "latest_version_code": 2,
+  "minimum_supported_version": 1,
+  "force_update": false,
+  "download_url": "https://github.com/YOUR_USERNAME/YOUR_REPO/releases/download/v1.1.0/adi-os-v1.1.0.apk",
+  "changelog": [
+    "تحسين الأداء والاستقرار العام",
+    "إصلاح الأخطاء وتعزيز الأمان",
+    "إضافة نظام التحديثات التلقائي عبر GitHub Releases"
+  ],
+  "sha256": "REPLACE_WITH_REAL_64_CHAR_SHA256_FROM_RELEASE_APK"
+}

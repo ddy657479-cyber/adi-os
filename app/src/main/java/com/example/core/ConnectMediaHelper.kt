@@ -31,14 +31,25 @@ data class PreparedChatMedia(
     val durationSec: Int = 0
 )
 
+data class PreparedUploadMedia(
+    val file: File,
+    val isTempFile: Boolean,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val thumbDataUri: String,
+    val durationSec: Int = 0
+)
+
 object ConnectMediaHelper {
     private const val MAX_AVATAR_BYTES = 30_000
     private const val MAX_BANNER_BYTES = 45_000
     private const val MAX_WALLPAPER_BACKUP_BYTES = 120_000
     private const val MAX_STATUS_IMAGE_BYTES = 120_000
     private const val MAX_CHAT_IMAGE_BYTES = 200_000
-    private const val MAX_CHAT_THUMB_BYTES = 18_000
+    private const val MAX_CHAT_THUMB_BYTES = 26_000
+    private const val MAX_CHAT_IMAGE_HD_PX = 1920
     private const val MAX_CHAT_VIDEO_BYTES = 580_000L
+    private const val MAX_CHAT_VIDEO_UPLOAD_BYTES = 50L * 1024L * 1024L // 50 MB
     private const val MAX_WALLPAPER_PX = 1440
 
     /**
@@ -250,6 +261,101 @@ object ConnectMediaHelper {
                 } finally {
                     runCatching { tempFile.delete() }
                 }
+            }
+        }
+
+    /**
+     * Prepares a high-definition chat image for Firebase Storage upload (no Base64).
+     * Smart-compresses only when dimensions exceed 1920px, preserving crisp text/details at JPEG 88%.
+     */
+    suspend fun prepareChatImageHd(context: Context, sourceUri: Uri): Result<PreparedUploadMedia> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val full = decodeUriRobust(context, sourceUri, MAX_CHAT_IMAGE_HD_PX)
+                    ?: error("تعذر قراءة الصورة المختارة. جرّب صورة بصيغة JPG أو PNG أو WEBP.")
+                try {
+                    val thumbUri = compressBitmapToDataUri(
+                        source = full,
+                        maxDim = 420,
+                        maxBytes = MAX_CHAT_THUMB_BYTES,
+                        startQuality = 72
+                    ).orEmpty()
+                    val dir = File(context.cacheDir, "media_upload").apply { mkdirs() }
+                    val outFile = File(dir, "img_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(outFile).use { out ->
+                        full.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                    PreparedUploadMedia(
+                        file = outFile,
+                        isTempFile = true,
+                        mimeType = "image/jpeg",
+                        sizeBytes = outFile.length(),
+                        thumbDataUri = thumbUri,
+                        durationSec = 0
+                    )
+                } finally {
+                    full.recycle()
+                }
+            }
+        }
+
+    /**
+     * Prepares a chat video (up to 50 MB) for direct Firebase Storage upload (zero Base64 encoding).
+     * Copies to a local cache file so Storage putFile works reliably with Photo Picker / Cloud URIs.
+     */
+    suspend fun prepareChatVideoUpload(context: Context, sourceUri: Uri): Result<PreparedUploadMedia> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                tryPersistReadPermission(context, sourceUri)
+                val tempFile = copyUriToTempFile(context, sourceUri)
+                    ?: error("تعذر قراءة الفيديو المختار.")
+                val size = tempFile.length()
+                if (size <= 0L) {
+                    runCatching { tempFile.delete() }
+                    error("ملف الفيديو فارغ أو غير صالح.")
+                }
+                if (size > MAX_CHAT_VIDEO_UPLOAD_BYTES) {
+                    runCatching { tempFile.delete() }
+                    error("حجم الفيديو يتجاوز الحد المسموح (50 ميجابايت). اختر مقطعاً أصغر.")
+                }
+                val detectedMime = context.contentResolver.getType(sourceUri)?.lowercase().orEmpty()
+                val safeMime = when {
+                    detectedMime.contains("webm") -> "video/webm"
+                    detectedMime.contains("3gpp") -> "video/3gpp"
+                    detectedMime.contains("quicktime") -> "video/quicktime"
+                    else -> "video/mp4"
+                }
+                val retriever = MediaMetadataRetriever()
+                var durationSec = 0
+                var thumbDataUri = ""
+                runCatching {
+                    retriever.setDataSource(tempFile.absolutePath)
+                    val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 600)
+                    val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (frame != null) {
+                        try {
+                            thumbDataUri = compressBitmapToDataUri(
+                                source = frame,
+                                maxDim = 420,
+                                maxBytes = MAX_CHAT_THUMB_BYTES,
+                                startQuality = 68
+                            ).orEmpty()
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                }
+                runCatching { retriever.release() }
+                PreparedUploadMedia(
+                    file = tempFile,
+                    isTempFile = true,
+                    mimeType = safeMime,
+                    sizeBytes = size,
+                    thumbDataUri = thumbDataUri,
+                    durationSec = durationSec
+                )
             }
         }
 

@@ -139,6 +139,7 @@ fun ConnectChatScreen(
     themeConfig: RoomThemeConfig,
     isMuted: Boolean,
     busy: Boolean,
+    mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
     voiceRecorder: ConnectVoiceRecorder,
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
@@ -212,7 +213,8 @@ fun ConnectChatScreen(
     var reactionsDetailMsg by remember { mutableStateOf<ConnectMessage?>(null) }
     var deletingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
     var pendingStartCall by remember { mutableStateOf(false) }
-    var viewingMedia by remember { mutableStateOf<Pair<ConnectMessage, File>?>(null) }
+    var viewingMediaUrl by remember { mutableStateOf<Pair<ConnectMessage, String>?>(null) }
+    var viewingMediaFile by remember { mutableStateOf<Pair<ConnectMessage, File>?>(null) }
 
     val callMicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -659,8 +661,12 @@ fun ConnectChatScreen(
                                             playbackState = voicePlaybackState,
                                             onToggleVoicePlay = { onTogglePlayVoice(msg) },
                                             onOpenMedia = {
-                                                onLoadMediaFile(msg) { file ->
-                                                    viewingMedia = msg to file
+                                                if (msg.mediaUrl.isNotBlank()) {
+                                                    viewingMediaUrl = msg to msg.mediaUrl
+                                                } else {
+                                                    onLoadMediaFile(msg) { file ->
+                                                        viewingMediaFile = msg to file
+                                                    }
                                                 }
                                             },
                                             onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
@@ -691,6 +697,31 @@ fun ConnectChatScreen(
                     ) {
                         Icon(Icons.Default.KeyboardArrowDown, contentDescription = "الانتقال لآخر رسالة")
                     }
+                }
+            }
+
+            if (mediaUploadStatus != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.85f))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = mediaUploadStatus.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { mediaUploadStatus.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
                 }
             }
 
@@ -1227,10 +1258,25 @@ fun ConnectChatScreen(
         )
     }
 
-    viewingMedia?.let { (mediaMsg, file) ->
-        val isVideo = ConnectMessageType.fromRaw(mediaMsg.messageType) == ConnectMessageType.VIDEO
+    val activeMediaView: Triple<ConnectMessage, Uri, Boolean>? = when {
+        viewingMediaUrl != null -> {
+            val (m, url) = viewingMediaUrl!!
+            Triple(m, Uri.parse(url), ConnectMessageType.fromRaw(m.messageType) == ConnectMessageType.VIDEO)
+        }
+        viewingMediaFile != null -> {
+            val (m, file) = viewingMediaFile!!
+            Triple(m, Uri.fromFile(file), ConnectMessageType.fromRaw(m.messageType) == ConnectMessageType.VIDEO)
+        }
+        else -> null
+    }
+
+    activeMediaView?.let { (mediaMsg, mediaUri, isVideo) ->
+        val dismissViewer = {
+            viewingMediaUrl = null
+            viewingMediaFile = null
+        }
         Dialog(
-            onDismissRequest = { viewingMedia = null },
+            onDismissRequest = dismissViewer,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
@@ -1241,7 +1287,7 @@ fun ConnectChatScreen(
             ) {
                 if (isVideo) {
                     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-                    DisposableEffect(file.absolutePath) {
+                    DisposableEffect(mediaUri.toString()) {
                         onDispose {
                             runCatching { videoViewRef?.stopPlayback() }
                         }
@@ -1252,7 +1298,7 @@ fun ConnectChatScreen(
                                 val controller = MediaController(ctx)
                                 controller.setAnchorView(this)
                                 setMediaController(controller)
-                                setVideoURI(Uri.fromFile(file))
+                                setVideoURI(mediaUri)
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = false
                                     start()
@@ -1264,14 +1310,19 @@ fun ConnectChatScreen(
                     )
                 } else {
                     AsyncImage(
-                        model = file,
-                        contentDescription = "عرض الصورة",
+                        model = coil.request.ImageRequest.Builder(context)
+                            .data(mediaUri)
+                            .crossfade(true)
+                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                            .build(),
+                        contentDescription = "عرض الصورة بدقة كاملة",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
                 IconButton(
-                    onClick = { viewingMedia = null },
+                    onClick = dismissViewer,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(16.dp)
@@ -1282,6 +1333,20 @@ fun ConnectChatScreen(
                         imageVector = Icons.Default.Close,
                         contentDescription = "إغلاق",
                         tint = Color.White
+                    )
+                }
+                if (mediaMsg.mediaSizeBytes > 0L) {
+                    val sizeMb = String.format(Locale.US, "%.2f MB", mediaMsg.mediaSizeBytes / (1024.0 * 1024.0))
+                    Text(
+                        text = sizeMb,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(18.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }

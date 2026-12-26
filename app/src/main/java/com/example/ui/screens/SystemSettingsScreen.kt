@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ThemeAccent
 import com.example.data.UserProfile
 import com.example.data.UserSession
@@ -68,6 +71,8 @@ fun SystemSettingsScreen(
     onClearNotifications: () -> Unit,
     onRevokeSession: (String) -> Unit,
     onRevokeOtherSessions: () -> Unit,
+    onCheckUpdates: () -> Unit = {},
+    checkingUpdates: Boolean = false,
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -237,6 +242,52 @@ fun SystemSettingsScreen(
                             .fillMaxWidth()
                             .testTag("settings_connected_devices_button")
                     )
+                }
+            }
+
+            // App Updates Card
+            item {
+                AdiGlassCard(
+                    accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                    contentPadding = 16.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تحديثات التطبيق",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "الإصدار الحالي: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (checkingUpdates) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            TextButton(
+                                onClick = onCheckUpdates,
+                                modifier = Modifier.testTag("settings_check_updates_button")
+                            ) {
+                                Text("فحص الآن")
+                            }
+                        }
+                    }
                 }
             }
 

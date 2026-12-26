@@ -125,12 +125,14 @@ class ConnectCallRepository(
             val callRef = db.collection("connect_calls").document()
             path = callRef.path
             val isGroup = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
-            val callType = if (isGroup) "GROUP" else "DIRECT"
+            val callScope = if (isGroup) "GROUP" else "DIRECT"
+            val callType = if (isVideo) "video" else "audio"
             val safeTitle = room.displayTitleFor(uid).take(80).ifBlank { "مكالمة ADI CONNECT" }
             val payload = mapOf(
                 "roomId" to room.id,
                 "roomType" to room.roomType,
                 "callType" to callType,
+                "callScope" to callScope,
                 "roomTitle" to safeTitle,
                 "callerUid" to uid,
                 "callerName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
@@ -149,6 +151,7 @@ class ConnectCallRepository(
                     roomId = room.id,
                     roomType = room.roomType,
                     callType = callType,
+                    callScope = callScope,
                     roomTitle = safeTitle,
                     callerUid = uid,
                     callerName = myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
@@ -206,7 +209,7 @@ class ConnectCallRepository(
     suspend fun leaveOrEndCall(userId: String, call: ConnectCall): Result<Unit> = try {
         val uid = requireUserId(userId)
         val remaining = call.participantUids.filter { it != uid }
-        val shouldEnd = call.callType == "DIRECT" || remaining.isEmpty()
+        val shouldEnd = !call.isGroupCall || remaining.isEmpty()
         val updates = if (shouldEnd) {
             mapOf(
                 "status" to CallStatus.ENDED.name,

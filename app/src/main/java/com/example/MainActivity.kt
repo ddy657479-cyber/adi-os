@@ -73,7 +73,11 @@ import com.example.data.UiState
 import com.example.data.VaultCategory
 import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
+import com.example.ui.components.UpdateDialog
 import com.example.ui.components.adiDockItems
+import com.example.update.UpdateManager
+import com.example.update.UpdateUiState
+import kotlinx.coroutines.launch
 import com.example.ui.screens.AdiConnectScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ConnectCallOverlay
@@ -160,6 +164,26 @@ private fun AdiOsRoot(
 ) {
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val rootContext = LocalContext.current
+    val updateScope = rememberCoroutineScope()
+    val updateManager = remember(rootContext) { UpdateManager(rootContext) }
+    val updateUiState by updateManager.uiState.collectAsStateWithLifecycle()
+    val checkingUpdates by updateManager.isChecking.collectAsStateWithLifecycle()
+    val rootLifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) {
+        updateManager.checkOnAppLaunch(updateScope)
+    }
+
+    DisposableEffect(rootLifecycleOwner, updateManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updateManager.onAppResumed()
+            }
+        }
+        rootLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { rootLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -169,7 +193,18 @@ private fun AdiOsRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (showSplash) {
+    val isMandatoryUpdateBlocking = when (val s = updateUiState) {
+        is UpdateUiState.Available -> s.isMandatory
+        is UpdateUiState.Downloading -> s.isMandatory
+        is UpdateUiState.Verifying -> s.isMandatory
+        is UpdateUiState.ReadyToInstall -> s.isMandatory
+        is UpdateUiState.PermissionRequired -> s.isMandatory
+        is UpdateUiState.Installing -> s.isMandatory
+        is UpdateUiState.Failed -> s.isMandatory
+        UpdateUiState.Idle, UpdateUiState.Checking -> false
+    }
+
+    if (showSplash && !isMandatoryUpdateBlocking) {
         AdiOsTheme(accent = ThemeAccent.EMERALD) {
             SplashScreen(onFinished = { showSplash = false })
         }
@@ -189,9 +224,27 @@ private fun AdiOsRoot(
                     pendingOpenRoomId = pendingOpenRoomId,
                     pendingInviteCode = pendingInviteCode,
                     onConsumeOpenRoom = onConsumeOpenRoom,
-                    onConsumeInviteCode = onConsumeInviteCode
+                    onConsumeInviteCode = onConsumeInviteCode,
+                    checkingUpdates = checkingUpdates,
+                    onCheckUpdatesManually = { onStatus ->
+                        updateManager.checkManually(updateScope, onStatus)
+                    }
                 )
             }
+        }
+    }
+
+    if (updateUiState !is UpdateUiState.Idle && updateUiState !is UpdateUiState.Checking) {
+        AdiOsTheme(accent = ThemeAccent.EMERALD) {
+            UpdateDialog(
+                state = updateUiState,
+                onUpdateNow = { updateManager.startUpdate(updateScope) },
+                onCancelDownload = updateManager::cancelDownload,
+                onGrantPermission = updateManager::requestInstallPermission,
+                onInstallNow = updateManager::proceedToInstall,
+                onRetry = { updateManager.retry(updateScope) },
+                onDismissOptional = updateManager::dismissOptional
+            )
         }
     }
 }
@@ -205,7 +258,9 @@ private fun AdiAuthenticatedShell(
     pendingOpenRoomId: String?,
     pendingInviteCode: String?,
     onConsumeOpenRoom: () -> Unit,
-    onConsumeInviteCode: () -> Unit
+    onConsumeInviteCode: () -> Unit,
+    checkingUpdates: Boolean,
+    onCheckUpdatesManually: ((String) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -290,6 +345,7 @@ private fun AdiAuthenticatedShell(
     val connectSearchError by connectVm.searchError.collectAsStateWithLifecycle()
     val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
+    val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
     val connectBusy by connectVm.busy.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
@@ -312,6 +368,14 @@ private fun AdiAuthenticatedShell(
 
     var currentModule by remember { mutableStateOf(AdiModule.DASHBOARD) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val runManualUpdateCheck: () -> Unit = {
+        onCheckUpdatesManually { msg ->
+            scope.launch {
+                snackbarHostState.showSnackbar(msg)
+            }
+        }
+    }
 
     LaunchedEffect(profile?.displayName, profile?.codename, photoUrl) {
         val syncedName = profile?.displayName?.takeIf { it.isNotBlank() } ?: displayName
@@ -575,6 +639,8 @@ private fun AdiAuthenticatedShell(
                                         onClearNotifications = { vm.clearAllNotifications(notifications) },
                                         onRevokeSession = vm::revokeSession,
                                         onRevokeOtherSessions = { vm.revokeOtherSessions(sessions) },
+                                        onCheckUpdates = runManualUpdateCheck,
+                                        checkingUpdates = checkingUpdates,
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -604,6 +670,7 @@ private fun AdiAuthenticatedShell(
                                         voiceRecorder = connectVm.voiceRecorder,
                                         voicePlayer = connectVm.voicePlayer,
                                         voicePlaybackState = connectVoicePlayback,
+                                        mediaUploadStatus = connectMediaUploadStatus,
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,

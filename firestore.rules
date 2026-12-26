@@ -241,7 +241,11 @@ service cloud.firestore {
              (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 60)) &&
              (!('hasVoiceData' in data) || data.hasVoiceData is bool) &&
              (!('mediaThumbUrl' in data) || (data.mediaThumbUrl is string && data.mediaThumbUrl.size() <= 35000)) &&
-             (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 180)) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 512)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 64)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 60000000)) &&
+             (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 600)) &&
              (!('hasMediaData' in data) || data.hasMediaData is bool) &&
              (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
              (!('deletedForUids' in data) || (data.deletedForUids is list && data.deletedForUids.size() <= 100)) &&
@@ -786,7 +790,7 @@ service cloud.firestore {
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'mediaThumbUrl', 'mediaDurationSec', 'hasMediaData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'mediaThumbUrl', 'mediaUrl', 'storagePath', 'mediaMimeType', 'mediaSizeBytes', 'mediaDurationSec', 'hasMediaData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
                          hasValidServerCreateTimestamps(incoming()) &&
                          isValidConnectMessage(incoming(), roomId) &&
                          incoming().senderId == request.auth.uid &&
@@ -1036,11 +1040,12 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(callId) &&
                        incoming().keys().hasAll(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomId', 'roomType', 'callType', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'isVideo', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomId', 'roomType', 'callType', 'callScope', 'roomTitle', 'callerUid', 'callerName', 'callerPhotoUrl', 'memberUids', 'participantUids', 'status', 'isVideo', 'startedAt', 'endedAt', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        incoming().roomId is string && incoming().roomId.size() >= 1 && incoming().roomId.size() <= 260 &&
                        incoming().roomType in ['DIRECT', 'GROUP', 'PUBLIC'] &&
-                       incoming().callType in ['DIRECT', 'GROUP'] &&
+                       incoming().callType in ['audio', 'video', 'DIRECT', 'GROUP'] &&
+                       (!('callScope' in incoming()) || incoming().callScope in ['DIRECT', 'GROUP']) &&
                        incoming().roomTitle is string && incoming().roomTitle.size() >= 1 && incoming().roomTitle.size() <= 80 &&
                        incoming().callerUid == request.auth.uid &&
                        incoming().callerName is string && incoming().callerName.size() >= 1 && incoming().callerName.size() <= 60 &&

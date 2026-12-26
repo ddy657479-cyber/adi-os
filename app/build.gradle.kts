@@ -44,6 +44,7 @@ android {
     buildConfigField("String", "TURN_SERVER_URL", quotedEnv("TURN_SERVER_URL"))
     buildConfigField("String", "TURN_USERNAME", quotedEnv("TURN_USERNAME"))
     buildConfigField("String", "TURN_CREDENTIAL", quotedEnv("TURN_CREDENTIAL"))
+    buildConfigField("String", "UPDATE_MANIFEST_URL", quotedEnv("UPDATE_MANIFEST_URL"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -103,6 +104,7 @@ secrets {
   ignoreList.add("TURN_SERVER_URL")
   ignoreList.add("TURN_USERNAME")
   ignoreList.add("TURN_CREDENTIAL")
+  ignoreList.add("UPDATE_MANIFEST_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -137,6 +139,7 @@ dependencies {
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
+  implementation(libs.firebase.storage)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)

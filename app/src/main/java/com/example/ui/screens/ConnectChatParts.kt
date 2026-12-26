@@ -609,18 +609,24 @@ internal fun ConnectMessageBubble(
                         val thumbBmp = remember(msg.mediaThumbUrl) {
                             com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
                         }
+                        val imageModel: Any? = msg.mediaUrl.takeIf { it.isNotBlank() } ?: thumbBmp
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 130.dp, max = 200.dp)
-                                .height(150.dp)
+                                .widthIn(min = 148.dp, max = 216.dp)
+                                .height(168.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.55f))
                                 .clickable(onClick = onOpenMedia),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (thumbBmp != null) {
+                            if (imageModel != null) {
                                 AsyncImage(
-                                    model = thumbBmp,
+                                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                                        .data(imageModel)
+                                        .crossfade(true)
+                                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                        .build(),
                                     contentDescription = "صورة مرسلة",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -636,8 +642,8 @@ internal fun ConnectMessageBubble(
                         }
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 148.dp, max = 205.dp)
-                                .height(136.dp)
+                                .widthIn(min = 156.dp, max = 216.dp)
+                                .height(148.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
                                 .clickable(onClick = onOpenMedia),
@@ -653,26 +659,30 @@ internal fun ConnectMessageBubble(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .border(1.2.dp, primary, CircleShape),
+                                    .background(Color.Black.copy(alpha = 0.68f))
+                                    .border(1.3.dp, primary, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(24.dp))
+                                Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
-                            if (msg.mediaDurationSec > 0) {
+                            if (msg.mediaDurationSec > 0 || msg.mediaSizeBytes > 0L) {
+                                val sizeStr = if (msg.mediaSizeBytes > 0L) {
+                                    String.format(java.util.Locale.US, " · %.1fMB", msg.mediaSizeBytes / (1024.0 * 1024.0))
+                                } else ""
+                                val durStr = if (msg.mediaDurationSec > 0) ConnectVoiceRecorder.formatDuration(msg.mediaDurationSec) else "فيديو"
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
                                         .padding(6.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .background(Color.Black.copy(alpha = 0.74f))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
-                                            text = ConnectVoiceRecorder.formatDuration(msg.mediaDurationSec),
+                                            text = "$durStr$sizeStr",
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontFamily = JetBrainsMonoFontFamily),
                                             color = Color.White
                                         )

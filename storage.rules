@@ -1,0 +1,56 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidImage() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 15 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/(jpeg|jpg|png|webp|heif|heic)');
+    }
+
+    function isValidVideo() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 50 * 1024 * 1024 &&
+             request.resource.contentType.matches('video/(mp4|3gpp|webm|quicktime)');
+    }
+
+    // Chat media: images (<= 15 MB) & videos (<= 50 MB)
+    // Only authenticated users can read/upload; only the uploader (matching metadata.senderId)
+    // or a new upload can write; updates/overwrites are disallowed.
+    match /connect_rooms/{roomId}/images/{fileName} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidImage() &&
+                       request.resource.metadata.senderId == request.auth.uid &&
+                       request.resource.metadata.roomId == roomId;
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.metadata.senderId == request.auth.uid;
+    }
+
+    match /connect_rooms/{roomId}/videos/{fileName} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidVideo() &&
+                       request.resource.metadata.senderId == request.auth.uid &&
+                       request.resource.metadata.roomId == roomId;
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.metadata.senderId == request.auth.uid;
+    }
+
+    // User profile avatars & banners (owner write only)
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isValidImage();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Global safety net: deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -47,6 +47,8 @@ data class ActiveCallUiState(
     val localVideoTrack: VideoTrack? = null,
     val remoteVideoTracks: Map<String, VideoTrack> = emptyMap(),
     val eglBaseContext: EglBase.Context? = null,
+    val isVideoCall: Boolean = false,
+    val cameraError: String? = null,
     val durationSec: Int = 0,
     val connectionLabel: String = "جاري الاتصال..."
 )
@@ -224,10 +226,11 @@ class ConnectCallManager(
         localVideoSource = null
     }
 
-    fun attachToCall(call: ConnectCall, enableCamera: Boolean = call.isVideo, onEnded: () -> Unit) {
+    fun attachToCall(call: ConnectCall, enableCamera: Boolean = call.isVideoCall, onEnded: () -> Unit) {
         cleanupInternal()
         currentCall = call
-        val useVideo = call.isVideo
+        val useVideo = call.isVideoCall
+        var camErr: String? = null
 
         runCatching {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -241,9 +244,12 @@ class ConnectCallManager(
                     runCatching { videoCapturer?.stopCapture() }
                     videoCaptureRunning = false
                 }
+            } else if (useVideo && localVideoTrack == null) {
+                camErr = "تعذر تشغيل الكاميرا على هذا الجهاز."
             }
         }.onFailure { err ->
             Log.e(TAG, "Failed to initialize WebRTC call", err)
+            if (useVideo) camErr = "تحقق من إذن الكاميرا."
         }
 
         _activeCallState.value = ActiveCallUiState(
@@ -255,8 +261,14 @@ class ConnectCallManager(
             localVideoTrack = localVideoTrack,
             remoteVideoTracks = emptyMap(),
             eglBaseContext = if (useVideo) eglBase?.eglBaseContext else null,
+            isVideoCall = useVideo,
+            cameraError = camErr,
             durationSec = 0,
-            connectionLabel = if (call.status == "RINGING") "جاري الرنين..." else "جاري الاتصال..."
+            connectionLabel = if (call.status == "RINGING") {
+                if (useVideo) "جاري الاتصال بالفيديو..." else "جاري الرنين..."
+            } else {
+                if (useVideo) "جاري ربط الفيديو..." else "جاري الاتصال..."
+            }
         )
 
         // Observe live call document updates (participants & status)
@@ -275,11 +287,12 @@ class ConnectCallManager(
                         it.value.iceConnectionState() == PeerConnection.IceConnectionState.CONNECTED ||
                             it.value.iceConnectionState() == PeerConnection.IceConnectionState.COMPLETED
                     }
-                    val okLabel = if (latest.isVideo) "متصل بالصوت والفيديو" else "متصل بالصوت"
-                    _activeCallState.value = (cur ?: ActiveCallUiState(latest)).copy(
+                    val okLabel = if (latest.isVideoCall || cur?.isVideoCall == true) "متصل بالصوت والفيديو" else "متصل بالصوت"
+                    _activeCallState.value = (cur ?: ActiveCallUiState(latest, isVideoCall = latest.isVideoCall)).copy(
                         call = latest,
+                        isVideoCall = cur?.isVideoCall == true || latest.isVideoCall,
                         connectionLabel = when (latest.status) {
-                            "RINGING" -> "جاري الرنين..."
+                            "RINGING" -> if (latest.isVideoCall || cur?.isVideoCall == true) "جاري الاتصال بالفيديو..." else "جاري الرنين..."
                             "ACTIVE" -> if (connected) okLabel else "جاري ربط الاتصال..."
                             else -> "تم إنهاء المكالمة"
                         }
@@ -365,7 +378,8 @@ class ConnectCallManager(
             }
 
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-                val okLabel = if ((currentCall ?: call).isVideo) "متصل بالصوت والفيديو" else "متصل بالصوت"
+                val isVid = (currentCall ?: call).isVideoCall || _activeCallState.value?.isVideoCall == true
+                val okLabel = if (isVid) "متصل بالصوت والفيديو" else "متصل بالصوت"
                 if (state == PeerConnection.IceConnectionState.CONNECTED || state == PeerConnection.IceConnectionState.COMPLETED) {
                     _activeCallState.value = _activeCallState.value?.copy(connectionLabel = okLabel)
                 } else if (state == PeerConnection.IceConnectionState.FAILED) {
@@ -396,7 +410,8 @@ class ConnectCallManager(
 
         val streamIds = listOf("ADI_STREAM_$currentUserId")
         localAudioTrack?.let { track -> pc.addTrack(track, streamIds) }
-        if (call.isVideo) {
+        val isVid = call.isVideoCall || _activeCallState.value?.isVideoCall == true
+        if (isVid) {
             localVideoTrack?.let { vTrack -> pc.addTrack(vTrack, streamIds) }
         }
         peerConnections[remoteUid] = pc
@@ -404,7 +419,7 @@ class ConnectCallManager(
         if (createOfferNow) {
             val constraints = MediaConstraints().apply {
                 mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (call.isVideo) "true" else "false"))
+                mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (isVid) "true" else "false"))
             }
             pc.createOffer(object : SimpleSdpObserver() {
                 override fun onCreateSuccess(desc: SessionDescription?) {
@@ -429,8 +444,9 @@ class ConnectCallManager(
                 pc.setRemoteDescription(object : SimpleSdpObserver() {
                     override fun onSetSuccess() {
                         val constraints = MediaConstraints().apply {
+                            val isVid = active.isVideoCall || _activeCallState.value?.isVideoCall == true
                             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (active.isVideo) "true" else "false"))
+                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (isVid) "true" else "false"))
                         }
                         pc.createAnswer(object : SimpleSdpObserver() {
                             override fun onCreateSuccess(answer: SessionDescription?) {

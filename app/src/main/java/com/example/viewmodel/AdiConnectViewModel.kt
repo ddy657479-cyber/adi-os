@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ActiveCallUiState
 import com.example.core.AdiSoundEngine
+import com.example.core.AdiStorageService
 import com.example.core.ConnectCallManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectMediaHelper
@@ -56,6 +57,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class MediaUploadStatus(
+    val label: String,
+    val progress: Float
+)
 
 class AdiConnectViewModel(
     private val appContext: Context,
@@ -164,6 +170,9 @@ class AdiConnectViewModel(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _mediaUploadStatus = MutableStateFlow<MediaUploadStatus?>(null)
+    val mediaUploadStatus: StateFlow<MediaUploadStatus?> = _mediaUploadStatus.asStateFlow()
 
     private val _feedback = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedback: SharedFlow<String> = _feedback.asSharedFlow()
@@ -873,28 +882,55 @@ class AdiConnectViewModel(
     ) {
         viewModelScope.launch {
             _busy.value = true
-            ConnectMediaHelper.prepareChatImage(appContext, uri)
-                .onSuccess { media ->
-                    connectRepo.sendMediaMessage(
-                        userId = currentUserId,
-                        room = room,
-                        myProfile = _myProfile.value,
-                        messageType = ConnectMessageType.IMAGE,
-                        mimeType = media.mimeType,
-                        mediaBase64 = media.mediaBase64,
-                        thumbDataUri = media.thumbDataUri,
-                        durationSec = 0,
-                        replyTo = replyTo
-                    ).onSuccess {
-                        soundEngine.playSuccess()
-                        onSent()
-                    }.onFailure {
-                        emitFeedback(it.localizedMessage ?: "تعذر إرسال الصورة.")
+            _mediaUploadStatus.value = MediaUploadStatus("جاري تجهيز الصورة بجودة عالية...", 0.05f)
+            ConnectMediaHelper.prepareChatImageHd(appContext, uri)
+                .onSuccess { prepared ->
+                    try {
+                        val messageId = connectRepo.newMessageId(room.id)
+                        _mediaUploadStatus.value = MediaUploadStatus("جاري رفع الصورة...", 0.1f)
+                        AdiStorageService.uploadChatImage(
+                            roomId = room.id,
+                            messageId = messageId,
+                            senderId = currentUserId,
+                            file = prepared.file,
+                            mimeType = prepared.mimeType,
+                            onProgress = { frac ->
+                                _mediaUploadStatus.value = MediaUploadStatus(
+                                    label = "جاري رفع الصورة... ${(frac * 100).toInt()}%",
+                                    progress = frac
+                                )
+                            }
+                        ).onSuccess { uploaded ->
+                            connectRepo.sendStorageMediaMessage(
+                                userId = currentUserId,
+                                room = room,
+                                myProfile = _myProfile.value,
+                                messageId = messageId,
+                                messageType = ConnectMessageType.IMAGE,
+                                downloadUrl = uploaded.downloadUrl,
+                                storagePath = uploaded.storagePath,
+                                mimeType = uploaded.mimeType,
+                                sizeBytes = uploaded.sizeBytes,
+                                thumbDataUri = prepared.thumbDataUri,
+                                durationSec = 0,
+                                replyTo = replyTo
+                            ).onSuccess {
+                                soundEngine.playSuccess()
+                                onSent()
+                            }.onFailure {
+                                emitFeedback(it.localizedMessage ?: "تعذر حفظ رسالة الصورة.")
+                            }
+                        }.onFailure {
+                            emitFeedback(it.localizedMessage ?: "تعذر رفع الصورة.")
+                        }
+                    } finally {
+                        if (prepared.isTempFile) runCatching { prepared.file.delete() }
                     }
                 }
                 .onFailure {
                     emitFeedback(it.localizedMessage ?: "تعذر تجهيز الصورة المختارة.")
                 }
+            _mediaUploadStatus.value = null
             _busy.value = false
         }
     }
@@ -907,28 +943,58 @@ class AdiConnectViewModel(
     ) {
         viewModelScope.launch {
             _busy.value = true
-            ConnectMediaHelper.prepareChatVideo(appContext, uri)
-                .onSuccess { media ->
-                    connectRepo.sendMediaMessage(
-                        userId = currentUserId,
-                        room = room,
-                        myProfile = _myProfile.value,
-                        messageType = ConnectMessageType.VIDEO,
-                        mimeType = media.mimeType,
-                        mediaBase64 = media.mediaBase64,
-                        thumbDataUri = media.thumbDataUri,
-                        durationSec = media.durationSec,
-                        replyTo = replyTo
-                    ).onSuccess {
-                        soundEngine.playSuccess()
-                        onSent()
-                    }.onFailure {
-                        emitFeedback(it.localizedMessage ?: "تعذر إرسال الفيديو.")
+            _mediaUploadStatus.value = MediaUploadStatus("جاري تجهيز الفيديو...", 0.04f)
+            ConnectMediaHelper.prepareChatVideoUpload(appContext, uri)
+                .onSuccess { prepared ->
+                    try {
+                        val messageId = connectRepo.newMessageId(room.id)
+                        val sizeMb = prepared.sizeBytes / (1024.0 * 1024.0)
+                        val sizeLabel = String.format(java.util.Locale.US, "%.1f MB", sizeMb)
+                        _mediaUploadStatus.value = MediaUploadStatus("جاري رفع الفيديو ($sizeLabel)...", 0.06f)
+                        AdiStorageService.uploadChatVideo(
+                            roomId = room.id,
+                            messageId = messageId,
+                            senderId = currentUserId,
+                            videoUri = Uri.fromFile(prepared.file),
+                            sizeBytes = prepared.sizeBytes,
+                            mimeType = prepared.mimeType,
+                            onProgress = { frac ->
+                                _mediaUploadStatus.value = MediaUploadStatus(
+                                    label = "جاري رفع الفيديو ($sizeLabel)... ${(frac * 100).toInt()}%",
+                                    progress = frac
+                                )
+                            }
+                        ).onSuccess { uploaded ->
+                            connectRepo.sendStorageMediaMessage(
+                                userId = currentUserId,
+                                room = room,
+                                myProfile = _myProfile.value,
+                                messageId = messageId,
+                                messageType = ConnectMessageType.VIDEO,
+                                downloadUrl = uploaded.downloadUrl,
+                                storagePath = uploaded.storagePath,
+                                mimeType = uploaded.mimeType,
+                                sizeBytes = uploaded.sizeBytes,
+                                thumbDataUri = prepared.thumbDataUri,
+                                durationSec = prepared.durationSec,
+                                replyTo = replyTo
+                            ).onSuccess {
+                                soundEngine.playSuccess()
+                                onSent()
+                            }.onFailure {
+                                emitFeedback(it.localizedMessage ?: "تعذر حفظ رسالة الفيديو.")
+                            }
+                        }.onFailure {
+                            emitFeedback(it.localizedMessage ?: "تعذر رفع الفيديو.")
+                        }
+                    } finally {
+                        if (prepared.isTempFile) runCatching { prepared.file.delete() }
                     }
                 }
                 .onFailure {
                     emitFeedback(it.localizedMessage ?: "تعذر تجهيز الفيديو المختار.")
                 }
+            _mediaUploadStatus.value = null
             _busy.value = false
         }
     }
@@ -1098,7 +1164,10 @@ class AdiConnectViewModel(
             callRepo.joinOrAnswerCall(currentUserId, call)
                 .onSuccess {
                     soundEngine.playSuccess()
-                    callManager.attachToCall(call.copy(status = CallStatus.ACTIVE.name), enableCamera = call.isVideo) {
+                    callManager.attachToCall(
+                        call.copy(status = CallStatus.ACTIVE.name),
+                        enableCamera = call.isVideoCall
+                    ) {
                         emitFeedback("انتهت المكالمة.")
                     }
                 }

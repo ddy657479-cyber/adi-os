@@ -85,15 +85,25 @@ fun ConnectCallOverlay(
     onEndCall: () -> Unit
 ) {
     if (activeCallState != null) {
-        ActiveCallFullOverlay(
-            state = activeCallState,
-            currentUserId = currentUserId,
-            onToggleMute = onToggleMute,
-            onToggleSpeaker = onToggleSpeaker,
-            onToggleVideo = onToggleVideo,
-            onSwitchCamera = onSwitchCamera,
-            onEndCall = onEndCall
-        )
+        if (activeCallState.isVideoCall || activeCallState.call.isVideoCall) {
+            VideoCallFullOverlay(
+                state = activeCallState,
+                currentUserId = currentUserId,
+                onToggleMute = onToggleMute,
+                onToggleSpeaker = onToggleSpeaker,
+                onToggleVideo = onToggleVideo,
+                onSwitchCamera = onSwitchCamera,
+                onEndCall = onEndCall
+            )
+        } else {
+            AudioCallFullOverlay(
+                state = activeCallState,
+                currentUserId = currentUserId,
+                onToggleMute = onToggleMute,
+                onToggleSpeaker = onToggleSpeaker,
+                onEndCall = onEndCall
+            )
+        }
     } else if (incomingCall != null) {
         IncomingCallFullOverlay(
             call = incomingCall,
@@ -112,8 +122,8 @@ private fun IncomingCallFullOverlay(
     val context = LocalContext.current
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val isGroup = call.callType == "GROUP"
-    val isVideo = call.isVideo
+    val isGroup = call.isGroupCall
+    val isVideo = call.isVideoCall
 
     val multiPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -121,6 +131,13 @@ private fun IncomingCallFullOverlay(
         val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (micGranted) {
+            if (isVideo) {
+                val camGranted = grants[Manifest.permission.CAMERA] == true ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                if (!camGranted) {
+                    Toast.makeText(context, "تم رفض إذن الكاميرا؛ سيتم الرد بدون بث الفيديو.", Toast.LENGTH_SHORT).show()
+                }
+            }
             onAnswer()
         } else {
             Toast.makeText(context, "يرجى السماح بإذن الميكروفون للرد على المكالمة.", Toast.LENGTH_SHORT).show()
@@ -143,7 +160,11 @@ private fun IncomingCallFullOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xF5030709), Color(0xF7071A15), Color(0xF5090412))
+                    colors = if (isVideo) {
+                        listOf(Color(0xF7080412), Color(0xF70D0A22), Color(0xF7041214))
+                    } else {
+                        listOf(Color(0xF5030709), Color(0xF7071A15), Color(0xF5090412))
+                    }
                 )
             )
             .safeDrawingPadding()
@@ -160,7 +181,7 @@ private fun IncomingCallFullOverlay(
                 AdiBadgePill(
                     text = when {
                         isGroup && isVideo -> "مكالمة فيديو جماعية واردة"
-                        isGroup -> "مكالمة جماعية واردة"
+                        isGroup -> "مكالمة صوتية جماعية واردة"
                         isVideo -> "مكالمة فيديو واردة"
                         else -> "مكالمة صوتية واردة"
                     },
@@ -243,26 +264,35 @@ private fun IncomingCallFullOverlay(
                         modifier = Modifier
                             .size(68.dp)
                             .clip(CircleShape)
-                            .background(primary)
+                            .background(if (isVideo) secondary else primary)
                             .testTag("call_answer_button")
                     ) {
                         Icon(
                             imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Call,
-                            contentDescription = "الرد على المكالمة",
+                            contentDescription = if (isVideo) "الرد بمكالمة فيديو" else "الرد على المكالمة",
                             tint = Color.Black,
                             modifier = Modifier.size(30.dp)
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("رد", style = MaterialTheme.typography.labelLarge, color = primary)
+                    Text(
+                        if (isVideo) "رد فيديو" else "رد",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isVideo) secondary else primary
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Dedicated fullscreen Video Call interface.
+ * Shows live local camera preview fullscreen while connecting/ringing, then switches
+ * to remote video fullscreen + local camera PiP once the remote track arrives.
+ */
 @Composable
-private fun ActiveCallFullOverlay(
+private fun VideoCallFullOverlay(
     state: ActiveCallUiState,
     currentUserId: String,
     onToggleMute: () -> Unit,
@@ -274,49 +304,85 @@ private fun ActiveCallFullOverlay(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val call = state.call
-    val isGroup = call.callType == "GROUP"
-    val isVideoCall = call.isVideo
-    val mins = state.durationSec / 60
-    val secs = state.durationSec % 60
-    val timerText = "%02d:%02d".format(mins, secs)
+    val isGroup = call.isGroupCall
+    val timerText = "%02d:%02d".format(state.durationSec / 60, state.durationSec % 60)
 
     val eglCtx = state.eglBaseContext
     val primaryRemoteVideo = state.remoteVideoTracks.values.firstOrNull()
+    val hasRemoteVideo = eglCtx != null && primaryRemoteVideo != null
+    val hasLocalVideo = eglCtx != null && state.videoEnabled && state.localVideoTrack != null
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xF8020507), Color(0xF8061914), Color(0xF80A0614))
-                )
-            )
+            .background(Color(0xFF05070B))
+            .testTag("video_call_screen")
     ) {
-        // Fullscreen remote video surface when available
-        if (isVideoCall && eglCtx != null && primaryRemoteVideo != null) {
-            WebRtcVideoView(
-                videoTrack = primaryRemoteVideo,
-                eglBaseContext = eglCtx,
-                mirror = false,
-                overlay = false,
-                modifier = Modifier.fillMaxSize()
-            )
-            // Subtle readability scrim for header & controls
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.62f),
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.72f)
+        // Background layer: remote video when connected, otherwise live local camera preview fullscreen
+        when {
+            hasRemoteVideo -> {
+                WebRtcVideoView(
+                    key = "remote_${primaryRemoteVideo.id()}",
+                    videoTrack = primaryRemoteVideo,
+                    eglBaseContext = eglCtx,
+                    mirror = false,
+                    overlay = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            hasLocalVideo -> {
+                WebRtcVideoView(
+                    key = "local_full_${state.localVideoTrack.id()}",
+                    videoTrack = state.localVideoTrack,
+                    eglBaseContext = eglCtx,
+                    mirror = state.usingFrontCamera,
+                    overlay = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF0B0718), Color(0xFF081418), Color(0xFF050609))
                             )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlowingConnectAvatar(
+                            displayName = call.roomTitle.ifBlank { call.callerName },
+                            photoUrl = call.callerPhotoUrl,
+                            size = 112.dp,
+                            ringColor = secondary
+                        )
+                        Text(
+                            text = state.cameraError ?: if (!state.videoEnabled) "الكاميرا متوقفة حالياً" else "جاري تشغيل الكاميرا...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Readability gradient scrims
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.68f),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.78f)
                         )
                     )
-            )
-        }
+                )
+        )
 
         Column(
             modifier = Modifier
@@ -326,16 +392,166 @@ private fun ActiveCallFullOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            // Top header bar
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 AdiBadgePill(
-                    text = when {
-                        isGroup && isVideoCall -> "مكالمة فيديو جماعية · ${call.participantUids.size}"
-                        isGroup -> "مكالمة جماعية · ${call.participantUids.size} مشارك"
-                        isVideoCall -> "مكالمة فيديو خاصة"
-                        else -> "مكالمة صوتية خاصة"
-                    },
-                    color = if (isGroup || isVideoCall) secondary else primary
+                    text = if (isGroup) "مكالمة فيديو جماعية · ${call.participantUids.size}" else "مكالمة فيديو",
+                    color = secondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = call.roomTitle.ifBlank { call.callerName },
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (!hasRemoteVideo && hasLocalVideo) "في انتظار رد الطرف الآخر..." else state.connectionLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = primary
+                )
+                Spacer(Modifier.height(4.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = timerText,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 20.sp,
+                            letterSpacing = 2.sp
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+
+            // Bottom video control dock
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CallControlCircle(
+                    icon = if (state.micMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                    label = if (state.micMuted) "إلغاء الكتم" else "كتم",
+                    container = if (state.micMuted) MaterialTheme.colorScheme.error.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.16f),
+                    contentTint = if (state.micMuted) MaterialTheme.colorScheme.error else Color.White,
+                    sizeDp = 50,
+                    testTag = "video_call_mute_button",
+                    onClick = onToggleMute
+                )
+                CallControlCircle(
+                    icon = if (state.videoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                    label = if (state.videoEnabled) "إيقاف" else "تشغيل",
+                    container = if (state.videoEnabled) secondary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.error.copy(alpha = 0.30f),
+                    contentTint = if (state.videoEnabled) secondary else MaterialTheme.colorScheme.error,
+                    sizeDp = 50,
+                    testTag = "video_call_toggle_button",
+                    onClick = onToggleVideo
+                )
+                CallControlCircle(
+                    icon = Icons.Default.CallEnd,
+                    label = if (isGroup) "مغادرة" else "إنهاء",
+                    container = MaterialTheme.colorScheme.error,
+                    contentTint = Color.White,
+                    sizeDp = 58,
+                    testTag = "video_call_end_button",
+                    onClick = onEndCall
+                )
+                CallControlCircle(
+                    icon = Icons.Default.Cameraswitch,
+                    label = "تبديل",
+                    container = Color.White.copy(alpha = if (state.videoEnabled) 0.16f else 0.08f),
+                    contentTint = Color.White.copy(alpha = if (state.videoEnabled) 1f else 0.4f),
+                    sizeDp = 50,
+                    testTag = "video_call_switch_camera_button",
+                    onClick = onSwitchCamera
+                )
+                CallControlCircle(
+                    icon = Icons.Default.VolumeUp,
+                    label = if (state.speakerOn) "مكبّر" else "السماعة",
+                    container = if (state.speakerOn) primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.16f),
+                    contentTint = if (state.speakerOn) primary else Color.White,
+                    sizeDp = 50,
+                    testTag = "video_call_speaker_button",
+                    onClick = onToggleSpeaker
+                )
+            }
+        }
+
+        // Local camera corner PiP ONLY when remote video is already fullscreen
+        if (hasRemoteVideo && hasLocalVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 86.dp, end = 14.dp)
+                    .size(width = 104.dp, height = 144.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.5.dp, primary.copy(alpha = 0.9f), RoundedCornerShape(16.dp))
+                    .background(Color.Black)
+            ) {
+                WebRtcVideoView(
+                    key = "local_pip_${state.localVideoTrack.id()}",
+                    videoTrack = state.localVideoTrack,
+                    eglBaseContext = eglCtx,
+                    mirror = state.usingFrontCamera,
+                    overlay = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Dedicated Audio Call interface (unchanged experience, zero video/camera overhead).
+ */
+@Composable
+private fun AudioCallFullOverlay(
+    state: ActiveCallUiState,
+    currentUserId: String,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onEndCall: () -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val call = state.call
+    val isGroup = call.isGroupCall
+    val timerText = "%02d:%02d".format(state.durationSec / 60, state.durationSec % 60)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xF8020507), Color(0xF8061914), Color(0xF80A0614))
+                )
+            )
+            .testTag("audio_call_screen")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(16.dp))
+                AdiBadgePill(
+                    text = if (isGroup) "مكالمة صوتية جماعية · ${call.participantUids.size} مشارك" else "مكالمة صوتية خاصة",
+                    color = if (isGroup) secondary else primary
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -351,13 +567,13 @@ private fun ActiveCallFullOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     color = primary
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
                         text = timerText,
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 22.sp,
+                            fontSize = 24.sp,
                             letterSpacing = 2.sp
                         ),
                         color = Color.White
@@ -365,77 +581,71 @@ private fun ActiveCallFullOverlay(
                 }
             }
 
-            // Center content (only when no remote video track is rendering fullscreen)
-            if (!isVideoCall || primaryRemoteVideo == null) {
-                if (isGroup) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color.Black.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, secondary.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
-                            .padding(16.dp)
+            if (isGroup) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, secondary.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                        .padding(16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Icon(Icons.Default.Groups, null, tint = secondary)
+                            Text("المشاركون في المكالمة (${call.participantUids.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        }
+                        call.participantUids.chunked(3).forEach { rowUids ->
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Groups, null, tint = secondary)
-                                Text("المشاركون في المكالمة (${call.participantUids.size})", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                            }
-                            call.participantUids.chunked(3).forEach { rowUids ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    rowUids.forEach { uid ->
-                                        val label = when {
-                                            uid == currentUserId -> "أنت"
-                                            uid == call.callerUid -> call.callerName.ifBlank { "المتصل" }
-                                            else -> "عضو ${uid.take(4)}"
-                                        }
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            GlowingConnectAvatar(
-                                                displayName = label,
-                                                photoUrl = if (uid == call.callerUid) call.callerPhotoUrl else "",
-                                                size = 54.dp,
-                                                ringColor = if (uid == currentUserId) primary else secondary
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                rowUids.forEach { uid ->
+                                    val label = when {
+                                        uid == currentUserId -> "أنت"
+                                        uid == call.callerUid -> call.callerName.ifBlank { "المتصل" }
+                                        else -> "عضو ${uid.take(4)}"
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        GlowingConnectAvatar(
+                                            displayName = label,
+                                            photoUrl = if (uid == call.callerUid) call.callerPhotoUrl else "",
+                                            size = 54.dp,
+                                            ringColor = if (uid == currentUserId) primary else secondary
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    GlowingConnectAvatar(
-                        displayName = call.roomTitle.ifBlank { call.callerName },
-                        photoUrl = call.callerPhotoUrl,
-                        size = 112.dp,
-                        ringColor = if (isVideoCall) secondary else primary
-                    )
                 }
             } else {
-                Spacer(Modifier.height(1.dp))
+                GlowingConnectAvatar(
+                    displayName = call.roomTitle.ifBlank { call.callerName },
+                    photoUrl = call.callerPhotoUrl,
+                    size = 112.dp,
+                    ringColor = primary
+                )
             }
 
-            // Bottom call controls bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = 24.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -444,71 +654,27 @@ private fun ActiveCallFullOverlay(
                     label = if (state.micMuted) "إلغاء الكتم" else "كتم",
                     container = if (state.micMuted) MaterialTheme.colorScheme.error.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
                     contentTint = if (state.micMuted) MaterialTheme.colorScheme.error else Color.White,
-                    sizeDp = if (isVideoCall) 50 else 56,
+                    sizeDp = 56,
                     testTag = "call_mute_button",
                     onClick = onToggleMute
                 )
-                if (isVideoCall) {
-                    CallControlCircle(
-                        icon = if (state.videoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        label = if (state.videoEnabled) "إيقاف" else "كاميرا",
-                        container = if (state.videoEnabled) secondary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.error.copy(alpha = 0.28f),
-                        contentTint = if (state.videoEnabled) secondary else MaterialTheme.colorScheme.error,
-                        sizeDp = 50,
-                        testTag = "call_video_toggle_button",
-                        onClick = onToggleVideo
-                    )
-                }
                 CallControlCircle(
                     icon = Icons.Default.CallEnd,
                     label = if (isGroup) "مغادرة" else "إنهاء",
                     container = MaterialTheme.colorScheme.error,
                     contentTint = Color.White,
-                    sizeDp = if (isVideoCall) 58 else 66,
+                    sizeDp = 66,
                     testTag = "call_end_button",
                     onClick = onEndCall
                 )
-                if (isVideoCall && state.videoEnabled) {
-                    CallControlCircle(
-                        icon = Icons.Default.Cameraswitch,
-                        label = "تبديل",
-                        container = Color.White.copy(alpha = 0.14f),
-                        contentTint = Color.White,
-                        sizeDp = 50,
-                        testTag = "call_switch_camera_button",
-                        onClick = onSwitchCamera
-                    )
-                }
                 CallControlCircle(
                     icon = Icons.Default.VolumeUp,
                     label = if (state.speakerOn) "مكبّر" else "السماعة",
                     container = if (state.speakerOn) primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
                     contentTint = if (state.speakerOn) primary else Color.White,
-                    sizeDp = if (isVideoCall) 50 else 56,
+                    sizeDp = 56,
                     testTag = "call_speaker_button",
                     onClick = onToggleSpeaker
-                )
-            }
-        }
-
-        // Local camera Picture-in-Picture preview
-        if (isVideoCall && eglCtx != null && state.videoEnabled && state.localVideoTrack != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .safeDrawingPadding()
-                    .padding(top = 86.dp, end = 14.dp)
-                    .size(width = 96.dp, height = 132.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.5.dp, primary.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
-                    .background(Color.Black)
-            ) {
-                WebRtcVideoView(
-                    videoTrack = state.localVideoTrack,
-                    eglBaseContext = eglCtx,
-                    mirror = state.usingFrontCamera,
-                    overlay = true,
-                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -517,6 +683,7 @@ private fun ActiveCallFullOverlay(
 
 @Composable
 private fun WebRtcVideoView(
+    key: String,
     videoTrack: VideoTrack,
     eglBaseContext: EglBase.Context,
     mirror: Boolean,
@@ -524,7 +691,7 @@ private fun WebRtcVideoView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val renderer = remember(eglBaseContext, overlay) {
+    val renderer = remember(key, eglBaseContext, overlay) {
         SurfaceViewRenderer(context).apply {
             init(eglBaseContext, null)
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
