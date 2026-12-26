@@ -217,8 +217,7 @@ object ConnectMediaHelper {
         withContext(Dispatchers.IO) {
             runCatching {
                 tryPersistReadPermission(context, sourceUri)
-                val tempFile = copyUriToTempFile(context, sourceUri)
-                    ?: error("تعذر قراءة الفيديو المختار.")
+                val tempFile = copyUriToTempFileResult(context, sourceUri, "mp4").getOrThrow()
                 try {
                     if (tempFile.length() > MAX_CHAT_VIDEO_BYTES) {
                         error("الفيديو كبير (الحد الأقصى 580 كيلوبايت للحفاظ على سرعة الشات والبيانات). اختر مقطعاً أقصر أو مضغوطاً.")
@@ -266,59 +265,94 @@ object ConnectMediaHelper {
 
     /**
      * Prepares a high-definition chat image for Firebase Storage upload (no Base64).
-     * Smart-compresses only when dimensions exceed 1920px, preserving crisp text/details at JPEG 88%.
+     * Copies safely via ContentResolver into `cacheDir/media_upload` on Android 13+,
+     * validates readability and size, and smart-compresses only when dimensions exceed 1920px.
      */
     suspend fun prepareChatImageHd(context: Context, sourceUri: Uri): Result<PreparedUploadMedia> =
         withContext(Dispatchers.IO) {
             runCatching {
                 tryPersistReadPermission(context, sourceUri)
-                val full = decodeUriRobust(context, sourceUri, MAX_CHAT_IMAGE_HD_PX)
-                    ?: error("تعذر قراءة الصورة المختارة. جرّب صورة بصيغة JPG أو PNG أو WEBP.")
+                val detectedMime = context.contentResolver.getType(sourceUri)?.lowercase().orEmpty()
+                val sourceExt = when {
+                    detectedMime.contains("png") -> "png"
+                    detectedMime.contains("webp") -> "webp"
+                    detectedMime.contains("heif") || detectedMime.contains("heic") -> "heic"
+                    else -> "jpg"
+                }
+                val copiedSource = copyUriToTempFileResult(context, sourceUri, sourceExt)
+                    .getOrElse { err ->
+                        throw IllegalStateException(
+                            "تعذر نسخ الصورة المختارة إلى الذاكرة المؤقتة (${err.javaClass.simpleName}: ${err.message})",
+                            err
+                        )
+                    }
                 try {
-                    val thumbUri = compressBitmapToDataUri(
-                        source = full,
-                        maxDim = 420,
-                        maxBytes = MAX_CHAT_THUMB_BYTES,
-                        startQuality = 72
-                    ).orEmpty()
-                    val dir = File(context.cacheDir, "media_upload").apply { mkdirs() }
-                    val outFile = File(dir, "img_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(outFile).use { out ->
-                        full.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    val decoded = decodeFileOrUriRobust(context, sourceUri, copiedSource, MAX_CHAT_IMAGE_HD_PX)
+                    if (decoded != null) {
+                        try {
+                            val thumbUri = compressBitmapToDataUri(
+                                source = decoded,
+                                maxDim = 420,
+                                maxBytes = MAX_CHAT_THUMB_BYTES,
+                                startQuality = 72
+                            ).orEmpty()
+                            val dir = File(context.cacheDir, "media_upload").apply { mkdirs() }
+                            val outFile = File(dir, "img_${System.currentTimeMillis()}.jpg")
+                            FileOutputStream(outFile).use { out ->
+                                decoded.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                                out.flush()
+                            }
+                            verifyTempFileReadable(outFile)
+                            runCatching { copiedSource.delete() }
+                            return@runCatching PreparedUploadMedia(
+                                file = outFile,
+                                isTempFile = true,
+                                mimeType = "image/jpeg",
+                                sizeBytes = outFile.length(),
+                                thumbDataUri = thumbUri,
+                                durationSec = 0
+                            )
+                        } finally {
+                            decoded.recycle()
+                        }
+                    }
+
+                    // Fallback: if bitmap decode failed (e.g. exotic HEIC), upload verified original copy directly
+                    val safeMime = when {
+                        detectedMime.contains("png") -> "image/png"
+                        detectedMime.contains("webp") -> "image/webp"
+                        detectedMime.contains("heif") -> "image/heif"
+                        detectedMime.contains("heic") -> "image/heic"
+                        else -> "image/jpeg"
+                    }
+                    verifyTempFileReadable(copiedSource)
+                    if (copiedSource.length() > AdiStorageService.MAX_IMAGE_BYTES) {
+                        error("حجم الصورة يتجاوز الحد المسموح (15 ميجابايت).")
                     }
                     PreparedUploadMedia(
-                        file = outFile,
+                        file = copiedSource,
                         isTempFile = true,
-                        mimeType = "image/jpeg",
-                        sizeBytes = outFile.length(),
-                        thumbDataUri = thumbUri,
+                        mimeType = safeMime,
+                        sizeBytes = copiedSource.length(),
+                        thumbDataUri = "",
                         durationSec = 0
                     )
-                } finally {
-                    full.recycle()
+                } catch (e: Exception) {
+                    if (copiedSource.exists()) runCatching { copiedSource.delete() }
+                    throw e
                 }
             }
         }
 
     /**
-     * Prepares a chat video (up to 50 MB) for direct Firebase Storage upload (zero Base64 encoding).
-     * Copies to a local cache file so Storage putFile works reliably with Photo Picker / Cloud URIs.
+     * Prepares a chat video (up to 50 MB) for direct Firebase Storage upload (zero Base64).
+     * Streams via ContentResolver into `cacheDir/media_upload` using 64 KB chunks to avoid OOM
+     * on Android 13+ Photo Picker / cloud URIs, then verifies size & readability before `putFile`.
      */
     suspend fun prepareChatVideoUpload(context: Context, sourceUri: Uri): Result<PreparedUploadMedia> =
         withContext(Dispatchers.IO) {
             runCatching {
                 tryPersistReadPermission(context, sourceUri)
-                val tempFile = copyUriToTempFile(context, sourceUri)
-                    ?: error("تعذر قراءة الفيديو المختار.")
-                val size = tempFile.length()
-                if (size <= 0L) {
-                    runCatching { tempFile.delete() }
-                    error("ملف الفيديو فارغ أو غير صالح.")
-                }
-                if (size > MAX_CHAT_VIDEO_UPLOAD_BYTES) {
-                    runCatching { tempFile.delete() }
-                    error("حجم الفيديو يتجاوز الحد المسموح (50 ميجابايت). اختر مقطعاً أصغر.")
-                }
                 val detectedMime = context.contentResolver.getType(sourceUri)?.lowercase().orEmpty()
                 val safeMime = when {
                     detectedMime.contains("webm") -> "video/webm"
@@ -326,36 +360,59 @@ object ConnectMediaHelper {
                     detectedMime.contains("quicktime") -> "video/quicktime"
                     else -> "video/mp4"
                 }
-                val retriever = MediaMetadataRetriever()
-                var durationSec = 0
-                var thumbDataUri = ""
-                runCatching {
-                    retriever.setDataSource(tempFile.absolutePath)
-                    val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 600)
-                    val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    if (frame != null) {
-                        try {
-                            thumbDataUri = compressBitmapToDataUri(
-                                source = frame,
-                                maxDim = 420,
-                                maxBytes = MAX_CHAT_THUMB_BYTES,
-                                startQuality = 68
-                            ).orEmpty()
-                        } finally {
-                            frame.recycle()
+                val ext = when (safeMime) {
+                    "video/webm" -> "webm"
+                    "video/3gpp" -> "3gp"
+                    "video/quicktime" -> "mov"
+                    else -> "mp4"
+                }
+                val tempFile = copyUriToTempFileResult(context, sourceUri, ext)
+                    .getOrElse { err ->
+                        throw IllegalStateException(
+                            "تعذر نسخ الفيديو المختار إلى الذاكرة المؤقتة (${err.javaClass.simpleName}: ${err.message})",
+                            err
+                        )
+                    }
+                try {
+                    verifyTempFileReadable(tempFile)
+                    val size = tempFile.length()
+                    if (size > MAX_CHAT_VIDEO_UPLOAD_BYTES) {
+                        error("حجم الفيديو يتجاوز الحد المسموح (50 ميجابايت). اختر مقطعاً أصغر.")
+                    }
+                    val retriever = MediaMetadataRetriever()
+                    var durationSec = 0
+                    var thumbDataUri = ""
+                    runCatching {
+                        retriever.setDataSource(tempFile.absolutePath)
+                        val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        durationSec = ((durMs + 500L) / 1000L).toInt().coerceIn(0, 600)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (frame != null) {
+                            try {
+                                thumbDataUri = compressBitmapToDataUri(
+                                    source = frame,
+                                    maxDim = 420,
+                                    maxBytes = MAX_CHAT_THUMB_BYTES,
+                                    startQuality = 68
+                                ).orEmpty()
+                            } finally {
+                                frame.recycle()
+                            }
                         }
                     }
+                    runCatching { retriever.release() }
+                    PreparedUploadMedia(
+                        file = tempFile,
+                        isTempFile = true,
+                        mimeType = safeMime,
+                        sizeBytes = size,
+                        thumbDataUri = thumbDataUri,
+                        durationSec = durationSec
+                    )
+                } catch (e: Exception) {
+                    runCatching { tempFile.delete() }
+                    throw e
                 }
-                runCatching { retriever.release() }
-                PreparedUploadMedia(
-                    file = tempFile,
-                    isTempFile = true,
-                    mimeType = safeMime,
-                    sizeBytes = size,
-                    thumbDataUri = thumbDataUri,
-                    durationSec = durationSec
-                )
             }
         }
 
@@ -497,22 +554,106 @@ object ConnectMediaHelper {
         }
     }
 
-    private fun copyUriToTempFile(context: Context, uri: Uri): File? = runCatching {
-        val tmp = File(context.cacheDir, "img_tmp_${System.currentTimeMillis()}_${uri.hashCode()}.bin")
-        val input = context.contentResolver.openInputStream(uri)
-            ?: context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                val bytes = java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
-                tmp.writeBytes(bytes)
-                return@runCatching tmp.takeIf { it.length() > 0L }
+    private fun decodeFileOrUriRobust(
+        context: Context,
+        sourceUri: Uri,
+        localFile: File,
+        maxDim: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val fromFile = runCatching {
+                val source = ImageDecoder.createSource(localFile)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val largest = maxOf(w, h)
+                    if (largest > maxDim) {
+                        val ratio = maxDim.toFloat() / largest.toFloat()
+                        decoder.setTargetSize(
+                            (w * ratio).roundToInt().coerceAtLeast(1),
+                            (h * ratio).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (fromFile != null) return scaleDownIfNeeded(fromFile, maxDim)
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(localFile.absolutePath, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                sample *= 2
             }
-            ?: return@runCatching null
-        input.use { src ->
-            FileOutputStream(tmp).use { dst ->
-                src.copyTo(dst)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val raw = BitmapFactory.decodeFile(localFile.absolutePath, opts)
+            if (raw != null) {
+                return scaleDownIfNeeded(applyExifRotation(localFile, raw), maxDim)
             }
         }
-        tmp.takeIf { it.length() > 0L }
-    }.getOrNull()
+        return decodeUriRobust(context, sourceUri, maxDim)
+    }
+
+    private fun verifyTempFileReadable(file: File) {
+        if (!file.exists()) error("الملف المؤقت غير موجود.")
+        if (!file.canRead()) error("لا توجد صلاحية لقراءة الملف المؤقت.")
+        if (file.length() <= 0L) error("الملف المختار فارغ.")
+        val readable = runCatching { file.inputStream().use { it.read() >= 0 } }.getOrDefault(false)
+        if (!readable) error("تعذر قراءة بيانات الملف المؤقت.")
+    }
+
+    private fun copyUriToTempFile(context: Context, uri: Uri): File? =
+        copyUriToTempFileResult(context, uri, "bin").getOrNull()
+
+    /**
+     * Streams content from any Android 13+ Photo Picker / SAF / ContentProvider [Uri]
+     * into `cacheDir/media_upload` using a 64 KB buffer (never `.readBytes()`).
+     */
+    fun copyUriToTempFileResult(
+        context: Context,
+        uri: Uri,
+        extension: String
+    ): Result<File> = runCatching {
+        val safeExt = extension.trim().trimStart('.').lowercase().ifBlank { "bin" }
+        val dir = File(context.cacheDir, "media_upload").apply { mkdirs() }
+        val tmp = File(dir, "u_${System.currentTimeMillis()}_${uri.hashCode().toUInt()}.$safeExt")
+        try {
+            val copiedViaStream = context.contentResolver.openInputStream(uri)?.use { src ->
+                FileOutputStream(tmp).use { dst ->
+                    src.copyTo(dst, bufferSize = 64 * 1024)
+                    dst.flush()
+                }
+                true
+            } ?: false
+
+            if (!copiedViaStream) {
+                val copiedViaPfd = context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    java.io.FileInputStream(pfd.fileDescriptor).use { src ->
+                        FileOutputStream(tmp).use { dst ->
+                            src.copyTo(dst, bufferSize = 64 * 1024)
+                            dst.flush()
+                        }
+                    }
+                    true
+                } ?: false
+                if (!copiedViaPfd) {
+                    error("ContentResolver returned null InputStream and ParcelFileDescriptor for $uri")
+                }
+            }
+
+            verifyTempFileReadable(tmp)
+            tmp
+        } catch (e: Exception) {
+            if (tmp.exists()) runCatching { tmp.delete() }
+            throw e
+        }
+    }
 
     private fun applyExifRotation(file: File, bitmap: Bitmap): Bitmap {
         val orientation = runCatching {

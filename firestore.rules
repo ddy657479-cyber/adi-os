@@ -1124,5 +1124,40 @@ service cloud.firestore {
                          existing().fromUid == request.auth.uid;
       }
     }
+
+    // --- Hidden Admin Role & Remote Update Configuration ---
+    function isAppAdmin() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    function isValidAppUpdateConfig(data) {
+      return data.keys().hasAll(['versionCode', 'versionName', 'message', 'downloadUrl', 'forceUpdate', 'maintenance', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['versionCode', 'versionName', 'message', 'downloadUrl', 'forceUpdate', 'maintenance', 'updatedBy', 'updatedAt']) &&
+             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000 &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.message is string && data.message.size() <= 1000 &&
+             data.downloadUrl is string && data.downloadUrl.size() <= 1000 &&
+             (data.downloadUrl.size() == 0 || data.downloadUrl.matches('^https://.+')) &&
+             data.forceUpdate is bool &&
+             data.maintenance is bool &&
+             data.updatedBy == request.auth.uid &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Admin registry: managed strictly from Firebase Console (no client writes)
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Remote app update & maintenance config: readable by app users, writable strictly by verified admins
+    match /app_config/update {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAppAdmin() && isValidAppUpdateConfig(incoming());
+      allow delete: if false;
+    }
   }
 }

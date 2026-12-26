@@ -24,7 +24,22 @@ service firebase.storage {
              request.resource.contentType.matches('audio/(mp4|m4a|aac|ogg|opus|3gpp|webm|x-m4a)');
     }
 
-    // Chat media: images (<= 15 MB), videos (<= 50 MB), voice notes (<= 15 MB / up to 10 min)
+    function isValidChatMedia() {
+      return isValidImage() || isValidVideo() || isValidAudio();
+    }
+
+    // Canonical path: chat_media/{chatId}/{userId}/{fileName}
+    // Authenticated users can read; only the path owner (request.auth.uid == userId) can upload/delete.
+    match /chat_media/{chatId}/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidChatMedia();
+      allow update: if false;
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Legacy paths preserved for reading/deleting older messages
     match /connect_rooms/{roomId}/images/{fileName} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() &&

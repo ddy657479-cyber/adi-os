@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,6 +76,7 @@ fun SystemSettingsScreen(
     onRevokeOtherSessions: () -> Unit,
     onCheckUpdates: () -> Unit = {},
     checkingUpdates: Boolean = false,
+    onOpenHiddenAdmin: () -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -85,6 +89,8 @@ fun SystemSettingsScreen(
     var confirmClearNotifications by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AdiModuleTopBar(
@@ -270,7 +276,21 @@ fun SystemSettingsScreen(
                             Text(
                                 text = "الإصدار الحالي: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val now = System.currentTimeMillis()
+                                        versionTapCount = if (now - lastVersionTapMs <= 2_500L) versionTapCount + 1 else 1
+                                        lastVersionTapMs = now
+                                        if (versionTapCount >= 10) {
+                                            versionTapCount = 0
+                                            onOpenHiddenAdmin()
+                                        }
+                                    }
+                                    .padding(vertical = 4.dp)
                             )
                         }
                         if (checkingUpdates) {

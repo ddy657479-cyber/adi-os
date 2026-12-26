@@ -75,17 +75,23 @@ import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.UpdateDialog
 import com.example.ui.components.adiDockItems
+import com.example.update.RemoteUpdateConfig
+import com.example.update.RemoteUpdateRepository
 import com.example.update.UpdateManager
 import com.example.update.UpdateUiState
 import kotlinx.coroutines.launch
 import com.example.ui.screens.AdiConnectScreen
+import com.example.ui.screens.AdminAuthGateDialog
+import com.example.ui.screens.AdminUpdatePanelDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ConnectCallOverlay
 import com.example.ui.screens.CreativeLabScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DigitalVaultScreen
+import com.example.ui.screens.MaintenanceScreen
 import com.example.ui.screens.MediaCenterScreen
 import com.example.ui.screens.PersonalSpaceScreen
+import com.example.ui.screens.RemoteUpdateDialog
 import com.example.ui.screens.SecretLabScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SystemSettingsScreen
@@ -370,7 +376,27 @@ private fun AdiAuthenticatedShell(
     var currentModule by remember { mutableStateOf(AdiModule.DASHBOARD) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val remoteUpdateRepo = remember(vm.databaseId) { RemoteUpdateRepository(vm.databaseId) }
+    var remoteUpdateConfig by remember { mutableStateOf<RemoteUpdateConfig?>(null) }
+    var remoteUpdateDismissed by remember { mutableStateOf(false) }
+    var showHiddenAdminAuthGate by remember { mutableStateOf(false) }
+    var showAdminUpdatePanel by remember { mutableStateOf(false) }
+
+    val refreshRemoteConfig: () -> Unit = {
+        scope.launch {
+            val fetched = remoteUpdateRepo.fetchUpdateConfig()
+            if (fetched != null) {
+                remoteUpdateConfig = fetched
+            }
+        }
+    }
+
+    LaunchedEffect(userId) {
+        remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
+    }
+
     val runManualUpdateCheck: () -> Unit = {
+        refreshRemoteConfig()
         onCheckUpdatesManually { msg ->
             scope.launch {
                 snackbarHostState.showSnackbar(msg)
@@ -649,6 +675,7 @@ private fun AdiAuthenticatedShell(
                                         onRevokeOtherSessions = { vm.revokeOtherSessions(sessions) },
                                         onCheckUpdates = runManualUpdateCheck,
                                         checkingUpdates = checkingUpdates,
+                                        onOpenHiddenAdmin = { showHiddenAdminAuthGate = true },
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -765,6 +792,53 @@ private fun AdiAuthenticatedShell(
                         onToggleVideo = connectVm::toggleCallVideo,
                         onSwitchCamera = connectVm::switchCallCamera,
                         onEndCall = connectVm::leaveOrEndCall
+                    )
+                }
+
+                // Firebase Remote Maintenance Overlay (hidden 10-tap escape hatch keeps admin unblocked)
+                val activeRemote = remoteUpdateConfig
+                if (activeRemote?.maintenance == true && !showAdminUpdatePanel && !showHiddenAdminAuthGate) {
+                    MaintenanceScreen(
+                        message = activeRemote.message,
+                        onRetry = refreshRemoteConfig,
+                        onHiddenAdminTrigger = { showHiddenAdminAuthGate = true }
+                    )
+                } else if (activeRemote != null && activeRemote.hasNewerVersion(BuildConfig.VERSION_CODE) &&
+                    (!remoteUpdateDismissed || activeRemote.forceUpdate) &&
+                    !showAdminUpdatePanel && !showHiddenAdminAuthGate
+                ) {
+                    RemoteUpdateDialog(
+                        config = activeRemote,
+                        isPreview = false,
+                        onDismiss = {
+                            if (!activeRemote.forceUpdate) {
+                                remoteUpdateDismissed = true
+                            }
+                        }
+                    )
+                }
+
+                if (showHiddenAdminAuthGate) {
+                    AdminAuthGateDialog(
+                        repository = remoteUpdateRepo,
+                        onAuthenticatedAdmin = {
+                            showHiddenAdminAuthGate = false
+                            showAdminUpdatePanel = true
+                        },
+                        onDismiss = { showHiddenAdminAuthGate = false }
+                    )
+                }
+
+                if (showAdminUpdatePanel) {
+                    AdminUpdatePanelDialog(
+                        repository = remoteUpdateRepo,
+                        initialConfig = remoteUpdateConfig,
+                        onPublished = { updated ->
+                            remoteUpdateConfig = updated
+                            remoteUpdateDismissed = false
+                            showAdminUpdatePanel = false
+                        },
+                        onDismiss = { showAdminUpdatePanel = false }
                     )
                 }
             }
