@@ -1,0 +1,124 @@
+{
+  "project_info": {
+    "project_number": "45015217381",
+    "project_id": "gen-lang-client-0507740306",
+    "storage_bucket": "gen-lang-client-0507740306.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:45015217381:android:eddd2b7450b00ba212d00c",
+        "android_client_info": {
+          "package_name": "com.aistudio.adios.vxkrqm"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "45015217381-7dsvpspt2i2r4k012uk6gd6jd58hu3jt.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "3034ab1958d5c2ea3311ed998fbca0caab936d07"
+          }
+        },
+        {
+          "client_id": "45015217381-9364bg14nt2ja40cfghhh6usn6vnv1ua.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "f9bf7a48f464a16f40a8811fba7cf085d343599a"
+          }
+        },
+        {
+          "client_id": "45015217381-ip4sn44tud2ua3o8990lkg15unmh0j7m.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "a0b533cbd4c904373d7a7355943bd716484c433e"
+          }
+        },
+        {
+          "client_id": "45015217381-kfbc04ei9hotua0lrbk1215ebtsm34us.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "df089fab87923db7395d058446dc05b9f7c2d984"
+          }
+        },
+        {
+          "client_id": "45015217381-kli5oos8rfetvhljjgrpmgrfq4e0r0kp.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "61b53e8df1887d4344e100918fd9959c97a59d2f"
+          }
+        },
+        {
+          "client_id": "45015217381-osng6ef63j05emack0lsc9v2fedtc3pm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "ec7c81205b2b2718e4f8c6f29e4daf6cbfad5eb8"
+          }
+        },
+        {
+          "client_id": "45015217381-i0s4spmprcadvjv2ojr1ug1fseqkse56.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDlz9GzKHaA4TkGFIJDZcKaXJIzOMNcLsw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "45015217381-i0s4spmprcadvjv2ojr1ug1fseqkse56.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:45015217381:android:0b34ea34a4b134bf12d00c",
+        "android_client_info": {
+          "package_name": "com.aistudio.nooralislam.qmrztk"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "45015217381-8fcumr0dukj2inobtu0bh6eant4lv15o.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.nooralislam.qmrztk",
+            "certificate_hash": "1229c65b7dfe79e755114f3a45e7f35ddd49f06b"
+          }
+        },
+        {
+          "client_id": "45015217381-i0s4spmprcadvjv2ojr1ug1fseqkse56.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDlz9GzKHaA4TkGFIJDZcKaXJIzOMNcLsw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "45015217381-i0s4spmprcadvjv2ojr1ug1fseqkse56.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
