@@ -7,9 +7,11 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class ThemeAccent(val labelAr: String, val subtitleAr: String) {
-    EMERALD("الزمرد العميق", "الهوية الافتراضية لنظام ADI OS"),
-    VIOLET("الطيف البنفسجي", "إضاءة ليلية غامضة ومستقبلية"),
-    AURORA("الشفق السياني", "مزيج نقي من الأخضر والتركواز");
+    EMERALD("الثيم الأصلي (الافتراضي)", "ألوان ADI OS الكلاسيكية الافتراضية"),
+    VIOLET("الثيم الداكن (أسود/بنفسجي)", "خلفية #0A0A12 مع بنفسجي وتركواز"),
+    AURORA("الثيم الفاتح (أبيض)", "خلفية #F5F5F5 مع بنفسجي وتركواز");
+
+    val isLight: Boolean get() = this == AURORA
 
     companion object {
         fun fromRaw(raw: String?): ThemeAccent =

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
@@ -125,7 +126,8 @@ fun DashboardScreen(
     onMarkNotificationRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
     onClearNotifications: () -> Unit,
-    onRunHealthPing: () -> Unit
+    onRunHealthPing: () -> Unit,
+    onOpenDrawer: () -> Unit = {}
 ) {
     var now by remember { mutableStateOf(Date()) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
@@ -260,14 +262,14 @@ fun DashboardScreen(
                         }
                     }
                     IconButton(
-                        onClick = { onOpenModule(AdiModule.SYSTEM_SETTINGS) },
+                        onClick = onOpenDrawer,
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
                             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), CircleShape)
-                            .testTag("dashboard_settings_button")
+                            .testTag("dashboard_menu_button")
                     ) {
-                        Icon(Icons.Default.Settings, "إعدادات النظام", tint = MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.Menu, "القائمة الجانبية", tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }

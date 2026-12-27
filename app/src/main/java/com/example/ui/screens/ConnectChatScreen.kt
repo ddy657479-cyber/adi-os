@@ -448,9 +448,19 @@ fun ConnectChatScreen(
         }
     }
 
-    LaunchedEffect(messagesList.lastOrNull()?.id, messagesList.size) {
-        if (messagesList.isNotEmpty() && !showScrollToBottom) {
-            listState.animateScrollToItem(messagesList.size - 1)
+    var didInitialScrollForRoom by remember(room.id) { mutableStateOf(false) }
+    LaunchedEffect(room.id, messagesList.lastOrNull()?.id, messagesList.size) {
+        if (messagesList.isNotEmpty()) {
+            val isMineLast = messagesList.lastOrNull()?.senderId == currentUserId
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearBottom = total == 0 || lastVisible >= total - 5
+            if (!didInitialScrollForRoom) {
+                didInitialScrollForRoom = true
+                listState.scrollToItem(messagesList.size - 1)
+            } else if (nearBottom || isMineLast) {
+                listState.animateScrollToItem(messagesList.size - 1)
+            }
         }
     }
 
@@ -483,7 +493,7 @@ fun ConnectChatScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         ConnectChatWallpaper(themeConfig = themeConfig, modifier = Modifier.fillMaxSize())
 
@@ -1143,11 +1153,13 @@ fun ConnectChatScreen(
                                 editTarget = null
                                 selectedMessageForActions = null
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("message_action_reply")
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("الرد على الرسالة")
+                            Text("رد")
                         }
                     }
                     if (canEdit) {
@@ -1259,16 +1271,23 @@ fun ConnectChatScreen(
                                 deletingMessage = msg
                                 selectedMessageForActions = null
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("message_action_delete")
                         ) {
                             Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("حذف الرسالة", color = MaterialTheme.colorScheme.error)
+                            Text("حذف", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { selectedMessageForActions = null }) { Text("إغلاق") } }
+            confirmButton = {
+                TextButton(
+                    onClick = { selectedMessageForActions = null },
+                    modifier = Modifier.testTag("message_action_cancel")
+                ) { Text("إلغاء") }
+            }
         )
     }
 

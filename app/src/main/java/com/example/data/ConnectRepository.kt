@@ -207,7 +207,7 @@ class ConnectRepository(
         emitAll(
             db.collection("connect_rooms")
                 .whereArrayContains("memberUids", uid)
-                .limit(60)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -223,7 +223,7 @@ class ConnectRepository(
         emitAll(
             db.collection("connect_rooms").document(roomId).collection("messages")
                 .whereArrayContains("memberUids", uid)
-                .limit(120)
+                .limit(500)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(ConnectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

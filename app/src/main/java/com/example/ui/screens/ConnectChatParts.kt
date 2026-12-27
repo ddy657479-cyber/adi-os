@@ -274,7 +274,7 @@ internal fun ConnectChatHeader(
     val ringAccent = if (isGroup || isSelfChat) primary else secondary
 
     Surface(
-        color = Color.Black.copy(alpha = 0.90f),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -616,15 +616,15 @@ internal fun ConnectMessageBubble(
                 val bubbleBackground = if (isMine) {
                     Brush.linearGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                            Color(0xE6071813)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.80f)
                         )
                     )
                 } else {
                     Brush.linearGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
-                            Color(0xE60A0D12)
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
                         )
                     )
                 }
@@ -647,6 +647,8 @@ internal fun ConnectMessageBubble(
                                     onToggleSelect()
                                 } else if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
                                     onOpenMedia()
+                                } else {
+                                    onLongClick()
                                 }
                             },
                             onLongClick = {

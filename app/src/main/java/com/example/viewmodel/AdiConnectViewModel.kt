@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ActiveCallUiState
+import com.example.core.AdiOneSignalManager
 import com.example.core.AdiSoundEngine
 import com.example.core.CloudinaryResourceType
 import com.example.core.CloudinaryUploadException
@@ -143,6 +144,9 @@ class AdiConnectViewModel(
         )
     )
     val myProfile: StateFlow<ConnectProfile> = _myProfile.asStateFlow()
+
+    private val _profileLoaded = MutableStateFlow(false)
+    val profileLoaded: StateFlow<Boolean> = _profileLoaded.asStateFlow()
 
     val roomsState: StateFlow<UiState<List<ConnectRoom>>> =
         connectRepo.observeRooms(currentUserId).asUiState()
@@ -339,8 +343,14 @@ class AdiConnectViewModel(
                 displayName = defaultDisplayName,
                 codename = "ADI-${currentUserId.take(5).uppercase()}",
                 photoUrl = defaultPhotoUrl
-            ).onSuccess { _myProfile.value = it }
-                .onFailure { emitFeedback("تعذر تهيئة ملف الاتصال: ${it.localizedMessage ?: "خطأ"}") }
+            ).onSuccess {
+                _myProfile.value = it
+                _profileLoaded.value = true
+            }
+                .onFailure {
+                    _profileLoaded.value = true
+                    emitFeedback("تعذر تهيئة ملف الاتصال: ${it.localizedMessage ?: "خطأ"}")
+                }
         }
 
         // Observe own connect profile updates
@@ -353,7 +363,10 @@ class AdiConnectViewModel(
                     if (fs == null && error is CancellationException) throw error
                 }
                 .collect { profile ->
-                    if (profile != null) _myProfile.value = profile
+                    if (profile != null) {
+                        _myProfile.value = profile
+                        _profileLoaded.value = true
+                    }
                 }
         }
 
@@ -406,15 +419,16 @@ class AdiConnectViewModel(
                             room.lastMessageSenderId != currentUserId
                         if (fromOther && _selectedRoomId.value != room.id) {
                             _unreadRoomIds.value = _unreadRoomIds.value + room.id
-                            if (prof.notifyMessages &&
-                                localStore.getNotifyMessages() &&
-                                !localStore.isRoomMuted(room.id)
-                            ) {
+                            val isGroupRoom = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
+                            val notifyAllowed = if (isGroupRoom) {
+                                prof.notifyGroups && localStore.getNotifyGroups()
+                            } else {
+                                prof.notifyMessages && localStore.getNotifyMessages()
+                            }
+                            if (notifyAllowed && !localStore.isRoomMuted(room.id)) {
                                 soundEngine.playPulse()
                                 val notifTitle = room.displayTitleFor(currentUserId)
-                                val senderPrefix = if (ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT &&
-                                    room.lastMessageSenderName.isNotBlank()
-                                ) {
+                                val senderPrefix = if (isGroupRoom && room.lastMessageSenderName.isNotBlank()) {
                                     "${room.lastMessageSenderName}: "
                                 } else ""
                                 val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
@@ -432,6 +446,7 @@ class AdiConnectViewModel(
                                 )
                             }
                         } else if (fromOther && _selectedRoomId.value == room.id) {
+                            soundEngine.playPulse()
                             markRoomRead(room.id)
                         }
                     }
@@ -614,16 +629,24 @@ class AdiConnectViewModel(
         bannerUrl: String = _myProfile.value.bannerUrl,
         bannerOffsetY: Double = _myProfile.value.bannerOffsetY,
         bannerZoom: Double = _myProfile.value.bannerZoom,
-        onDone: () -> Unit = {}
+        onDone: () -> Unit = {},
+        onFailure: (String) -> Unit = {}
     ) {
         if (_busy.value) return
+        val normalizedUsername = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        val validationError = ConnectQrHelper.validateUsernameError(normalizedUsername, allowEmpty = false)
+        if (validationError != null) {
+            emitFeedback(validationError)
+            onFailure(validationError)
+            return
+        }
         viewModelScope.launch {
             _busy.value = true
             val result = socialRepo.updateProfileDetails(
                 userId = currentUserId,
                 currentProfile = _myProfile.value,
                 displayName = displayName,
-                rawUsername = rawUsername,
+                rawUsername = normalizedUsername,
                 bio = bio,
                 statusText = statusText,
                 photoUrl = photoUrl,
@@ -653,7 +676,9 @@ class AdiConnectViewModel(
                 emitFeedback("تم حفظ الملف الشخصي بنجاح.")
                 onDone()
             }.onFailure {
-                emitFeedback(it.localizedMessage ?: "تعذر حفظ الملف الشخصي.")
+                val msg = it.localizedMessage ?: "تعذر حفظ الملف الشخصي."
+                emitFeedback(msg)
+                onFailure(msg)
             }
         }
     }
@@ -690,6 +715,12 @@ class AdiConnectViewModel(
     fun updateUsernameOnly(rawUsername: String, onDone: (Boolean) -> Unit = {}) {
         val cur = _myProfile.value
         val candidate = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        val err = ConnectQrHelper.validateUsernameError(candidate, allowEmpty = false)
+        if (err != null) {
+            emitFeedback(err)
+            onDone(false)
+            return
+        }
         if (candidate == ConnectQrHelper.normalizeUsername(cur.username)) {
             onDone(true)
             return
@@ -703,7 +734,8 @@ class AdiConnectViewModel(
             bannerUrl = cur.bannerUrl,
             bannerOffsetY = cur.bannerOffsetY,
             bannerZoom = cur.bannerZoom,
-            onDone = { onDone(true) }
+            onDone = { onDone(true) },
+            onFailure = { onDone(false) }
         )
     }
 
@@ -1037,6 +1069,23 @@ class AdiConnectViewModel(
         }
     }
 
+    private fun notifyRoomRecipientsViaOneSignal(room: ConnectRoom, preview: String) {
+        val recipients = room.memberUids.filter { it.isNotBlank() && it != currentUserId }.distinct()
+        if (recipients.isEmpty()) return
+        val isGroup = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
+        val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
+        val title = if (isGroup && room.title.isNotBlank()) room.title else senderName
+        val body = if (isGroup) "$senderName: $preview" else preview
+        viewModelScope.launch {
+            AdiOneSignalManager.sendMessagePush(
+                recipientUids = recipients,
+                roomId = room.id,
+                title = title,
+                body = body
+            )
+        }
+    }
+
     fun sendMessage(
         room: ConnectRoom,
         text: String,
@@ -1056,7 +1105,10 @@ class AdiConnectViewModel(
                 messageType = ConnectMessageType.TEXT,
                 replyTo = replyTo
             )
-                .onSuccess { onSent() }
+                .onSuccess {
+                    notifyRoomRecipientsViaOneSignal(room, clean.take(160))
+                    onSent()
+                }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال الرسالة.") }
         }
     }
@@ -1076,7 +1128,11 @@ class AdiConnectViewModel(
                 messageType = ConnectMessageType.STICKER,
                 stickerId = sticker.id,
                 replyTo = replyTo
-            ).onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال الملصق.") }
+            )
+                .onSuccess {
+                    notifyRoomRecipientsViaOneSignal(room, "${sticker.emoji} ملصق")
+                }
+                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال الملصق.") }
         }
     }
 
@@ -1136,6 +1192,7 @@ class AdiConnectViewModel(
                         _failedMediaUpload.value = null
                         soundEngine.playSuccess()
                         runCatching { clip.file.delete() }
+                        notifyRoomRecipientsViaOneSignal(room, "🎤 رسالة صوتية")
                         onSent()
                     }.onFailure { err ->
                         Log.w(TAG, "Voice metadata save failed", err)
@@ -1337,6 +1394,12 @@ class AdiConnectViewModel(
                                 _mediaUploadStatus.value = MediaUploadStatus("تم الإرسال 100%", 1f)
                                 _failedMediaUpload.value = null
                                 soundEngine.playSuccess()
+                                val preview = when (messageType) {
+                                    ConnectMessageType.IMAGE -> "📷 صورة"
+                                    ConnectMessageType.VIDEO -> "🎥 فيديو"
+                                    else -> "📎 ${prepared.fileName}"
+                                }
+                                notifyRoomRecipientsViaOneSignal(room, preview)
                                 onSent()
                             }.onFailure { err ->
                                 Log.w(TAG, "Cloud media metadata save failed ($kind)", err)
@@ -1413,6 +1476,8 @@ class AdiConnectViewModel(
             ).onSuccess {
                 _largeMediaPrompt.value = null
                 soundEngine.playSuccess()
+                val preview = if (isVideo) "🎥 $fileName" else "📎 $fileName"
+                notifyRoomRecipientsViaOneSignal(room, preview)
                 onSent()
             }.onFailure { err ->
                 Log.w(TAG, "Direct link card send failed", err)

@@ -137,6 +137,12 @@ class ExampleUnitTest {
         assertNotNull(ConnectQrHelper.validateUsernameError("ab", allowEmpty = false))
         assertNotNull(ConnectQrHelper.validateUsernameError("ali adi", allowEmpty = false))
         assertNotNull(ConnectQrHelper.validateUsernameError("ali_adi!", allowEmpty = false))
+        assertTrue(ConnectQrHelper.isValidUsername("a".repeat(20)))
+        assertFalse(ConnectQrHelper.isValidUsername("a".repeat(21)))
+        assertNotNull(ConnectQrHelper.validateUsernameError("a".repeat(21), allowEmpty = false))
+        assertFalse(ThemeAccent.EMERALD.isLight)
+        assertFalse(ThemeAccent.VIOLET.isLight)
+        assertTrue(ThemeAccent.AURORA.isLight)
 
         val userPayload = ConnectQrHelper.buildUserQrPayload("Ali_ADI", "ADI-9K4M2P")
         assertEquals("adiconnect://user/ali_adi", userPayload)

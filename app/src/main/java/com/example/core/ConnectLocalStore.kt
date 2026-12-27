@@ -140,6 +140,52 @@ class ConnectLocalStore(context: Context) {
         out
     }.getOrDefault(emptyMap())
 
+    fun getSavedThemeAccent(): com.example.data.ThemeAccent {
+        val raw = prefs.getString(KEY_THEME_ACCENT, null)
+        return com.example.data.ThemeAccent.fromRaw(raw)
+    }
+
+    fun setSavedThemeAccent(accent: com.example.data.ThemeAccent) {
+        prefs.edit().putString(KEY_THEME_ACCENT, accent.name).apply()
+    }
+
+    fun isAppLockEnabled(): Boolean =
+        prefs.getBoolean(KEY_APP_LOCK_ENABLED, false) &&
+            !prefs.getString(KEY_APP_LOCK_HASH, null).isNullOrBlank()
+
+    fun setAppLockPin(pin: String) {
+        val clean = pin.filter { it.isDigit() }
+        require(clean.length in 4..8) { "رمز القفل يجب أن يكون من 4 إلى 8 أرقام." }
+        val salt = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        val hash = hashPin(clean, salt)
+        prefs.edit()
+            .putBoolean(KEY_APP_LOCK_ENABLED, true)
+            .putString(KEY_APP_LOCK_SALT, salt)
+            .putString(KEY_APP_LOCK_HASH, hash)
+            .apply()
+    }
+
+    fun verifyAppLockPin(pin: String): Boolean {
+        val salt = prefs.getString(KEY_APP_LOCK_SALT, null).orEmpty()
+        val storedHash = prefs.getString(KEY_APP_LOCK_HASH, null).orEmpty()
+        if (salt.isBlank() || storedHash.isBlank()) return false
+        return hashPin(pin.filter { it.isDigit() }, salt) == storedHash
+    }
+
+    fun disableAppLock() {
+        prefs.edit()
+            .putBoolean(KEY_APP_LOCK_ENABLED, false)
+            .remove(KEY_APP_LOCK_SALT)
+            .remove(KEY_APP_LOCK_HASH)
+            .apply()
+    }
+
+    private fun hashPin(pin: String, salt: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$salt:$pin:ADI_OS_LOCK".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     private companion object {
         const val PREFS_NAME = "adi_connect_local_prefs"
         const val KEY_MUTED_ROOMS = "muted_room_ids"
@@ -149,5 +195,9 @@ class ConnectLocalStore(context: Context) {
         const val KEY_DEVICE_ID = "device_session_id"
         const val KEY_CONTACT_ALIASES = "local_contact_aliases_json"
         const val KEY_VIDEO_POSITIONS = "video_playback_positions_json"
+        const val KEY_THEME_ACCENT = "selected_theme_accent"
+        const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        const val KEY_APP_LOCK_SALT = "app_lock_salt"
+        const val KEY_APP_LOCK_HASH = "app_lock_hash"
     }
 }

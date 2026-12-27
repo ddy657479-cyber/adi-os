@@ -264,6 +264,8 @@ fun AdiConnectScreen(
     var showFriendsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var roomOptionsTarget by remember { mutableStateOf<ConnectRoom?>(null) }
+    var confirmDeleteRoomTarget by remember { mutableStateOf<ConnectRoom?>(null) }
+    var confirmLeaveGroupTarget by remember { mutableStateOf<ConnectRoom?>(null) }
     var aliasDialogTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // uid, realName, currentAlias
     var hasNotifPermission by remember { mutableStateOf(ConnectNotificationHelper.hasNotificationPermission(context)) }
 
@@ -492,7 +494,7 @@ fun AdiConnectScreen(
                             .fillMaxWidth()
                             .height(50.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xD90A1015))
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
                             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -521,7 +523,7 @@ fun AdiConnectScreen(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                                 cursorBrush = SolidColor(primary),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -573,7 +575,7 @@ fun AdiConnectScreen(
                                     .clip(RoundedCornerShape(50.dp))
                                     .background(
                                         if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
-                                        else Color(0xCC0D1318)
+                                        else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
                                     )
                                     .border(
                                         width = 1.dp,
@@ -607,7 +609,7 @@ fun AdiConnectScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0xD90B1416))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
                                     .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
                                     .clickable(onClick = onOpenSavedMessages)
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -640,7 +642,7 @@ fun AdiConnectScreen(
                                         Text(
                                             text = "ملاحظاتي (الرسائل المحفوظة)",
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -683,7 +685,7 @@ fun AdiConnectScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(18.dp))
-                                            .background(Color(0xD90B1116))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
                                             .border(1.dp, primary.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
                                             .clickable { if (joined) onOpenRoom(room.id) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -698,7 +700,7 @@ fun AdiConnectScreen(
                                                 Text(
                                                     text = room.title.ifBlank { "غرفة عامة" },
                                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                    color = Color.White,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -764,7 +766,7 @@ fun AdiConnectScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(18.dp))
-                                            .background(Color(0xD90B1116))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
                                             .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
                                             .combinedClickable(
                                                 onClick = { onOpenRoom(room.id) },
@@ -794,7 +796,7 @@ fun AdiConnectScreen(
                                                         .border(
                                                             width = if (isUnread) 2.dp else 1.2.dp,
                                                             color = if (isUnread || isGroup) ringAccent.copy(alpha = 0.85f)
-                                                            else Color.White.copy(alpha = 0.22f),
+                                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                                                             shape = CircleShape
                                                         )
                                                         .padding(2.dp),
@@ -813,7 +815,7 @@ fun AdiConnectScreen(
                                                             .size(12.dp)
                                                             .clip(CircleShape)
                                                             .background(if (hasLiveCall) Color(0xFF22C55E) else primary)
-                                                            .border(2.dp, Color(0xFF0A1014), CircleShape)
+                                                            .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
                                                     )
                                                 }
                                             }
@@ -834,7 +836,7 @@ fun AdiConnectScreen(
                                                     Text(
                                                         text = title,
                                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                        color = Color.White,
+                                                        color = MaterialTheme.colorScheme.onSurface,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false)
@@ -859,7 +861,7 @@ fun AdiConnectScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = when {
                                                         hasLiveCall -> primary
-                                                        isUnread -> Color.White.copy(alpha = 0.92f)
+                                                        isUnread -> MaterialTheme.colorScheme.onSurface
                                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                                     },
                                                     maxLines = 1,
@@ -1028,8 +1030,14 @@ fun AdiConnectScreen(
         }
     }
 
-    // Long-press Room Options Dialog (Open Profile / Rename Locally / Mute)
+    // Long-press Room Options Dialog:
+    // - Account (DIRECT chat): "حذف" ONLY
+    // - Group / Public: "كتم", "مغادرة", "حذف"
     roomOptionsTarget?.let { targetRoom ->
+        val rType = ConnectRoomType.fromRaw(targetRoom.roomType)
+        val isGroup = rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC
+        val isOwner = targetRoom.isOwner(currentUserId)
+        val isAdmin = targetRoom.isAdmin(currentUserId)
         val peerUid = targetRoom.peerUid(currentUserId)
         val realName = targetRoom.displayTitleFor(currentUserId)
         val currentAlias = peerUid?.let { contactAliases[it].orEmpty() }.orEmpty()
@@ -1037,52 +1045,117 @@ fun AdiConnectScreen(
         AlertDialog(
             onDismissRequest = { roomOptionsTarget = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text(if (currentAlias.isNotBlank()) currentAlias else realName) },
+            title = { Text(if (!isGroup && currentAlias.isNotBlank()) currentAlias else realName) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (peerUid != null) {
+                    if (isGroup) {
                         OutlinedButton(
                             onClick = {
                                 roomOptionsTarget = null
-                                onOpenUserProfile(peerUid)
+                                onToggleMute(targetRoom.id)
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Person, null, Modifier.size(18.dp))
+                            Icon(
+                                if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                null,
+                                Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("فتح الملف الشخصي")
+                            Text(if (isMuted) "تفعيل الإشعارات" else "كتم")
                         }
+                        if (!isOwner) {
+                            OutlinedButton(
+                                onClick = {
+                                    roomOptionsTarget = null
+                                    confirmLeaveGroupTarget = targetRoom
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("مغادرة", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        if (isOwner || isAdmin) {
+                            OutlinedButton(
+                                onClick = {
+                                    roomOptionsTarget = null
+                                    confirmDeleteRoomTarget = targetRoom
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("حذف", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    } else {
+                        // Direct account chat: strictly "حذف" only
                         OutlinedButton(
                             onClick = {
                                 roomOptionsTarget = null
-                                aliasDialogTarget = Triple(peerUid, realName, currentAlias)
+                                confirmDeleteRoomTarget = targetRoom
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("long_press_direct_delete")
                         ) {
-                            Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("تغيير الاسم عندي فقط")
+                            Text("حذف", color = MaterialTheme.colorScheme.error)
                         }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            roomOptionsTarget = null
-                            onToggleMute(targetRoom.id)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
-                            null,
-                            Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isMuted) "تفعيل الإشعارات" else "كتم الإشعارات")
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { roomOptionsTarget = null }) { Text("إغلاق") }
+                TextButton(onClick = { roomOptionsTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    confirmLeaveGroupTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmLeaveGroupTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("مغادرة المجموعة؟") },
+            text = { Text("هل تريد مغادرة «${target.title}»؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmLeaveGroupTarget = null
+                        onLeaveGroup(target)
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) { Text("مغادرة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeaveGroupTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    confirmDeleteRoomTarget?.let { target ->
+        val isGrp = ConnectRoomType.fromRaw(target.roomType) != ConnectRoomType.DIRECT
+        AlertDialog(
+            onDismissRequest = { confirmDeleteRoomTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text(if (isGrp) "حذف المجموعة؟" else "حذف المحادثة؟") },
+            text = {
+                Text(
+                    if (isGrp) "سيتم حذف «${target.title}» نهائياً."
+                    else "سيتم حذف هذه المحادثة مع «${target.displayTitleFor(currentUserId)}»."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteRoomTarget = null
+                        onDeleteRoom(target)
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) { Text("حذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteRoomTarget = null }) { Text("إلغاء") }
             }
         )
     }

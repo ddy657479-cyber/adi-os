@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 object ConnectQrHelper {
-    private val usernameRegex = Regex("^[a-z0-9_]{3,24}$")
+    private val usernameRegex = Regex("^[a-z0-9_]{3,20}$")
 
     /**
      * Strips only leading '@' and surrounding whitespace and lowercases with Locale.ROOT.
@@ -31,7 +31,7 @@ object ConnectQrHelper {
 
     /**
      * Keeps typing responsive in text fields: trims leading '@', rejects newlines/tabs,
-     * lowercases ASCII letters, and caps at 24 characters without swallowing Arabic/symbols
+     * lowercases ASCII letters, and caps at 20 characters without swallowing Arabic/symbols
      * so the user immediately sees why a character isn't allowed.
      */
     fun sanitizeUsernameInput(raw: String): String =
@@ -40,10 +40,10 @@ object ConnectQrHelper {
             .replace("\t", "")
             .trimStart('@')
             .lowercase(Locale.ROOT)
-            .take(24)
+            .take(20)
 
     /**
-     * Best-effort normalized username strictly matching ^[a-z0-9_]{3,24}$ (or empty).
+     * Best-effort normalized username strictly matching ^[a-z0-9_]{3,20}$ (or empty).
      * Never silently strips bad characters inside an otherwise invalid name.
      */
     fun normalizeUsername(raw: String?): String {
@@ -51,22 +51,22 @@ object ConnectQrHelper {
         return if (usernameRegex.matches(candidate)) candidate else ""
     }
 
-    fun validateUsernameError(raw: String?, allowEmpty: Boolean = true): String? {
+    fun validateUsernameError(raw: String?, allowEmpty: Boolean = false): String? {
         val candidate = canonicalizeUsername(raw)
         if (candidate.isEmpty()) {
-            return if (allowEmpty) null else "أدخل اسم مستخدم لا يقل عن 3 أحرف (مثال: ali_adi)."
+            return if (allowEmpty) null else "اسم المستخدم إلزامي (3 إلى 20 حرفاً، مثال: ali_adi)."
         }
         if (candidate.length < 3) {
             return "اسم المستخدم يجب أن يكون 3 أحرف على الأقل."
         }
-        if (candidate.length > 24) {
-            return "اسم المستخدم يجب ألا يتجاوز 24 حرفاً."
+        if (candidate.length > 20) {
+            return "اسم المستخدم يجب ألا يتجاوز 20 حرفاً."
         }
         if (candidate.any { it.isWhitespace() }) {
             return "لا يمكن استخدام مسافات في اسم المستخدم. استخدم (_) بدلاً منها."
         }
         if (!usernameRegex.matches(candidate)) {
-            return "مسموح فقط بالأحرف الإنجليزية (a-z) والأرقام (0-9) والشرطة السفلية (_)."
+            return "مسموح فقط بالأحرف الإنجليزية الصغيرة (a-z) والأرقام (0-9) والشرطة السفلية (_)."
         }
         return null
     }

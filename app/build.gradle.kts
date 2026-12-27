@@ -45,6 +45,8 @@ android {
     buildConfigField("String", "TURN_USERNAME", quotedEnv("TURN_USERNAME"))
     buildConfigField("String", "TURN_CREDENTIAL", quotedEnv("TURN_CREDENTIAL"))
     buildConfigField("String", "UPDATE_MANIFEST_URL", quotedEnv("UPDATE_MANIFEST_URL"))
+    buildConfigField("String", "ONESIGNAL_APP_ID", quotedEnv("ONESIGNAL_APP_ID"))
+    buildConfigField("String", "ONESIGNAL_REST_API_KEY", quotedEnv("ONESIGNAL_REST_API_KEY"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -105,6 +107,8 @@ secrets {
   ignoreList.add("TURN_USERNAME")
   ignoreList.add("TURN_CREDENTIAL")
   ignoreList.add("UPDATE_MANIFEST_URL")
+  ignoreList.add("ONESIGNAL_APP_ID")
+  ignoreList.add("ONESIGNAL_REST_API_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -140,7 +144,8 @@ dependencies {
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.storage)
-  implementation(libs.firebase.messaging)
+  // implementation(libs.firebase.messaging) // Replaced by OneSignal SDK
+  implementation(libs.onesignal)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)

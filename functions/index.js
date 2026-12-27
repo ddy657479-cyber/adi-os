@@ -81,6 +81,45 @@ async function sendDataMulticast(tokenEntries, dataPayload, ttlMs) {
   }
 }
 
+async function sendMessageMulticast(tokenEntries, title, body, dataPayload, ttlMs) {
+  if (!tokenEntries.length) return;
+  const stringData = Object.fromEntries(
+    Object.entries(dataPayload).map(([k, v]) => [k, String(v ?? "")])
+  );
+
+  for (let i = 0; i < tokenEntries.length; i += 500) {
+    const chunk = tokenEntries.slice(i, i + 500);
+    const response = await messaging.sendEachForMulticast({
+      tokens: chunk.map((item) => item.token),
+      notification: {
+        title: String(title || "رسالة جديدة").slice(0, 60),
+        body: String(body || "لديك رسالة جديدة").slice(0, 160),
+      },
+      data: stringData,
+      android: {
+        priority: "high",
+        ttl: ttlMs,
+        notification: {
+          channelId: "adi_connect_messages",
+          sound: "default",
+          defaultVibrateTimings: true,
+          tag: String(stringData.roomId || "message"),
+        },
+      },
+    });
+
+    const staleDeletes = [];
+    response.responses.forEach((res, idx) => {
+      if (!res.success && res.error && INVALID_TOKEN_CODES.has(res.error.code)) {
+        staleDeletes.push(chunk[idx].ref.delete().catch(() => null));
+      }
+    });
+    if (staleDeletes.length) {
+      await Promise.all(staleDeletes);
+    }
+  }
+}
+
 exports.onNewConnectMessage = onDocumentCreated(
   {
     document: "connect_rooms/{roomId}/messages/{messageId}",
@@ -140,11 +179,14 @@ exports.onNewConnectMessage = onDocumentCreated(
 
     if (!targetTokenEntries.length) return;
 
-    await sendDataMulticast(
+    await sendMessageMulticast(
       targetTokenEntries,
+      title,
+      body,
       {
         type: "MESSAGE",
         roomId,
+        extra_open_connect_room_id: roomId,
         messageId: event.params.messageId,
         senderId,
         title: title.slice(0, 60),

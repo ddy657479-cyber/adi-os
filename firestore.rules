@@ -597,6 +597,33 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(tokenId);
       }
+
+      // 12. ONESIGNAL PUSH SUBSCRIPTION (PLAYER) IDS (Strictly owner-only)
+      match /onesignal_id/{subId} {
+        allow get: if isOwner(userId) && isValidId(subId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(subId) &&
+                         incoming().keys().hasAll(['userId', 'playerId', 'platform', 'deviceModel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'playerId', 'platform', 'deviceModel', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         incoming().userId == userId &&
+                         incoming().playerId is string && incoming().playerId.size() >= 6 && incoming().playerId.size() <= 256 &&
+                         incoming().platform == 'ANDROID' &&
+                         incoming().deviceModel is string && incoming().deviceModel.size() >= 1 && incoming().deviceModel.size() <= 80;
+
+        allow update: if isOwner(userId) &&
+                         isValidId(subId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().playerId is string && incoming().playerId.size() >= 6 && incoming().playerId.size() <= 256 &&
+                         incoming().platform == 'ANDROID' &&
+                         incoming().deviceModel is string && incoming().deviceModel.size() >= 1 && incoming().deviceModel.size() <= 80 &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['playerId', 'platform', 'deviceModel', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(subId);
+      }
     }
 
     // =========================================================================

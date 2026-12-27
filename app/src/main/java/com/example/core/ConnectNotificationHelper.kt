@@ -56,6 +56,11 @@ object ConnectNotificationHelper {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val notifAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
             val messagesChannel = NotificationChannel(
                 CHANNEL_ID,
                 "رسائل ADI CONNECT",
@@ -63,6 +68,7 @@ object ConnectNotificationHelper {
             ).apply {
                 description = "إشعارات فورية للرسائل الخاصة والمجموعات داخل ADI CONNECT"
                 enableVibration(true)
+                setSound(notifSoundUri, notifAudioAttrs)
             }
             manager.createNotificationChannel(messagesChannel)
 
@@ -154,6 +160,8 @@ object ConnectNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(400)))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()

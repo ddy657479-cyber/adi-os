@@ -1,11 +1,14 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,14 +27,17 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -58,8 +64,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.core.AdiFcmTokenManager
 import com.example.core.AdiFirebaseProvider
+import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
 import com.example.core.adiSignOut
@@ -72,8 +78,15 @@ import com.example.data.ConnectSocialRepository
 import com.example.data.ThemeAccent
 import com.example.data.UiState
 import com.example.data.VaultCategory
+import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
+import com.example.ui.components.AdiSideDrawerContent
+import com.example.ui.components.AppLockPinOverlay
+import com.example.ui.components.ContactUsDialog
+import com.example.ui.components.HelpFaqDialog
+import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.SetAppLockPinDialog
 import com.example.ui.components.UpdateDialog
 import com.example.ui.components.adiDockItems
 import com.example.update.RemoteUpdateConfig
@@ -93,6 +106,7 @@ import com.example.ui.screens.CreativeLabScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DigitalVaultScreen
 import com.example.ui.screens.MaintenanceScreen
+import com.example.ui.screens.MandatoryUsernameScreen
 import com.example.ui.screens.MediaCenterScreen
 import com.example.ui.screens.PersonalSpaceScreen
 import com.example.ui.screens.RemoteUpdateDialog
@@ -142,6 +156,8 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val roomId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("roomId")
         if (!roomId.isNullOrBlank()) {
             pendingOpenRoomId.value = roomId
         }
@@ -175,6 +191,8 @@ private fun AdiOsRoot(
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     val rootContext = LocalContext.current
+    val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
+    var savedThemeAccent by remember { mutableStateOf(rootStore.getSavedThemeAccent()) }
     val updateScope = rememberCoroutineScope()
     val updateManager = remember(rootContext) { UpdateManager(rootContext) }
     val updateUiState by updateManager.uiState.collectAsStateWithLifecycle()
@@ -215,13 +233,13 @@ private fun AdiOsRoot(
     }
 
     if (showSplash && !isMandatoryUpdateBlocking) {
-        AdiOsTheme(accent = ThemeAccent.EMERALD) {
+        AdiOsTheme(accent = savedThemeAccent) {
             SplashScreen(onFinished = { showSplash = false })
         }
     } else {
         val user = currentUser
         if (user == null) {
-            AdiOsTheme(accent = ThemeAccent.EMERALD) {
+            AdiOsTheme(accent = savedThemeAccent) {
                 AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
             }
         } else {
@@ -231,6 +249,12 @@ private fun AdiOsRoot(
                     displayName = user.displayName ?: "مستكشف ADI",
                     email = user.email,
                     photoUrl = user.photoUrl?.toString(),
+                    localStore = rootStore,
+                    activeAccent = savedThemeAccent,
+                    onAccentChanged = { next ->
+                        savedThemeAccent = next
+                        rootStore.setSavedThemeAccent(next)
+                    },
                     pendingOpenRoomId = pendingOpenRoomId,
                     pendingInviteCode = pendingInviteCode,
                     onConsumeOpenRoom = onConsumeOpenRoom,
@@ -245,7 +269,7 @@ private fun AdiOsRoot(
     }
 
     if (updateUiState !is UpdateUiState.Idle && updateUiState !is UpdateUiState.Checking) {
-        AdiOsTheme(accent = ThemeAccent.EMERALD) {
+        AdiOsTheme(accent = savedThemeAccent) {
             UpdateDialog(
                 state = updateUiState,
                 onUpdateNow = { updateManager.startUpdate(updateScope) },
@@ -265,6 +289,9 @@ private fun AdiAuthenticatedShell(
     displayName: String,
     email: String?,
     photoUrl: String?,
+    localStore: ConnectLocalStore,
+    activeAccent: ThemeAccent,
+    onAccentChanged: (ThemeAccent) -> Unit,
     pendingOpenRoomId: String?,
     pendingInviteCode: String?,
     onConsumeOpenRoom: () -> Unit,
@@ -335,6 +362,7 @@ private fun AdiAuthenticatedShell(
     val timerState by vm.focusTimer.collectAsStateWithLifecycle()
 
     val connectProfile by connectVm.myProfile.collectAsStateWithLifecycle()
+    val connectProfileLoaded by connectVm.profileLoaded.collectAsStateWithLifecycle()
     val connectRoomsState by connectVm.roomsState.collectAsStateWithLifecycle()
     val connectPublicRoomsState by connectVm.publicRoomsState.collectAsStateWithLifecycle()
     val connectFriendsState by connectVm.friendsState.collectAsStateWithLifecycle()
@@ -378,11 +406,27 @@ private fun AdiAuthenticatedShell(
     val connectStatuses = (connectStatusesState as? UiState.Success)?.data.orEmpty()
     val connectActiveCalls = (connectActiveCallsState as? UiState.Success)?.data.orEmpty()
 
-    val activeAccent = ThemeAccent.fromRaw(profile?.themeAccent)
     val motionReduced = profile?.motionReduced ?: false
 
     var currentModule by remember { mutableStateOf(AdiModule.DASHBOARD) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var profileStartInEdit by remember { mutableStateOf(false) }
+    var settingsInitialSection by remember { mutableStateOf<String?>(null) }
+    var appLockEnabled by remember { mutableStateOf(localStore.isAppLockEnabled()) }
+    var isAppUnlocked by remember { mutableStateOf(!localStore.isAppLockEnabled()) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
+    var showFaqDialog by remember { mutableStateOf(false) }
+    var showContactDialog by remember { mutableStateOf(false) }
+    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var lastDarkTheme by remember {
+        mutableStateOf(if (activeAccent.isLight) ThemeAccent.EMERALD else activeAccent)
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     val remoteUpdateRepo = remember(vm.databaseId) { RemoteUpdateRepository(vm.databaseId) }
     var remoteUpdateConfig by remember { mutableStateOf<RemoteUpdateConfig?>(null) }
@@ -401,7 +445,28 @@ private fun AdiAuthenticatedShell(
 
     LaunchedEffect(userId) {
         remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
-        AdiFcmTokenManager.syncCurrentToken(context, userId, vm.databaseId)
+        AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ConnectNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val oneSignalOpenRoomId by AdiOneSignalManager.pendingOpenRoomId.collectAsStateWithLifecycle()
+    LaunchedEffect(oneSignalOpenRoomId) {
+        val targetRoom = oneSignalOpenRoomId
+        if (!targetRoom.isNullOrBlank()) {
+            currentModule = AdiModule.CONNECT
+            connectVm.openRoom(targetRoom)
+            AdiOneSignalManager.consumePendingOpenRoom()
+        }
+    }
+
+    val selectThemeAccent: (ThemeAccent) -> Unit = { next ->
+        if (!next.isLight) lastDarkTheme = next
+        onAccentChanged(next)
+        vm.setThemeAccent(next)
     }
 
     val runManualUpdateCheck: () -> Unit = {
@@ -433,6 +498,9 @@ private fun AdiAuthenticatedShell(
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     connectVm.setPresence(true)
+                    scope.launch {
+                        AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
+                    }
                     val devType = when {
                         Build.MODEL.contains("sdk", ignoreCase = true) ||
                             Build.MODEL.contains("Emulator", ignoreCase = true) -> "EMULATOR"
@@ -446,7 +514,12 @@ private fun AdiAuthenticatedShell(
                         deviceType = devType
                     )
                 }
-                Lifecycle.Event.ON_STOP -> connectVm.setPresence(false)
+                Lifecycle.Event.ON_STOP -> {
+                    connectVm.setPresence(false)
+                    if (localStore.isAppLockEnabled()) {
+                        isAppUnlocked = false
+                    }
+                }
                 else -> Unit
             }
         }
@@ -459,7 +532,7 @@ private fun AdiAuthenticatedShell(
             vm.soundEngine.stopAmbient()
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
-                    AdiFcmTokenManager.removeCurrentToken(context, userId, vm.databaseId)
+                    AdiOneSignalManager.logoutAndRemove(context, userId, vm.databaseId)
                 }
             }
             adiSignOut(credentialManager = credentialManager, scope = scope)
@@ -494,7 +567,7 @@ private fun AdiAuthenticatedShell(
         scope.launch {
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
-                    AdiFcmTokenManager.removeCurrentToken(context, userId, vm.databaseId)
+                    AdiOneSignalManager.logoutAndRemove(context, userId, vm.databaseId)
                 }
             }
             adiSignOut(credentialManager = credentialManager, scope = scope)
@@ -508,12 +581,89 @@ private fun AdiAuthenticatedShell(
         }
     }
 
+    val openDrawer: () -> Unit = {
+        scope.launch { drawerState.open() }
+    }
+    val closeDrawerThen: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            drawerState.close()
+            action()
+        }
+    }
+    val needsMandatoryUsername = connectProfileLoaded && connectProfile.username.isBlank()
+    val showAppLockOverlay = appLockEnabled && !isAppUnlocked
+
     AdiOsTheme(accent = activeAccent) {
         AdiAmbientBackground(motionReduced = motionReduced) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 840.dp
                 val isConnectFullScreen = currentModule == AdiModule.CONNECT
 
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = !isConnectFullScreen && !showAppLockOverlay && !needsMandatoryUsername,
+                    drawerContent = {
+                        AdiSideDrawerContent(
+                            displayName = profile?.displayName?.ifBlank { displayName } ?: displayName,
+                            username = connectProfile.username,
+                            codename = profile?.codename ?: "ADI-USER",
+                            photoUrl = profile?.photoUrl?.takeIf { it.isNotBlank() } ?: photoUrl.orEmpty(),
+                            activeTheme = activeAccent,
+                            appLockEnabled = appLockEnabled,
+                            onEditProfile = {
+                                closeDrawerThen {
+                                    profileStartInEdit = true
+                                    selectModule(AdiModule.USER_PROFILE)
+                                }
+                            },
+                            onOpenDevices = {
+                                closeDrawerThen {
+                                    settingsInitialSection = "devices"
+                                    selectModule(AdiModule.SYSTEM_SETTINGS)
+                                }
+                            },
+                            onOpenPrivacySettings = {
+                                closeDrawerThen {
+                                    settingsInitialSection = "privacy"
+                                    selectModule(AdiModule.SYSTEM_SETTINGS)
+                                }
+                            },
+                            onOpenNotificationSettings = {
+                                closeDrawerThen {
+                                    settingsInitialSection = "notifications"
+                                    selectModule(AdiModule.SYSTEM_SETTINGS)
+                                }
+                            },
+                            onOpenSettings = {
+                                closeDrawerThen {
+                                    settingsInitialSection = null
+                                    selectModule(AdiModule.SYSTEM_SETTINGS)
+                                }
+                            },
+                            onToggleLightDark = { enableLight ->
+                                selectThemeAccent(if (enableLight) ThemeAccent.AURORA else lastDarkTheme)
+                            },
+                            onOpenAppLock = {
+                                closeDrawerThen { showSetPinDialog = true }
+                            },
+                            onOpenFaq = {
+                                closeDrawerThen { showFaqDialog = true }
+                            },
+                            onOpenContact = {
+                                closeDrawerThen { showContactDialog = true }
+                            },
+                            onOpenPrivacyPolicy = {
+                                closeDrawerThen { showPrivacyPolicyDialog = true }
+                            },
+                            onOpenAbout = {
+                                closeDrawerThen { showAboutDialog = true }
+                            },
+                            onSignOut = {
+                                closeDrawerThen { performSignOut() }
+                            }
+                        )
+                    }
+                ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (isWide && !isConnectFullScreen) {
                         NavigationRail(
@@ -607,7 +757,8 @@ private fun AdiAuthenticatedShell(
                                         onMarkNotificationRead = vm::markNotificationRead,
                                         onMarkAllRead = { vm.markAllNotificationsRead(notifications) },
                                         onClearNotifications = { vm.clearAllNotifications(notifications) },
-                                        onRunHealthPing = vm::runSystemHealthPing
+                                        onRunHealthPing = vm::runSystemHealthPing,
+                                        onOpenDrawer = openDrawer
                                     )
                                     AdiModule.PERSONAL_SPACE -> PersonalSpaceScreen(
                                         tasks = tasks,
@@ -676,6 +827,9 @@ private fun AdiAuthenticatedShell(
                                         mediaCount = mediaItems.size,
                                         secretLogCount = secretLogs.size,
                                         usernameAvailability = connectUsernameAvailability,
+                                        startInEditMode = profileStartInEdit,
+                                        onConsumeStartInEditMode = { profileStartInEdit = false },
+                                        onOpenDrawer = openDrawer,
                                         onCheckUsername = connectVm::checkUsernameAvailability,
                                         onSaveUsername = { newUsername -> connectVm.updateUsernameOnly(newUsername) },
                                         onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom ->
@@ -689,14 +843,36 @@ private fun AdiAuthenticatedShell(
                                     )
                                     AdiModule.SYSTEM_SETTINGS -> SystemSettingsScreen(
                                         profile = profile,
+                                        connectProfile = connectProfile,
+                                        activeTheme = activeAccent,
                                         currentUserId = userId,
                                         databaseId = vm.databaseId,
                                         sessions = sessions,
                                         currentDeviceId = vm.currentDeviceId,
-                                        onSelectAccent = vm::setThemeAccent,
+                                        appLockEnabled = appLockEnabled,
+                                        initialSection = settingsInitialSection,
+                                        onConsumeInitialSection = { settingsInitialSection = null },
+                                        onSelectAccent = selectThemeAccent,
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onTestSound = vm::playSuccess,
+                                        onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
+                                        onSaveAppLockPin = { pin ->
+                                            localStore.setAppLockPin(pin)
+                                            appLockEnabled = true
+                                            isAppUnlocked = true
+                                            scope.launch { snackbarHostState.showSnackbar("تم تفعيل قفل التطبيق.") }
+                                        },
+                                        onDisableAppLock = {
+                                            localStore.disableAppLock()
+                                            appLockEnabled = false
+                                            isAppUnlocked = true
+                                            scope.launch { snackbarHostState.showSnackbar("تم إيقاف قفل التطبيق.") }
+                                        },
+                                        onEditProfile = {
+                                            profileStartInEdit = true
+                                            selectModule(AdiModule.USER_PROFILE)
+                                        },
                                         onClearNotifications = { vm.clearAllNotifications(notifications) },
                                         onRevokeSession = vm::revokeSession,
                                         onRevokeOtherSessions = { vm.revokeOtherSessions(sessions) },
@@ -824,6 +1000,64 @@ private fun AdiAuthenticatedShell(
                             }
                         }
                     }
+                }
+                } // ModalNavigationDrawer
+
+                // Mandatory @username onboarding gate (blocks until unique 3-20 char username is saved)
+                if (needsMandatoryUsername) {
+                    MandatoryUsernameScreen(
+                        displayName = profile?.displayName?.ifBlank { displayName } ?: displayName,
+                        availability = connectUsernameAvailability,
+                        busy = connectBusy,
+                        onCheckUsername = connectVm::checkUsernameAvailability,
+                        onSubmit = { canonical ->
+                            connectVm.updateUsernameOnly(canonical) { ok ->
+                                if (ok) connectVm.resetUsernameAvailability()
+                            }
+                        },
+                        onSignOut = performSignOut
+                    )
+                }
+
+                // Local PIN App Lock Overlay
+                if (showAppLockOverlay) {
+                    AppLockPinOverlay(
+                        onVerifyPin = { pin -> localStore.verifyAppLockPin(pin) },
+                        onUnlocked = { isAppUnlocked = true },
+                        onSignOut = performSignOut
+                    )
+                }
+
+                if (showSetPinDialog) {
+                    SetAppLockPinDialog(
+                        isCurrentlyEnabled = appLockEnabled,
+                        onSavePin = { pin ->
+                            localStore.setAppLockPin(pin)
+                            appLockEnabled = true
+                            isAppUnlocked = true
+                            scope.launch { snackbarHostState.showSnackbar("تم تفعيل قفل التطبيق.") }
+                        },
+                        onDisablePin = {
+                            localStore.disableAppLock()
+                            appLockEnabled = false
+                            isAppUnlocked = true
+                            scope.launch { snackbarHostState.showSnackbar("تم إيقاف قفل التطبيق.") }
+                        },
+                        onDismiss = { showSetPinDialog = false }
+                    )
+                }
+
+                if (showFaqDialog) {
+                    HelpFaqDialog(onDismiss = { showFaqDialog = false })
+                }
+                if (showContactDialog) {
+                    ContactUsDialog(onDismiss = { showContactDialog = false })
+                }
+                if (showPrivacyPolicyDialog) {
+                    PrivacyPolicyDialog(onDismiss = { showPrivacyPolicyDialog = false })
+                }
+                if (showAboutDialog) {
+                    AboutAppDialog(onDismiss = { showAboutDialog = false })
                 }
 
                 // Global WebRTC Call Overlay (Incoming / Active / Group Calls)
