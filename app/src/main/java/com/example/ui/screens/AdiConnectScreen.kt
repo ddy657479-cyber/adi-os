@@ -32,9 +32,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Group
@@ -121,7 +126,8 @@ private enum class RoomFilter(val labelAr: String) {
     ALL("الكل"),
     DIRECT("خاصة"),
     GROUP("مجموعات"),
-    PUBLIC("عامة")
+    PUBLIC("عامة"),
+    REQUESTS("طلبات الصداقة")
 }
 
 private fun formatRoomTimestamp(date: Date, timeFmt: SimpleDateFormat, dateFmt: SimpleDateFormat): String {
@@ -300,12 +306,18 @@ fun AdiConnectScreen(
     val renderViewedProfileSheet: @Composable () -> Unit = {
         viewedProfileState?.let { state ->
             val targetUid = (state as? UiState.Success)?.data?.userId.orEmpty()
+            val incomingReq = friendRequests.firstOrNull {
+                it.fromUid == targetUid &&
+                    it.toUid == currentUserId &&
+                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+            }
             UserPublicProfileSheet(
                 profileState = state,
                 currentUserId = currentUserId,
                 isFriend = targetUid in friendUidSet,
                 hasPendingRequest = targetUid in pendingRequestUids,
                 isBlocked = targetUid in blockedSet,
+                incomingRequest = incomingReq,
                 localAlias = contactAliases[targetUid].orEmpty(),
                 onSetLocalAlias = onSetContactAlias,
                 onStartChat = { profile ->
@@ -313,8 +325,13 @@ fun AdiConnectScreen(
                     onCloseUserProfile()
                 },
                 onSendFriendRequest = onSendFriendRequest,
+                onAcceptRequest = onAcceptFriendRequest,
+                onDeclineRequest = onDeclineOrCancelRequest,
                 onBlockUser = { profile ->
                     onBlockUser(profile.userId, profile.displayName, profile.photoUrl, "حظر من الملف الشخصي")
+                },
+                onUnblockUser = { profile ->
+                    onUnblockUser(profile.userId)
                 },
                 onDismiss = onCloseUserProfile
             )
@@ -426,7 +443,7 @@ fun AdiConnectScreen(
                 RoomFilter.ALL -> true
                 RoomFilter.DIRECT -> type == ConnectRoomType.DIRECT
                 RoomFilter.GROUP -> type == ConnectRoomType.GROUP
-                RoomFilter.PUBLIC -> false
+                RoomFilter.PUBLIC, RoomFilter.REQUESTS -> false
             }
             val q = searchQuery.trim().lowercase()
             val realTitle = room.displayTitleFor(currentUserId)
@@ -569,6 +586,7 @@ fun AdiConnectScreen(
                     ) {
                         RoomFilter.entries.forEach { rf ->
                             val selected = filter == rf
+                            val showReqBadge = rf == RoomFilter.REQUESTS && pendingIncomingCount > 0
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -584,17 +602,41 @@ fun AdiConnectScreen(
                                         shape = RoundedCornerShape(50.dp)
                                     )
                                     .clickable { filter = rf }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .testTag("connect_filter_${rf.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = rf.labelAr,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = rf.labelAr,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    if (showReqBadge) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$pendingIncomingCount",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -661,7 +703,118 @@ fun AdiConnectScreen(
                     }
                 }
 
-                if (filter == RoomFilter.PUBLIC) {
+                if (filter == RoomFilter.REQUESTS) {
+                    val incomingPending = friendRequests.filter {
+                        it.toUid == currentUserId && FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                    }
+                    val outgoingPending = friendRequests.filter {
+                        it.fromUid == currentUserId && FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                    }
+                    if (incomingPending.isEmpty() && outgoingPending.isEmpty()) {
+                        item {
+                            AdiEmptyState(
+                                icon = Icons.Default.PersonAdd,
+                                title = "لا توجد طلبات صداقة حالياً",
+                                subtitle = "اضغط زر (+) بالأسفل لإرسال طلب صداقة عبر @username."
+                            )
+                        }
+                    } else {
+                        if (incomingPending.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "طلبات واردة (${incomingPending.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = primary,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            items(incomingPending, key = { "in_${it.id}" }) { req ->
+                                AdiGlassCard(
+                                    contentPadding = 12.dp,
+                                    onClick = { onOpenUserProfile(req.fromUid) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        ConnectAvatar(req.fromName, req.fromPhotoUrl, size = 44.dp, accent = primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = req.fromName,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (req.fromUsername.isNotBlank()) {
+                                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                    Text(
+                                                        text = "@${req.fromUsername}",
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                        color = primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Button(
+                                            onClick = { onAcceptFriendRequest(req) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("accept_friend_req_${req.id}")
+                                        ) {
+                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("قبول")
+                                        }
+                                        IconButton(
+                                            onClick = { onDeclineOrCancelRequest(req) },
+                                            modifier = Modifier.testTag("decline_friend_req_${req.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "رفض الطلب",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (outgoingPending.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "طلبات أرسلتها (${outgoingPending.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            items(outgoingPending, key = { "out_${it.id}" }) { req ->
+                                AdiGlassCard(
+                                    contentPadding = 12.dp,
+                                    onClick = { onOpenUserProfile(req.toUid) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        ConnectAvatar(req.toName, req.toPhotoUrl, size = 44.dp, accent = secondary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(req.toName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                            Text("بانتظار الموافقة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        TextButton(onClick = { onDeclineOrCancelRequest(req) }) {
+                                            Text("إلغاء", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (filter == RoomFilter.PUBLIC) {
                     when (publicRoomsState) {
                         UiState.Loading -> item {
                             Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -1030,9 +1183,9 @@ fun AdiConnectScreen(
         }
     }
 
-    // Long-press Room Options Dialog:
-    // - Account (DIRECT chat): "حذف" ONLY
-    // - Group / Public: "كتم", "مغادرة", "حذف"
+    // Long-press Room Options BottomSheet (ModalBottomSheet):
+    // - Direct user: [عرض الملف الشخصي، إرسال رسالة، كتم/تفعيل الإشعارات، حظر/إلغاء الحظر، حذف]
+    // - Group / Public: [فتح المجموعة، كتم/تفعيل الإشعارات، مغادرة، حذف (للمشرف/المؤسس فقط)]
     roomOptionsTarget?.let { targetRoom ->
         val rType = ConnectRoomType.fromRaw(targetRoom.roomType)
         val isGroup = rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC
@@ -1041,71 +1194,163 @@ fun AdiConnectScreen(
         val peerUid = targetRoom.peerUid(currentUserId)
         val realName = targetRoom.displayTitleFor(currentUserId)
         val currentAlias = peerUid?.let { contactAliases[it].orEmpty() }.orEmpty()
+        val displayTitle = if (!isGroup && currentAlias.isNotBlank()) currentAlias else realName
         val isMuted = targetRoom.id in mutedRoomIds
-        AlertDialog(
+        val isPeerBlocked = peerUid != null && peerUid in blockedSet
+        val peerPhoto = targetRoom.displayPhotoFor(currentUserId)
+        ModalBottomSheet(
             onDismissRequest = { roomOptionsTarget = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text(if (!isGroup && currentAlias.isNotBlank()) currentAlias else realName) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isGroup) {
-                        OutlinedButton(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    ConnectAvatar(
+                        displayName = displayTitle,
+                        photoUrl = peerPhoto,
+                        size = 40.dp,
+                        accent = if (isGroup) secondary else primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isGroup) "خيارات المجموعة" else "خيارات المحادثة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (isGroup) {
+                    QuickActionRow(
+                        icon = Icons.Default.Group,
+                        title = "فتح المجموعة",
+                        subtitle = "الدخول إلى محادثة ${targetRoom.title}",
+                        accent = primary,
+                        onClick = {
+                            roomOptionsTarget = null
+                            onOpenRoom(targetRoom.id)
+                        }
+                    )
+                    QuickActionRow(
+                        icon = if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                        title = if (isMuted) "تفعيل الإشعارات" else "كتم الإشعارات",
+                        subtitle = if (isMuted) "إعادة استقبال تنبيهات هذه المجموعة" else "إيقاف تنبيهات هذه المجموعة مؤقتاً",
+                        accent = secondary,
+                        onClick = {
+                            roomOptionsTarget = null
+                            onToggleMute(targetRoom.id)
+                        }
+                    )
+                    if (!isOwner) {
+                        QuickActionRow(
+                            icon = Icons.AutoMirrored.Filled.ExitToApp,
+                            title = "مغادرة المجموعة",
+                            subtitle = "الخروج من قائمة الأعضاء",
+                            accent = MaterialTheme.colorScheme.error,
                             onClick = {
                                 roomOptionsTarget = null
-                                onToggleMute(targetRoom.id)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
-                                null,
-                                Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isMuted) "تفعيل الإشعارات" else "كتم")
-                        }
-                        if (!isOwner) {
-                            OutlinedButton(
-                                onClick = {
-                                    roomOptionsTarget = null
-                                    confirmLeaveGroupTarget = targetRoom
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("مغادرة", color = MaterialTheme.colorScheme.error)
+                                confirmLeaveGroupTarget = targetRoom
                             }
-                        }
-                        if (isOwner || isAdmin) {
-                            OutlinedButton(
-                                onClick = {
-                                    roomOptionsTarget = null
-                                    confirmDeleteRoomTarget = targetRoom
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("حذف", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    } else {
-                        // Direct account chat: strictly "حذف" only
-                        OutlinedButton(
+                        )
+                    }
+                    if (isOwner || isAdmin) {
+                        QuickActionRow(
+                            icon = Icons.Default.Delete,
+                            title = "حذف المجموعة",
+                            subtitle = "متاح للمؤسس والمشرفين فقط",
+                            accent = MaterialTheme.colorScheme.error,
                             onClick = {
                                 roomOptionsTarget = null
                                 confirmDeleteRoomTarget = targetRoom
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("long_press_direct_delete")
-                        ) {
-                            Text("حذف", color = MaterialTheme.colorScheme.error)
+                            }
+                        )
+                    }
+                } else {
+                    if (!peerUid.isNullOrBlank()) {
+                        QuickActionRow(
+                            icon = Icons.Default.Person,
+                            title = "عرض الملف الشخصي",
+                            subtitle = "مشاهدة البانر والنبذة وعدد الأصدقاء",
+                            accent = primary,
+                            onClick = {
+                                roomOptionsTarget = null
+                                onOpenUserProfile(peerUid)
+                            }
+                        )
+                    }
+                    QuickActionRow(
+                        icon = Icons.Default.Forum,
+                        title = "إرسال رسالة",
+                        subtitle = "فتح المحادثة المباشرة",
+                        accent = secondary,
+                        onClick = {
+                            roomOptionsTarget = null
+                            onOpenRoom(targetRoom.id)
+                        }
+                    )
+                    QuickActionRow(
+                        icon = if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                        title = if (isMuted) "تفعيل الإشعارات" else "كتم الإشعارات",
+                        subtitle = if (isMuted) "إعادة استقبال تنبيهات هذه المحادثة" else "إيقاف تنبيهات هذه المحادثة",
+                        accent = secondary,
+                        onClick = {
+                            roomOptionsTarget = null
+                            onToggleMute(targetRoom.id)
+                        }
+                    )
+                    if (!peerUid.isNullOrBlank()) {
+                        if (isPeerBlocked) {
+                            QuickActionRow(
+                                icon = Icons.Default.Check,
+                                title = "إلغاء الحظر",
+                                subtitle = "السماح بالمراسلة مجدداً",
+                                accent = primary,
+                                onClick = {
+                                    roomOptionsTarget = null
+                                    onUnblockUser(peerUid)
+                                }
+                            )
+                        } else {
+                            QuickActionRow(
+                                icon = Icons.Default.Block,
+                                title = "حظر المستخدم",
+                                subtitle = "منع التواصل المباشر وإخفاء المحادثة",
+                                accent = MaterialTheme.colorScheme.error,
+                                onClick = {
+                                    roomOptionsTarget = null
+                                    onBlockUser(peerUid, realName, peerPhoto, "حظر من قائمة الرسائل")
+                                }
+                            )
                         }
                     }
+                    QuickActionRow(
+                        icon = Icons.Default.Delete,
+                        title = "حذف",
+                        subtitle = "حذف هذه المحادثة",
+                        accent = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            roomOptionsTarget = null
+                            confirmDeleteRoomTarget = targetRoom
+                        }
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { roomOptionsTarget = null }) { Text("إلغاء") }
             }
-        )
+        }
     }
 
     confirmLeaveGroupTarget?.let { target ->

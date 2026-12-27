@@ -329,6 +329,37 @@ class ConnectSocialRepository(
         }
     }
 
+    suspend fun updateHideFriends(userId: String, hidden: Boolean): Result<Unit> {
+        val path = "connect_profiles/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("connect_profiles").document(uid).update(
+                mapOf(
+                    "hideFriends" to hidden,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyFirestoreError(e, "تعذر حفظ خصوصية قائمة الأصدقاء."))
+        }
+    }
+
+    suspend fun syncFriendsCount(userId: String, count: Int) {
+        runCatching {
+            val uid = requireUserId(userId)
+            db.collection("connect_profiles").document(uid).update(
+                mapOf(
+                    "friendsCount" to count.coerceIn(0, 10000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
     suspend fun setPresence(userId: String, online: Boolean) {
         runCatching {
             val uid = requireUserId(userId)

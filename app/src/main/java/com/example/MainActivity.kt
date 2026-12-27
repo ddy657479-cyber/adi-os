@@ -34,7 +34,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -65,6 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AdiFirebaseProvider
+import com.example.core.AdiMessagingKeepAliveService
 import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
@@ -74,7 +74,9 @@ import com.example.data.AdiModule
 import com.example.data.AdiRepository
 import com.example.data.ConnectCallRepository
 import com.example.data.ConnectRepository
+import com.example.data.ConnectRoomType
 import com.example.data.ConnectSocialRepository
+import com.example.data.FriendRequestStatus
 import com.example.data.ThemeAccent
 import com.example.data.UiState
 import com.example.data.VaultCategory
@@ -82,6 +84,7 @@ import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.AdiSideDrawerContent
+import com.example.ui.components.AdiThemedSnackbarHost
 import com.example.ui.components.AppLockPinOverlay
 import com.example.ui.components.ContactUsDialog
 import com.example.ui.components.HelpFaqDialog
@@ -114,6 +117,7 @@ import com.example.ui.screens.SecretLabScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SystemSettingsScreen
 import com.example.ui.screens.UserProfileScreen
+import com.example.ui.screens.UserPublicProfileSheet
 import com.example.ui.theme.AdiOsTheme
 import com.example.viewmodel.AdiConnectViewModel
 import com.example.viewmodel.AdiOsViewModel
@@ -377,6 +381,7 @@ private fun AdiAuthenticatedShell(
     val connectBlockedState by connectVm.blockedUsersState.collectAsStateWithLifecycle()
     val connectUnreadRoomIds by connectVm.unreadRoomIds.collectAsStateWithLifecycle()
     val connectMutedRoomIds by connectVm.mutedRoomIds.collectAsStateWithLifecycle()
+    val connectInAppNotificationsEnabled by connectVm.inAppNotificationsEnabled.collectAsStateWithLifecycle()
     val connectContactAliases by connectVm.contactAliases.collectAsStateWithLifecycle()
     val connectActivePeerProfile by connectVm.activePeerProfile.collectAsStateWithLifecycle()
     val connectThemeVersion by connectVm.roomThemeVersion.collectAsStateWithLifecycle()
@@ -443,7 +448,10 @@ private fun AdiAuthenticatedShell(
         }
     }
 
-    LaunchedEffect(userId) {
+    LaunchedEffect(userId, email) {
+        if (!email.isNullOrBlank()) {
+            localStore.setLastUsedEmail(email)
+        }
         remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -498,6 +506,9 @@ private fun AdiAuthenticatedShell(
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     connectVm.setPresence(true)
+                    if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+                        AdiMessagingKeepAliveService.start(context)
+                    }
                     scope.launch {
                         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
                     }
@@ -564,6 +575,7 @@ private fun AdiAuthenticatedShell(
 
     val performSignOut: () -> Unit = {
         vm.soundEngine.stopAmbient()
+        AdiMessagingKeepAliveService.stop(context)
         scope.launch {
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
@@ -709,7 +721,7 @@ private fun AdiAuthenticatedShell(
                             else -> WindowInsets.safeDrawing
                         },
                         snackbarHost = {
-                            SnackbarHost(
+                            AdiThemedSnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier.padding(bottom = 12.dp)
                             )
@@ -821,21 +833,29 @@ private fun AdiAuthenticatedShell(
                                         profile = profile,
                                         publicUsername = connectProfile.username,
                                         photoUrl = photoUrl,
-                                        completedTasks = tasks.count { it.done },
-                                        vaultCount = vaultItems.size,
-                                        creativeCount = creativeEntries.size,
-                                        mediaCount = mediaItems.size,
-                                        secretLogCount = secretLogs.size,
+                                        bannerUrlOverride = connectProfile.bannerUrl,
+                                        friends = connectFriends,
+                                        messagesCount = connectRooms.count { !it.isSelfChat(userId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT },
+                                        groupsCount = connectRooms.count { ConnectRoomType.fromRaw(it.roomType) != ConnectRoomType.DIRECT },
+                                        hideFriends = connectProfile.hideFriends,
                                         usernameAvailability = connectUsernameAvailability,
                                         startInEditMode = profileStartInEdit,
                                         onConsumeStartInEditMode = { profileStartInEdit = false },
                                         onOpenDrawer = openDrawer,
                                         onCheckUsername = connectVm::checkUsernameAvailability,
                                         onSaveUsername = { newUsername -> connectVm.updateUsernameOnly(newUsername) },
+                                        onToggleHideFriends = connectVm::setHideFriends,
+                                        onUploadBanner = { uri -> connectVm.uploadProfileBanner(uri) },
+                                        onOpenFriendProfile = connectVm::openUserProfile,
+                                        onOpenChatWithFriend = { friend ->
+                                            currentModule = AdiModule.CONNECT
+                                            connectVm.openChatWithFriend(friend)
+                                        },
+                                        onRemoveFriend = connectVm::removeFriend,
                                         onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom ->
                                             vm.updateProfileDetails(name, codename, bio, pUrl, bUrl, bOff, bZoom)
                                         },
-                                        onSignOut = performSignOut,
+                                        onSwitchAccount = performSignOut,
                                         onBack = {
                                             connectVm.resetUsernameAvailability()
                                             selectModule(AdiModule.DASHBOARD)
@@ -849,12 +869,16 @@ private fun AdiAuthenticatedShell(
                                         databaseId = vm.databaseId,
                                         sessions = sessions,
                                         currentDeviceId = vm.currentDeviceId,
+                                        blockedUsers = connectBlockedUsers,
+                                        inAppNotificationsEnabled = connectInAppNotificationsEnabled,
                                         appLockEnabled = appLockEnabled,
                                         initialSection = settingsInitialSection,
                                         onConsumeInitialSection = { settingsInitialSection = null },
                                         onSelectAccent = selectThemeAccent,
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
+                                        onToggleInAppNotifications = connectVm::setInAppNotificationsEnabled,
+                                        onUnblockUser = connectVm::unblockUser,
                                         onTestSound = vm::playSuccess,
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
                                         onSaveAppLockPin = { pin ->
@@ -879,6 +903,7 @@ private fun AdiAuthenticatedShell(
                                         onCheckUpdates = runManualUpdateCheck,
                                         checkingUpdates = checkingUpdates,
                                         onOpenHiddenAdmin = { showHiddenAdminAuthGate = true },
+                                        onSwitchAccount = performSignOut,
                                         onSignOut = performSignOut,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
@@ -1058,6 +1083,50 @@ private fun AdiAuthenticatedShell(
                 }
                 if (showAboutDialog) {
                     AboutAppDialog(onDismiss = { showAboutDialog = false })
+                }
+
+                // Allow viewing another user's public profile from Profile Friends Sheet too
+                if (currentModule != AdiModule.CONNECT) {
+                    connectViewedProfileState?.let { viewedState ->
+                        val targetUid = (viewedState as? UiState.Success)?.data?.userId.orEmpty()
+                        val friendSet = connectFriends.map { it.friendUid }.toSet()
+                        val blockedSet = connectBlockedUsers.map { it.blockedUid }.toSet()
+                        val pendingUids = connectFriendRequests
+                            .filter { FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING }
+                            .flatMap { listOf(it.fromUid, it.toUid) }
+                            .filter { it != userId }
+                            .toSet()
+                        val incomingReq = connectFriendRequests.firstOrNull {
+                            it.fromUid == targetUid &&
+                                it.toUid == userId &&
+                                FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                        }
+                        UserPublicProfileSheet(
+                            profileState = viewedState,
+                            currentUserId = userId,
+                            isFriend = targetUid in friendSet,
+                            hasPendingRequest = targetUid in pendingUids,
+                            isBlocked = targetUid in blockedSet,
+                            incomingRequest = incomingReq,
+                            localAlias = connectContactAliases[targetUid].orEmpty(),
+                            onSetLocalAlias = connectVm::setContactAlias,
+                            onStartChat = { p ->
+                                connectVm.closeUserProfile()
+                                currentModule = AdiModule.CONNECT
+                                connectVm.openChatWithProfile(p)
+                            },
+                            onSendFriendRequest = connectVm::sendFriendRequest,
+                            onAcceptRequest = connectVm::acceptFriendRequest,
+                            onDeclineRequest = connectVm::declineOrCancelFriendRequest,
+                            onBlockUser = { p ->
+                                connectVm.blockUser(p.userId, p.displayName, p.photoUrl, "حظر من الملف الشخصي")
+                            },
+                            onUnblockUser = { p ->
+                                connectVm.unblockUser(p.userId)
+                            },
+                            onDismiss = connectVm::closeUserProfile
+                        )
+                    }
                 }
 
                 // Global WebRTC Call Overlay (Incoming / Active / Group Calls)

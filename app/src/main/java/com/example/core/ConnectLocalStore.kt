@@ -149,6 +149,29 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putString(KEY_THEME_ACCENT, accent.name).apply()
     }
 
+    fun getLastUsedEmail(): String = prefs.getString(KEY_LAST_EMAIL, "").orEmpty()
+
+    fun setLastUsedEmail(email: String) {
+        val clean = email.trim()
+        if (clean.isNotBlank()) {
+            prefs.edit().putString(KEY_LAST_EMAIL, clean).apply()
+        }
+    }
+
+    fun getInAppNotificationsEnabled(): Boolean =
+        prefs.getBoolean(KEY_IN_APP_NOTIFICATIONS, true)
+
+    fun setInAppNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply()
+    }
+
+    fun getHideFriendsList(): Boolean =
+        prefs.getBoolean(KEY_HIDE_FRIENDS, false)
+
+    fun setHideFriendsList(hidden: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_FRIENDS, hidden).apply()
+    }
+
     fun isAppLockEnabled(): Boolean =
         prefs.getBoolean(KEY_APP_LOCK_ENABLED, false) &&
             !prefs.getString(KEY_APP_LOCK_HASH, null).isNullOrBlank()
@@ -196,6 +219,9 @@ class ConnectLocalStore(context: Context) {
         const val KEY_CONTACT_ALIASES = "local_contact_aliases_json"
         const val KEY_VIDEO_POSITIONS = "video_playback_positions_json"
         const val KEY_THEME_ACCENT = "selected_theme_accent"
+        const val KEY_LAST_EMAIL = "last_used_email"
+        const val KEY_IN_APP_NOTIFICATIONS = "in_app_notifications"
+        const val KEY_HIDE_FRIENDS = "hide_friends_list"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         const val KEY_APP_LOCK_SALT = "app_lock_salt"
         const val KEY_APP_LOCK_HASH = "app_lock_hash"

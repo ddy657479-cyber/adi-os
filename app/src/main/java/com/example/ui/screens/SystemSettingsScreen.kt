@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Devices
@@ -34,12 +35,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsPaused
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -69,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.BuildConfig
 import com.example.core.ConnectNotificationHelper
+import com.example.data.BlockedUser
 import com.example.data.ConnectProfile
 import com.example.data.PrivacyLevel
 import com.example.data.ThemeAccent
@@ -78,6 +81,7 @@ import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiModuleTopBar
+import com.example.ui.components.AdiThemedAlertDialog
 import com.example.ui.components.SetAppLockPinDialog
 import com.example.ui.theme.AdiEmeraldPrimary
 import com.example.ui.theme.AdiLightBg
@@ -93,12 +97,16 @@ fun SystemSettingsScreen(
     databaseId: String,
     sessions: List<UserSession>,
     currentDeviceId: String,
+    blockedUsers: List<BlockedUser> = emptyList(),
+    inAppNotificationsEnabled: Boolean = true,
     appLockEnabled: Boolean = false,
     initialSection: String? = null,
     onConsumeInitialSection: () -> Unit = {},
     onSelectAccent: (ThemeAccent) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
+    onToggleInAppNotifications: (Boolean) -> Unit = {},
+    onUnblockUser: (String) -> Unit = {},
     onTestSound: () -> Unit,
     onUpdatePrivacyAndNotifications: (
         showOnline: Boolean,
@@ -119,6 +127,7 @@ fun SystemSettingsScreen(
     onCheckUpdates: () -> Unit = {},
     checkingUpdates: Boolean = false,
     onOpenHiddenAdmin: () -> Unit = {},
+    onSwitchAccount: () -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -169,6 +178,7 @@ fun SystemSettingsScreen(
     var confirmClearNotifications by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var showDevicesSheet by remember { mutableStateOf(false) }
+    var showBlockedSheet by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapMs by remember { mutableLongStateOf(0L) }
@@ -319,6 +329,16 @@ fun SystemSettingsScreen(
                             pushPrivacyUpdate()
                         }
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    AdiGlowButton(
+                        text = "قائمة المحظورين (${blockedUsers.size})",
+                        icon = Icons.Default.Block,
+                        secondaryStyle = true,
+                        onClick = { showBlockedSheet = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_blocked_users_button")
+                    )
                 }
             }
 
@@ -340,6 +360,15 @@ fun SystemSettingsScreen(
                         Text("الإشعارات", style = MaterialTheme.typography.titleLarge)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
+                    SettingSwitchRow(
+                        icon = Icons.Default.NotificationsPaused,
+                        title = "الإشعارات داخل التطبيق",
+                        subtitle = "إظهار تنبيه وصوت عند وصول رسالة والتطبيق مفتوح",
+                        checked = inAppNotificationsEnabled,
+                        onCheckedChange = onToggleInAppNotifications,
+                        testTag = "settings_in_app_notifications_switch"
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     SettingSwitchRow(
                         icon = Icons.Default.Message,
                         title = "إشعارات الرسائل الخاصة",
@@ -578,6 +607,16 @@ fun SystemSettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     AdiGlowButton(
+                        text = "تبديل الحساب",
+                        icon = Icons.Default.SwitchAccount,
+                        secondaryStyle = true,
+                        onClick = onSwitchAccount,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_switch_account_button")
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AdiGlowButton(
                         text = "تسجيل الخروج من الجلسة",
                         icon = Icons.AutoMirrored.Filled.Logout,
                         secondaryStyle = true,
@@ -675,9 +714,8 @@ fun SystemSettingsScreen(
     }
 
     if (confirmClearNotifications) {
-        AlertDialog(
+        AdiThemedAlertDialog(
             onDismissRequest = { confirmClearNotifications = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("تأكيد مسح الإشعارات") },
             text = { Text("هل تريد حذف جميع الإشعارات المحفوظة في مركز الإشعارات؟ لا يمكن التراجع عن هذا الإجراء.") },
             confirmButton = {
@@ -697,9 +735,8 @@ fun SystemSettingsScreen(
     }
 
     if (confirmSignOut) {
-        AlertDialog(
+        AdiThemedAlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("تسجيل الخروج") },
             text = { Text("سيتم إنهاء جلستك الحالية وإيقاف الصوتيات المحيطية. ستبقى جميع بياناتك محفوظة بأمان في حسابك.") },
             confirmButton = {
@@ -725,6 +762,14 @@ fun SystemSettingsScreen(
             onRevokeDevice = onRevokeSession,
             onRevokeAllOthers = onRevokeOtherSessions,
             onDismiss = { showDevicesSheet = false }
+        )
+    }
+
+    if (showBlockedSheet) {
+        BlockedUsersSheet(
+            blockedUsers = blockedUsers,
+            onUnblock = onUnblockUser,
+            onDismiss = { showBlockedSheet = false }
         )
     }
 }

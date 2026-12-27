@@ -111,6 +111,8 @@ data class ConnectProfile(
     val notifyMessages: Boolean = true,
     val notifyFriendRequests: Boolean = true,
     val notifyGroups: Boolean = true,
+    val hideFriends: Boolean = false,
+    val friendsCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

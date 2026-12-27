@@ -156,7 +156,9 @@ service cloud.firestore {
              (!('bioPrivacy' in data) || isValidPrivacyLevel(data.bioPrivacy)) &&
              (!('notifyMessages' in data) || data.notifyMessages is bool) &&
              (!('notifyFriendRequests' in data) || data.notifyFriendRequests is bool) &&
-             (!('notifyGroups' in data) || data.notifyGroups is bool);
+             (!('notifyGroups' in data) || data.notifyGroups is bool) &&
+             (!('hideFriends' in data) || data.hideFriends is bool) &&
+             (!('friendsCount' in data) || (data.friendsCount is int && data.friendsCount >= 0 && data.friendsCount <= 10000));
     }
 
     function isValidUsernameDoc(data, username) {
@@ -638,7 +640,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectProfile(incoming(), userId);
 
@@ -647,7 +649,7 @@ service cloud.firestore {
                        isValidConnectProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }

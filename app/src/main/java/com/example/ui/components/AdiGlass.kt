@@ -651,8 +651,8 @@ val adiDockItems = listOf(
     DockItem(AdiModule.CONNECT, "الرسائل", Icons.Filled.Forum, Icons.Outlined.Forum, "dock_connect"),
     DockItem(AdiModule.DIGITAL_VAULT, "الخزنة", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial, "dock_vault"),
     DockItem(AdiModule.CREATIVE_LAB, "الإبداع", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "dock_creative"),
-    DockItem(AdiModule.SECRET_LAB, "المختبر", Icons.Filled.Science, Icons.Outlined.Science, "dock_secret"),
-    DockItem(AdiModule.USER_PROFILE, "الحساب", Icons.Filled.Person, Icons.Outlined.Person, "dock_profile")
+    DockItem(AdiModule.USER_PROFILE, "الحساب", Icons.Filled.Person, Icons.Outlined.Person, "dock_profile"),
+    DockItem(AdiModule.SECRET_LAB, "المختبر", Icons.Filled.Science, Icons.Outlined.Science, "dock_secret")
 )
 
 @Composable

@@ -195,6 +195,9 @@ class AdiConnectViewModel(
     private val _mutedRoomIds = MutableStateFlow(localStore.getMutedRoomIds())
     val mutedRoomIds: StateFlow<Set<String>> = _mutedRoomIds.asStateFlow()
 
+    private val _inAppNotificationsEnabled = MutableStateFlow(localStore.getInAppNotificationsEnabled())
+    val inAppNotificationsEnabled: StateFlow<Boolean> = _inAppNotificationsEnabled.asStateFlow()
+
     private val _contactAliases = MutableStateFlow(localStore.getAllContactAliases())
     val contactAliases: StateFlow<Map<String, String>> = _contactAliases.asStateFlow()
 
@@ -370,6 +373,18 @@ class AdiConnectViewModel(
                 }
         }
 
+        // Auto-sync real friendsCount onto connect_profiles/{uid} for read-only public profile views
+        viewModelScope.launch {
+            friendsState.collect { st ->
+                if (st !is UiState.Success) return@collect
+                if (!_profileLoaded.value) return@collect
+                val realCount = st.data.size
+                if (realCount != _myProfile.value.friendsCount) {
+                    socialRepo.syncFriendsCount(currentUserId, realCount)
+                }
+            }
+        }
+
         // Watch incoming messages AND newly added groups
         viewModelScope.launch {
             roomsState.collect { state ->
@@ -384,6 +399,7 @@ class AdiConnectViewModel(
                     return@collect
                 }
                 val prof = _myProfile.value
+                val inAppAllowed = localStore.getInAppNotificationsEnabled()
                 rooms.forEach { room ->
                     val isNewRoom = room.id !in knownRoomIds
                     if (isNewRoom) {
@@ -393,7 +409,8 @@ class AdiConnectViewModel(
                             room.ownerId != currentUserId &&
                             prof.notifyGroups &&
                             localStore.getNotifyGroups() &&
-                            !localStore.isRoomMuted(room.id)
+                            !localStore.isRoomMuted(room.id) &&
+                            inAppAllowed
                         ) {
                             val title = room.displayTitleFor(currentUserId)
                             ConnectNotificationHelper.showMessageNotification(
@@ -402,6 +419,7 @@ class AdiConnectViewModel(
                                 title = "تمت إضافتك لمجموعة جديدة",
                                 body = title
                             )
+                            emitFeedback("تمت إضافتك لمجموعة جديدة: $title")
                             adiRepo.addNotification(
                                 userId = currentUserId,
                                 title = "إضافة لمجموعة جديدة",
@@ -425,13 +443,14 @@ class AdiConnectViewModel(
                             } else {
                                 prof.notifyMessages && localStore.getNotifyMessages()
                             }
-                            if (notifyAllowed && !localStore.isRoomMuted(room.id)) {
+                            if (notifyAllowed && !localStore.isRoomMuted(room.id) && inAppAllowed) {
                                 soundEngine.playPulse()
                                 val notifTitle = room.displayTitleFor(currentUserId)
                                 val senderPrefix = if (isGroupRoom && room.lastMessageSenderName.isNotBlank()) {
                                     "${room.lastMessageSenderName}: "
                                 } else ""
                                 val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
+                                emitFeedback("رسالة جديدة من $notifTitle")
                                 ConnectNotificationHelper.showMessageNotification(
                                     context = appContext,
                                     roomId = room.id,
@@ -446,7 +465,7 @@ class AdiConnectViewModel(
                                 )
                             }
                         } else if (fromOther && _selectedRoomId.value == room.id) {
-                            soundEngine.playPulse()
+                            if (inAppAllowed) soundEngine.playPulse()
                             markRoomRead(room.id)
                         }
                     }
@@ -465,15 +484,18 @@ class AdiConnectViewModel(
                     return@collect
                 }
                 val prof = _myProfile.value
+                val inAppAllowed = localStore.getInAppNotificationsEnabled()
                 reqs.forEach { req ->
                     if (req.id !in knownRequestIds) {
                         knownRequestIds.add(req.id)
                         if (req.toUid == currentUserId &&
                             FriendRequestStatus.fromRaw(req.status) == FriendRequestStatus.PENDING &&
                             prof.notifyFriendRequests &&
-                            localStore.getNotifyFriendRequests()
+                            localStore.getNotifyFriendRequests() &&
+                            inAppAllowed
                         ) {
                             soundEngine.playPulse()
+                            emitFeedback("طلب صداقة جديد من ${req.fromName}")
                             ConnectNotificationHelper.showMessageNotification(
                                 context = appContext,
                                 roomId = "",
@@ -591,6 +613,99 @@ class AdiConnectViewModel(
         localStore.setRoomMuted(roomId, nextMuted)
         _mutedRoomIds.value = localStore.getMutedRoomIds()
         emitFeedback(if (nextMuted) "تم كتم إشعارات هذه المحادثة." else "تم تفعيل إشعارات هذه المحادثة.")
+    }
+
+    fun setInAppNotificationsEnabled(enabled: Boolean) {
+        localStore.setInAppNotificationsEnabled(enabled)
+        _inAppNotificationsEnabled.value = enabled
+        emitFeedback(
+            if (enabled) "تم تفعيل الإشعارات داخل التطبيق."
+            else "تم إيقاف الإشعارات داخل التطبيق (تبقى الإشعارات الخارجية فعّالة)."
+        )
+    }
+
+    fun setHideFriends(hidden: Boolean) {
+        localStore.setHideFriendsList(hidden)
+        _myProfile.value = _myProfile.value.copy(hideFriends = hidden)
+        viewModelScope.launch {
+            socialRepo.updateHideFriends(currentUserId, hidden)
+                .onSuccess {
+                    emitFeedback(
+                        if (hidden) "تم إخفاء قائمة الأصدقاء عن الآخرين."
+                        else "أصبحت قائمة الأصدقاء ظاهرة للآخرين."
+                    )
+                }
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر تحديث إعداد خصوصية الأصدقاء.")
+                }
+        }
+    }
+
+    fun uploadProfileBanner(uri: Uri, onDone: (String) -> Unit = {}) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                emitFeedback("جاري رفع صورة البانر...")
+                val prepared = ConnectMediaHelper.prepareUriForCloudUpload(
+                    context = appContext,
+                    sourceUri = uri,
+                    isImage = true,
+                    isVideo = false
+                ).getOrElse {
+                    emitFeedback(it.localizedMessage ?: "تعذر قراءة صورة البانر.")
+                    return@launch
+                }
+                try {
+                    val uploaded = CloudinaryUploader.uploadFile(
+                        file = prepared.file,
+                        fileName = prepared.fileName,
+                        mimeType = prepared.mimeType,
+                        resourceType = CloudinaryResourceType.IMAGE,
+                        folder = "adi_os_banners/$currentUserId",
+                        onProgress = {}
+                    ).getOrElse { err ->
+                        val msg = (err as? CloudinaryUploadException)?.userMessage
+                            ?: "تعذر رفع صورة البانر — أعد المحاولة."
+                        emitFeedback(msg)
+                        return@launch
+                    }
+                    val bannerUrl = uploaded.secureUrl
+                    val cur = _myProfile.value
+                    _myProfile.value = cur.copy(bannerUrl = bannerUrl)
+                    launch {
+                        runCatching {
+                            adiRepo.updateProfile(
+                                userId = currentUserId,
+                                displayName = cur.displayName.ifBlank { defaultDisplayName },
+                                bannerUrl = bannerUrl
+                            )
+                        }
+                    }
+                    if (cur.username.isNotBlank()) {
+                        socialRepo.updateProfileDetails(
+                            userId = currentUserId,
+                            currentProfile = cur,
+                            displayName = cur.displayName.ifBlank { defaultDisplayName },
+                            rawUsername = cur.username,
+                            bio = cur.bio,
+                            statusText = cur.statusText,
+                            photoUrl = cur.photoUrl,
+                            bannerUrl = bannerUrl,
+                            bannerOffsetY = cur.bannerOffsetY,
+                            bannerZoom = cur.bannerZoom
+                        )
+                    }
+                    soundEngine.playSuccess()
+                    emitFeedback("تم تحديث صورة البانر بنجاح.")
+                    onDone(bannerUrl)
+                } finally {
+                    runCatching { prepared.file.delete() }
+                }
+            } finally {
+                _busy.value = false
+            }
+        }
     }
 
     fun setPresence(online: Boolean) {

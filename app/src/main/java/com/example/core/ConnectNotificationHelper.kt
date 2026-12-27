@@ -204,6 +204,7 @@ object ConnectNotificationHelper {
             .setAutoCancel(true)
             .setVibrate(longArrayOf(0L, 600L, 400L, 600L, 400L))
             .setContentIntent(pendingIntent)
+            .setFullScreenIntent(pendingIntent, true)
             .addAction(0, "فتح المكالمة", pendingIntent)
             .build()
 

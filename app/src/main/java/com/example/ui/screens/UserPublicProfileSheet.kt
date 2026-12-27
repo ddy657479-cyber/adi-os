@@ -18,11 +18,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -57,6 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.core.ConnectMediaHelper
+import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectProfile
 import com.example.data.PrivacyLevel
 import com.example.data.UiState
@@ -72,11 +80,15 @@ fun UserPublicProfileSheet(
     isFriend: Boolean,
     hasPendingRequest: Boolean,
     isBlocked: Boolean,
+    incomingRequest: ConnectFriendRequest? = null,
     localAlias: String = "",
     onSetLocalAlias: (String, String) -> Unit = { _, _ -> },
     onStartChat: (ConnectProfile) -> Unit,
     onSendFriendRequest: (ConnectProfile) -> Unit,
+    onAcceptRequest: (ConnectFriendRequest) -> Unit = {},
+    onDeclineRequest: (ConnectFriendRequest) -> Unit = {},
     onBlockUser: (ConnectProfile) -> Unit,
+    onUnblockUser: (ConnectProfile) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -137,36 +149,89 @@ fun UserPublicProfileSheet(
                     ) profile.photoUrl else ""
                     val showOnline = !isSelf && profile.showOnlineStatus && profile.online
 
-                    // Clean minimal avatar header without unnecessary banner clutter
-                    Box(contentAlignment = Alignment.BottomEnd) {
-                        Box(
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .border(
-                                    2.dp,
-                                    Brush.linearGradient(listOf(primary, secondary)),
-                                    CircleShape
-                                )
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ConnectAvatar(
-                                displayName = effectiveName,
-                                photoUrl = shownPhoto,
-                                size = 82.dp,
-                                accent = primary
+                    // Banner header with transparent gradient + Avatar overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    ) {
+                        if (profile.bannerUrl.isNotBlank()) {
+                            val bannerBmp = remember(profile.bannerUrl) {
+                                if (profile.bannerUrl.startsWith("data:image/")) {
+                                    ConnectMediaHelper.decodeDataUriBitmap(profile.bannerUrl)
+                                } else null
+                            }
+                            AsyncImage(
+                                model = bannerBmp ?: profile.bannerUrl,
+                                contentDescription = "بانر المستخدم",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp),
+                                contentScale = ContentScale.Crop
                             )
-                        }
-                        if (showOnline) {
+                        } else {
                             Box(
                                 modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF22C55E))
-                                    .border(3.dp, MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                primary.copy(alpha = 0.34f),
+                                                secondary.copy(alpha = 0.24f),
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            )
+                                        )
+                                    )
                             )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.9f)
+                                        )
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            contentAlignment = Alignment.BottomEnd
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .border(
+                                        2.5.dp,
+                                        Brush.linearGradient(listOf(primary, secondary)),
+                                        CircleShape
+                                    )
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ConnectAvatar(
+                                    displayName = effectiveName,
+                                    photoUrl = shownPhoto,
+                                    size = 82.dp,
+                                    accent = primary
+                                )
+                            }
+                            if (showOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                        .border(3.dp, MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
+                                )
+                            }
                         }
                     }
 
@@ -225,6 +290,34 @@ fun UserPublicProfileSheet(
                         AdiBadgePill(
                             text = profile.statusText,
                             color = primary
+                        )
+                    }
+
+                    // Friends count OR "القائمة مخفية" when hideFriends is enabled
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(50.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (!isSelf && profile.hideFriends) Icons.Default.VisibilityOff else Icons.Default.People,
+                            contentDescription = null,
+                            tint = if (!isSelf && profile.hideFriends) MaterialTheme.colorScheme.onSurfaceVariant else primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (!isSelf && profile.hideFriends) {
+                                "الأصدقاء: القائمة مخفية"
+                            } else {
+                                "الأصدقاء: ${profile.friendsCount}"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (!isSelf && profile.hideFriends) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -319,6 +412,20 @@ fun UserPublicProfileSheet(
                                         Text("صديق ✓", color = primary)
                                     }
                                 }
+                                incomingRequest != null && !isBlocked -> {
+                                    Button(
+                                        onClick = { onAcceptRequest(incomingRequest) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("public_profile_accept_request_button")
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("قبول")
+                                    }
+                                }
                                 hasPendingRequest -> {
                                     OutlinedButton(
                                         onClick = {},
@@ -340,9 +447,26 @@ fun UserPublicProfileSheet(
                                     ) {
                                         Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("إضافة")
+                                        Text("إضافة صديق")
                                     }
                                 }
+                            }
+                        }
+
+                        if (incomingRequest != null && !isBlocked) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onDeclineRequest(incomingRequest) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("public_profile_decline_request_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("رفض طلب الصداقة")
                             }
                         }
 
@@ -360,8 +484,8 @@ fun UserPublicProfileSheet(
                             Text(if (localAlias.isNotBlank()) "تعديل الاسم المحلي ($localAlias)" else "تغيير الاسم عندي فقط")
                         }
 
+                        Spacer(modifier = Modifier.height(8.dp))
                         if (!isBlocked) {
-                            Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = {
                                     onBlockUser(profile)
@@ -372,14 +496,29 @@ fun UserPublicProfileSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
+                                    .testTag("public_profile_block_button")
                             ) {
                                 Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("حظر المستخدم")
+                                Text("حظر")
                             }
                         } else {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            AdiBadgePill("هذا المستخدم محظور", MaterialTheme.colorScheme.error)
+                            OutlinedButton(
+                                onClick = {
+                                    onUnblockUser(profile)
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("public_profile_unblock_button")
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("إلغاء الحظر")
+                            }
                         }
                     }
 
