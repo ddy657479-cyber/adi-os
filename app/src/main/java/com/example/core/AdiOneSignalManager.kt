@@ -102,6 +102,7 @@ object AdiOneSignalManager {
         }
 
         runCatching {
+            ConnectNotificationHelper.ensureChannel(appContext)
             OneSignal.initWithContext(appContext, appId)
 
             OneSignal.Notifications.addClickListener(object : INotificationClickListener {
@@ -115,13 +116,16 @@ object AdiOneSignalManager {
                 }
             })
 
+            // OneSignal v5 equivalent of deprecated setNotificationWillShowInForegroundHandler
             OneSignal.Notifications.addForegroundLifecycleListener(object : INotificationLifecycleListener {
                 override fun onWillDisplay(event: INotificationWillDisplayEvent) {
                     val data = event.notification.additionalData
                     val roomId = data?.optString("roomId").orEmpty().trim()
                         .ifBlank { data?.optString(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID).orEmpty().trim() }
-                    if (roomId.isNotBlank() && ConnectNotificationHelper.activeOpenRoomId == roomId) {
-                        event.preventDefault()
+                    val inAppEnabled = ConnectLocalStore(appContext).getInAppNotificationsEnabled()
+                    event.preventDefault()
+                    if (inAppEnabled && (roomId.isBlank() || ConnectNotificationHelper.activeOpenRoomId != roomId)) {
+                        event.notification.display()
                     }
                 }
             })
@@ -169,6 +173,11 @@ object AdiOneSignalManager {
 
         runCatching { OneSignal.login(userId) }
             .onFailure { Log.w(TAG, "OneSignal.login failed: ${it.message}") }
+
+        if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+            runCatching { OneSignal.User.pushSubscription.optIn() }
+                .onFailure { Log.w(TAG, "OneSignal optIn failed: ${it.message}") }
+        }
 
         val playerId = runCatching { OneSignal.User.pushSubscription.id }.getOrNull().orEmpty().trim()
         if (playerId.length >= 6) {
@@ -301,9 +310,10 @@ object AdiOneSignalManager {
                 put("roomId", roomId)
                 put(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
             })
-            put("android_channel_id", ConnectNotificationHelper.CHANNEL_ID)
-            put("android_sound", "default")
+            put("existing_android_channel_id", ConnectNotificationHelper.CHANNEL_ID)
+            put("android_visibility", 1)
             put("priority", 10)
+            put("ttl", 86400)
         }
 
         val request = Request.Builder()
@@ -316,7 +326,8 @@ object AdiOneSignalManager {
         runCatching {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "OneSignal push failed: HTTP ${response.code}")
+                    val errorBody = response.body?.string().orEmpty().take(300)
+                    Log.w(TAG, "OneSignal push failed: HTTP ${response.code} $errorBody")
                 }
                 response.isSuccessful
             }

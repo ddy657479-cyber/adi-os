@@ -432,7 +432,14 @@ private fun AdiAuthenticatedShell(
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        if (granted || ConnectNotificationHelper.hasNotificationPermission(context)) {
+            AdiMessagingKeepAliveService.start(context)
+            scope.launch {
+                AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
+            }
+        }
+    }
 
     val remoteUpdateRepo = remember(vm.databaseId) { RemoteUpdateRepository(vm.databaseId) }
     var remoteUpdateConfig by remember { mutableStateOf<RemoteUpdateConfig?>(null) }

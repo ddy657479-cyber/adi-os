@@ -8,9 +8,11 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -27,11 +29,19 @@ class AdiMessagingKeepAliveService : Service() {
         super.onCreate()
         ensureServiceChannel()
         ConnectNotificationHelper.ensureChannel(this)
+        AdiOneSignalManager.init(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildForegroundNotification()
-        runCatching { startForeground(SERVICE_NOTIFICATION_ID, notification) }
+        runCatching {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notification, fgsType)
+        }
         return START_STICKY
     }
 
