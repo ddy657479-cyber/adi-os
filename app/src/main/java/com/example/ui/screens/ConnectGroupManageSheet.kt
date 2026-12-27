@@ -360,7 +360,10 @@ fun ConnectGroupManageSheet(
                     )
                 }
                 items(invitableFriends, key = { "add_${it.friendUid}" }) { friend ->
-                    AdiGlassCard(contentPadding = 10.dp) {
+                    AdiGlassCard(
+                        contentPadding = 10.dp,
+                        onClick = { onOpenUserProfile(friend.friendUid) }
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

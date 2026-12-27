@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,12 +41,16 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +91,7 @@ import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
 import com.example.core.ConnectQrHelper
 import com.example.data.ConnectFriend
+import com.example.data.ConnectProfile
 import com.example.data.UserProfile
 import com.example.data.UsernameAvailability
 import com.example.ui.components.AdiEmptyState
@@ -103,6 +110,9 @@ fun UserProfileScreen(
     messagesCount: Int = 0,
     groupsCount: Int = 0,
     hideFriends: Boolean = false,
+    searchResult: ConnectProfile? = null,
+    searching: Boolean = false,
+    searchError: String? = null,
     usernameAvailability: UsernameAvailability = UsernameAvailability.Idle,
     startInEditMode: Boolean = false,
     onConsumeStartInEditMode: () -> Unit = {},
@@ -111,6 +121,9 @@ fun UserProfileScreen(
     onSaveUsername: (String) -> Unit = {},
     onToggleHideFriends: (Boolean) -> Unit = {},
     onUploadBanner: (Uri) -> Unit = {},
+    onSearchUsername: (String) -> Unit = {},
+    onClearUsernameSearch: () -> Unit = {},
+    onSendFriendRequest: (ConnectProfile) -> Unit = {},
     onOpenFriendProfile: (String) -> Unit = {},
     onOpenChatWithFriend: (ConnectFriend) -> Unit = {},
     onRemoveFriend: (String) -> Unit = {},
@@ -128,6 +141,7 @@ fun UserProfileScreen(
 ) {
     var isEditing by remember { mutableStateOf(false) }
     var showFriendsSheet by remember { mutableStateOf(false) }
+    var showAddFriendSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(startInEditMode) {
         if (startInEditMode) {
@@ -217,174 +231,168 @@ fun UserProfileScreen(
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
-        contentPadding = PaddingValues(top = 0.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(top = 0.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Banner (176.dp with transparent gradient) + Top Bar Overlay
+        // Edge-to-edge 180dp Banner + Overlays + Overlapping Avatar (28dp) & Aligned Identity Row
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-            ) {
-                if (effectiveBanner.isNotBlank()) {
-                    val bannerBmp = remember(effectiveBanner) {
-                        if (effectiveBanner.startsWith("data:image/")) {
-                            ConnectMediaHelper.decodeDataUriBitmap(effectiveBanner)
-                        } else null
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // 1) Full-bleed Banner (180dp) with smooth bottom fade
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                ) {
+                    if (effectiveBanner.isNotBlank()) {
+                        val bannerBmp = remember(effectiveBanner) {
+                            if (effectiveBanner.startsWith("data:image/")) {
+                                ConnectMediaHelper.decodeDataUriBitmap(effectiveBanner)
+                            } else null
+                        }
+                        AsyncImage(
+                            model = bannerBmp ?: effectiveBanner,
+                            contentDescription = "خلفية الملف الشخصي",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            primary.copy(alpha = 0.38f),
+                                            secondary.copy(alpha = 0.24f),
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                    )
+                                )
+                        )
                     }
-                    AsyncImage(
-                        model = bannerBmp ?: effectiveBanner,
-                        contentDescription = "خلفية الملف الشخصي",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
+
+                    // Transparent vertical gradient fading cleanly into screen background
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                Brush.linearGradient(
+                                Brush.verticalGradient(
                                     colors = listOf(
-                                        primary.copy(alpha = 0.34f),
-                                        secondary.copy(alpha = 0.22f),
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                        Color.Black.copy(alpha = 0.38f),
+                                        Color.Transparent,
+                                        bgColor.copy(alpha = 0.55f),
+                                        bgColor
                                     )
                                 )
                             )
                     )
-                }
 
-                // Smooth transparent vertical gradient into background
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.32f),
-                                    Color.Transparent,
-                                    bgColor.copy(alpha = 0.65f),
-                                    bgColor
-                                )
-                            )
-                        )
-                )
+                    // Banner Overlays (explicit LTR coordinates: Menu+Switch left, Camera right)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            // Top-left: Menu (☰) + Account Switch
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = onOpenDrawer,
+                                    modifier = Modifier.testTag("profile_menu_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(bgColor.copy(alpha = 0.68f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Menu,
+                                            contentDescription = "القائمة الجانبية",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onSwitchAccount,
+                                    modifier = Modifier.testTag("profile_switch_account_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(bgColor.copy(alpha = 0.68f))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SwitchAccount,
+                                            contentDescription = "تبديل الحساب",
+                                            tint = primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
 
-                // Top Bar: Menu, Account Switch, and Friends Badge
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(
-                            onClick = onOpenDrawer,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(bgColor.copy(alpha = 0.68f))
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape)
-                                .testTag("profile_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Menu,
-                                contentDescription = "القائمة الجانبية",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(
-                            onClick = onSwitchAccount,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(bgColor.copy(alpha = 0.68f))
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape)
-                                .testTag("profile_switch_account_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SwitchAccount,
-                                contentDescription = "تبديل الحساب",
-                                tint = primary
-                            )
+                            // Bottom-right (يمين البانر): Camera edit banner button
+                            IconButton(
+                                onClick = {
+                                    bannerPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("profile_edit_banner_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(bgColor.copy(alpha = 0.78f))
+                                        .border(1.dp, primary.copy(alpha = 0.65f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = "تغيير صورة البانر",
+                                        tint = primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-
-                    // Friends count badge (top corner of header)
-                    Surface(
-                        onClick = { showFriendsSheet = true },
-                        shape = RoundedCornerShape(50.dp),
-                        color = bgColor.copy(alpha = 0.78f),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .border(1.dp, primary.copy(alpha = 0.6f), RoundedCornerShape(50.dp))
-                            .testTag("profile_friends_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.People,
-                                contentDescription = "قائمة الأصدقاء",
-                                tint = primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "الأصدقاء (${friends.size})",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
                 }
 
-                // Banner Edit Camera Button (bottom-start inside banner)
-                IconButton(
-                    onClick = {
-                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                        .clip(CircleShape)
-                        .background(bgColor.copy(alpha = 0.76f))
-                        .border(1.dp, primary.copy(alpha = 0.55f), CircleShape)
-                        .testTag("profile_edit_banner_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CameraAlt,
-                        contentDescription = "تغيير صورة البانر",
-                        tint = primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
-        // Identity Row Header: Avatar visually LEFT, Name/@username/Codename/Bio visually RIGHT
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                // 2) Overlapping Avatar (fixed 88dp, LEFT, overlaps banner by 28dp) + Aligned Identity Column (RIGHT)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 152.dp, start = 14.dp, end = 14.dp),
                         verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Avatar on the LEFT
-                        Box(modifier = Modifier.size(92.dp)) {
+                        // Fixed-size Avatar overlapping bottom of banner by 28dp
+                        Box(modifier = Modifier.size(88.dp)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(CircleShape)
+                                    .background(bgColor)
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .border(2.5.dp, primary, CircleShape)
+                                    .border(2.dp, primary, CircleShape)
                                     .clickable {
                                         avatarPicker.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -409,14 +417,14 @@ fun UserProfileScreen(
                                         imageVector = Icons.Default.Person,
                                         contentDescription = null,
                                         tint = primary,
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(38.dp)
                                     )
                                 }
                             }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .size(28.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
                                     .background(primary)
                                     .border(2.dp, bgColor, CircleShape),
@@ -426,32 +434,128 @@ fun UserProfileScreen(
                                     imageVector = Icons.Default.CameraAlt,
                                     contentDescription = "تغيير الصورة الشخصية",
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
 
-                        // Name, @username, Codename, Bio on the RIGHT
+                        // Single-aligned RTL column to the RIGHT of the avatar, starting just below banner edge
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 30.dp),
                                 horizontalAlignment = Alignment.Start,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Start
-                                )
+                                // Name + Friends pill + Add Friend button right next to the name
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(50.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                                            .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
+                                            .clickable { showFriendsSheet = true }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                                            .testTag("profile_friends_badge"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.People,
+                                                contentDescription = "الأصدقاء",
+                                                tint = primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "${friends.size}",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .background(primary.copy(alpha = 0.16f))
+                                            .border(1.dp, primary.copy(alpha = 0.65f), CircleShape)
+                                            .clickable {
+                                                onClearUsernameSearch()
+                                                showAddFriendSheet = true
+                                            }
+                                            .padding(7.dp)
+                                            .testTag("profile_add_friend_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PersonAdd,
+                                            contentDescription = "إضافة صديق",
+                                            tint = primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                // Badges directly under the name
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    badges.forEach { badge ->
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50.dp))
+                                                .background(badge.color.copy(alpha = 0.14f))
+                                                .border(1.dp, badge.color.copy(alpha = 0.4f), RoundedCornerShape(50.dp))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = badge.icon,
+                                                contentDescription = null,
+                                                tint = badge.color,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = badge.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = badge.color
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // @username · Codename aligned directly below badges
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
                                         text = buildString {
                                             if (publicUsername.isNotBlank()) {
                                                 append("@$publicUsername")
-                                                append("  ·  ")
+                                                append(" · ")
                                             }
                                             append(codename)
                                         },
@@ -464,10 +568,12 @@ fun UserProfileScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+
+                                // Bio aligned on the same edge
                                 if (bio.isNotBlank()) {
                                     Text(
                                         text = bio,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
@@ -478,39 +584,17 @@ fun UserProfileScreen(
                         }
                     }
                 }
+            }
+        }
 
-                // Achievement Badges Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    badges.forEach { badge ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50.dp))
-                                .background(badge.color.copy(alpha = 0.14f))
-                                .border(1.dp, badge.color.copy(alpha = 0.45f), RoundedCornerShape(50.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = badge.icon,
-                                contentDescription = null,
-                                tint = badge.color,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = badge.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = badge.color
-                            )
-                        }
-                    }
-                }
-
+        // Balanced Stats + Edit Button
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 // 3 Sleek Stats (الأصدقاء، الرسائل، المجموعات)
                 Row(
                     modifier = Modifier
@@ -531,7 +615,7 @@ fun UserProfileScreen(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(28.dp)
+                            .height(26.dp)
                             .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                     )
                     ProfileStatCounter(
@@ -542,7 +626,7 @@ fun UserProfileScreen(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(28.dp)
+                            .height(26.dp)
                             .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                     )
                     ProfileStatCounter(
@@ -593,6 +677,137 @@ fun UserProfileScreen(
             onRemoveFriend = onRemoveFriend,
             onDismiss = { showFriendsSheet = false }
         )
+    }
+
+    if (showAddFriendSheet) {
+        ProfileAddFriendSheet(
+            searchResult = searchResult,
+            searching = searching,
+            searchError = searchError,
+            onSearch = onSearchUsername,
+            onOpenProfile = { uid ->
+                showAddFriendSheet = false
+                onOpenFriendProfile(uid)
+            },
+            onSendRequest = { target ->
+                onSendFriendRequest(target)
+                showAddFriendSheet = false
+            },
+            onDismiss = {
+                onClearUsernameSearch()
+                showAddFriendSheet = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileAddFriendSheet(
+    searchResult: ConnectProfile?,
+    searching: Boolean,
+    searchError: String?,
+    onSearch: (String) -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onSendRequest: (ConnectProfile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.PersonAdd, null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "إضافة صديق عبر @username",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it.trim().take(24) },
+                        label = { Text("Username") },
+                        prefix = { Text("@") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_add_friend_input")
+                    )
+                }
+                Button(
+                    onClick = { onSearch(query) },
+                    enabled = query.length >= 3 && !searching,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    if (searching) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Search, contentDescription = "بحث")
+                    }
+                }
+            }
+            if (!searchError.isNullOrBlank()) {
+                Text(
+                    text = searchError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            if (searchResult != null) {
+                AdiGlassCard(
+                    contentPadding = 12.dp,
+                    onClick = { onOpenProfile(searchResult.userId) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ConnectAvatar(searchResult.displayName, searchResult.photoUrl, size = 44.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = searchResult.displayName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = searchResult.handleDisplay,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { onSendRequest(searchResult) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("إرسال طلب")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -813,6 +1028,7 @@ private fun EditProfileView(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
+            .statusBarsPadding()
             .imePadding()
     ) {
         // Top App Bar

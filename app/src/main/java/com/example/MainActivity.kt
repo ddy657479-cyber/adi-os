@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -717,6 +718,10 @@ private fun AdiAuthenticatedShell(
                         containerColor = Color.Transparent,
                         contentWindowInsets = when {
                             isConnectFullScreen -> WindowInsets.safeDrawing.exclude(WindowInsets.ime)
+                            currentModule == AdiModule.USER_PROFILE && !isWide ->
+                                WindowInsets.safeDrawing.exclude(WindowInsets.statusBars).exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime)
+                            currentModule == AdiModule.USER_PROFILE ->
+                                WindowInsets.safeDrawing.exclude(WindowInsets.statusBars)
                             !isWide -> WindowInsets.safeDrawing.exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime)
                             else -> WindowInsets.safeDrawing
                         },
@@ -838,6 +843,9 @@ private fun AdiAuthenticatedShell(
                                         messagesCount = connectRooms.count { !it.isSelfChat(userId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT },
                                         groupsCount = connectRooms.count { ConnectRoomType.fromRaw(it.roomType) != ConnectRoomType.DIRECT },
                                         hideFriends = connectProfile.hideFriends,
+                                        searchResult = connectSearchResult,
+                                        searching = connectSearching,
+                                        searchError = connectSearchError,
                                         usernameAvailability = connectUsernameAvailability,
                                         startInEditMode = profileStartInEdit,
                                         onConsumeStartInEditMode = { profileStartInEdit = false },
@@ -846,6 +854,9 @@ private fun AdiAuthenticatedShell(
                                         onSaveUsername = { newUsername -> connectVm.updateUsernameOnly(newUsername) },
                                         onToggleHideFriends = connectVm::setHideFriends,
                                         onUploadBanner = { uri -> connectVm.uploadProfileBanner(uri) },
+                                        onSearchUsername = connectVm::searchUsername,
+                                        onClearUsernameSearch = connectVm::clearUsernameSearch,
+                                        onSendFriendRequest = connectVm::sendFriendRequest,
                                         onOpenFriendProfile = connectVm::openUserProfile,
                                         onOpenChatWithFriend = { friend ->
                                             currentModule = AdiModule.CONNECT
