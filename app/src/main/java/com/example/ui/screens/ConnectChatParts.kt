@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,10 +35,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -47,6 +52,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
@@ -58,6 +65,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -70,6 +78,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +97,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -95,6 +105,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +122,7 @@ import com.example.data.ConnectMessageType
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val QuickEmojis = listOf(
     "😄", "❤️", "🔥", "👍", "😎", "👋", "👏", "🤝", "💯", "✨",
@@ -245,6 +257,7 @@ internal fun ConnectChatHeader(
     roomPhoto: String,
     subtitle: String,
     isGroup: Boolean,
+    isSelfChat: Boolean = false,
     isMuted: Boolean,
     peerOnline: Boolean = false,
     onBack: () -> Unit,
@@ -258,7 +271,7 @@ internal fun ConnectChatHeader(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val ringAccent = if (isGroup) primary else secondary
+    val ringAccent = if (isGroup || isSelfChat) primary else secondary
 
     Surface(
         color = Color.Black.copy(alpha = 0.90f),
@@ -287,19 +300,37 @@ internal fun ConnectChatHeader(
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(
-                            enabled = isGroup || onOpenPeerProfile != null,
+                            enabled = !isSelfChat && (isGroup || onOpenPeerProfile != null),
                             onClick = { if (isGroup) onManageGroup() else onOpenPeerProfile?.invoke() }
                         )
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    GlowingConnectAvatar(
-                        displayName = roomTitle,
-                        photoUrl = roomPhoto,
-                        size = 42.dp,
-                        ringColor = ringAccent
-                    )
+                    if (isSelfChat) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(primary.copy(alpha = 0.18f))
+                                .border(1.5.dp, primary.copy(alpha = 0.85f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = "ملاحظاتي",
+                                tint = primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        GlowingConnectAvatar(
+                            displayName = roomTitle,
+                            photoUrl = roomPhoto,
+                            size = 42.dp,
+                            ringColor = ringAccent
+                        )
+                    }
 
                     Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -314,12 +345,14 @@ internal fun ConnectChatHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Icon(
-                            imageVector = Icons.Default.Verified,
-                            contentDescription = "محادثة موثقة",
-                            tint = primary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (!isSelfChat) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = "محادثة موثقة",
+                                tint = primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         if (isMuted) {
                             Icon(
                                 imageVector = Icons.Default.NotificationsOff,
@@ -333,19 +366,21 @@ internal fun ConnectChatHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (peerOnline) Color(0xFF22C55E)
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                        )
+                        if (!isSelfChat) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (peerOnline) Color(0xFF22C55E)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    )
+                            )
+                        }
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = if (peerOnline) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (peerOnline && !isSelfChat) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -353,18 +388,20 @@ internal fun ConnectChatHeader(
                     }
                 }
 
-                IconButton(
-                    onClick = onStartCall,
-                    modifier = Modifier.testTag("connect_start_call_button")
-                ) {
-                    Icon(Icons.Default.Call, contentDescription = "بدء مكالمة صوتية", tint = primary, modifier = Modifier.size(21.dp))
-                }
+                if (!isSelfChat) {
+                    IconButton(
+                        onClick = onStartCall,
+                        modifier = Modifier.testTag("connect_start_call_button")
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = "بدء مكالمة صوتية", tint = primary, modifier = Modifier.size(21.dp))
+                    }
 
-                IconButton(
-                    onClick = onStartVideoCall,
-                    modifier = Modifier.testTag("connect_start_video_call_button")
-                ) {
-                    Icon(Icons.Default.Videocam, contentDescription = "بدء مكالمة فيديو", tint = secondary, modifier = Modifier.size(22.dp))
+                    IconButton(
+                        onClick = onStartVideoCall,
+                        modifier = Modifier.testTag("connect_start_video_call_button")
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "بدء مكالمة فيديو", tint = secondary, modifier = Modifier.size(22.dp))
+                    }
                 }
 
                 menuContent()
@@ -464,9 +501,16 @@ internal fun ConnectMessageBubble(
     isSent: Boolean,
     isRead: Boolean,
     isHighlighted: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     playbackState: VoicePlaybackState,
+    savedVideoPosMs: Int = 0,
+    onToggleSelect: () -> Unit = {},
+    onSwipeReply: () -> Unit = {},
     onToggleVoicePlay: () -> Unit,
+    onCycleVoiceSpeed: () -> Unit = {},
     onOpenMedia: () -> Unit = {},
+    onDownloadMedia: () -> Unit = {},
     onToggleReaction: (String) -> Unit,
     onOpenReactionsDetail: () -> Unit,
     onJumpToReply: (String) -> Unit = {},
@@ -478,16 +522,90 @@ internal fun ConnectMessageBubble(
     val msgType = ConnectMessageType.fromRaw(msg.messageType)
     val senderAccent = if (abs(msg.senderId.hashCode()) % 2 == 0) primary else secondary
     val incomingRing = if (isGroup) senderAccent else secondary
+    val density = LocalDensity.current
+    val swipeThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val maxSwipePx = remember(density) { with(density) { 78.dp.toPx() } }
+    var dragOffsetPx by remember(msg.id) { mutableFloatStateOf(0f) }
 
     // Force physical alignment: my sent messages strictly LEFT, received messages strictly RIGHT.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isSelected) Modifier.background(primary.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    else Modifier
+                )
+                .then(
+                    if (!msg.deletedForEveryone && !isSelectionMode) {
+                        Modifier.pointerInput(msg.id, isMine) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (abs(dragOffsetPx) >= swipeThresholdPx) {
+                                        onSwipeReply()
+                                    }
+                                    dragOffsetPx = 0f
+                                },
+                                onDragCancel = { dragOffsetPx = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    // Allow swiping inward for both sent (left->right) and received (right->left)
+                                    val next = if (isMine) {
+                                        (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
+                                    } else {
+                                        (dragOffsetPx + dragAmount).coerceIn(-maxSwipePx, 0f)
+                                    }
+                                    dragOffsetPx = next
+                                }
+                            )
+                        }
+                    } else Modifier
+                )
+        ) {
             val bubbleMaxWidth = (maxWidth * 0.85f).coerceIn(248.dp, 360.dp)
+            if (abs(dragOffsetPx) > 10f) {
+                Box(
+                    modifier = Modifier
+                        .align(if (isMine) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 14.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (abs(dragOffsetPx) >= swipeThresholdPx) primary.copy(alpha = 0.30f)
+                            else Color.Black.copy(alpha = 0.45f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                        contentDescription = "سحب للرد",
+                        tint = if (abs(dragOffsetPx) >= swipeThresholdPx) primary else Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(dragOffsetPx.roundToInt(), 0) },
                 horizontalArrangement = if (isMine) Arrangement.Start else Arrangement.End,
                 verticalAlignment = Alignment.Bottom
             ) {
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .padding(end = 4.dp)
+                            .clickable(onClick = onToggleSelect),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = if (isSelected) "محدد" else "تحديد",
+                            tint = if (isSelected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
                 // In LTR parent: bottomStart = physical left, bottomEnd = physical right
                 val bubbleShape = RoundedCornerShape(
                     topStart = 16.dp,
@@ -511,6 +629,7 @@ internal fun ConnectMessageBubble(
                     )
                 }
                 val bubbleBorder = when {
+                    isSelected -> primary
                     isHighlighted -> Color(0xFFFFD54F)
                     isMine -> primary.copy(alpha = 0.85f)
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
@@ -521,14 +640,18 @@ internal fun ConnectMessageBubble(
                         .widthIn(min = 74.dp, max = bubbleMaxWidth)
                         .clip(bubbleShape)
                         .background(bubbleBackground)
-                        .border(if (isHighlighted) 2.dp else 1.dp, bubbleBorder, bubbleShape)
+                        .border(if (isHighlighted || isSelected) 2.dp else 1.dp, bubbleBorder, bubbleShape)
                         .combinedClickable(
                             onClick = {
-                                if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
+                                if (isSelectionMode) {
+                                    onToggleSelect()
+                                } else if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
                                     onOpenMedia()
                                 }
                             },
-                            onLongClick = onLongClick
+                            onLongClick = {
+                                if (isSelectionMode) onToggleSelect() else onLongClick()
+                            }
                         )
                         .padding(
                             horizontal = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 12.dp,
@@ -538,6 +661,28 @@ internal fun ConnectMessageBubble(
                     // Restore proper Arabic RTL reading direction inside each bubble
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (msg.forwarded && !msg.deletedForEveryone) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(bottom = 1.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Forward,
+                                        contentDescription = null,
+                                        tint = secondary.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "تم إعادة التوجيه",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                                        ),
+                                        color = secondary.copy(alpha = 0.92f)
+                                    )
+                                }
+                            }
                             if (!isMine && isGroup && msg.senderName.isNotBlank()) {
                                 Text(
                                     text = msg.senderName,
@@ -654,14 +799,15 @@ internal fun ConnectMessageBubble(
                         val posterModel: Any? = thumbBmp ?: remember(msg.mediaUrl) {
                             com.example.core.CloudinaryUploader.deriveVideoPosterUrl(msg.mediaUrl).takeIf { it.isNotBlank() }
                         }
-                        val hasPlayableSource = msg.mediaUrl.startsWith("https://", ignoreCase = true) || msg.hasMediaData
+                        val isCloudUrl = msg.mediaUrl.startsWith("https://", ignoreCase = true)
+                        val hasPlayableSource = isCloudUrl || msg.hasMediaData
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 176.dp, max = 272.dp)
-                                .height(162.dp)
+                                .widthIn(min = 176.dp, max = 256.dp)
+                                .height(148.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
-                                .clickable(enabled = hasPlayableSource, onClick = onOpenMedia),
+                                .clickable(enabled = hasPlayableSource && !isSelectionMode, onClick = onOpenMedia),
                             contentAlignment = Alignment.Center
                         ) {
                             if (posterModel != null) {
@@ -693,6 +839,39 @@ internal fun ConnectMessageBubble(
                                         text = "الفيديو غير متاح",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isCloudUrl && !isSelectionMode) {
+                                IconButton(
+                                    onClick = onDownloadMedia,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.62f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "تنزيل الفيديو",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (savedVideoPosMs > 2000) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(primary.copy(alpha = 0.88f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "استئناف",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                        color = Color.Black
                                     )
                                 }
                             }
@@ -792,12 +971,17 @@ internal fun ConnectMessageBubble(
                                     )
                                 }
                             }
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "فتح أو تحميل الملف",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            IconButton(
+                                onClick = onDownloadMedia,
+                                enabled = !isSelectionMode
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "تنزيل الملف",
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                     ConnectMessageType.VOICE -> {
@@ -877,6 +1061,32 @@ internal fun ConnectMessageBubble(
                                             ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+                                    val speedLabel = when (playbackState.playbackSpeed) {
+                                        1.5f -> "1.5x"
+                                        2.0f -> "2x"
+                                        else -> "1x"
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background((if (isActive) primary else MaterialTheme.colorScheme.outline).copy(alpha = 0.22f))
+                                            .clickable(enabled = !isSelectionMode, onClick = onCycleVoiceSpeed)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Text(
+                                                text = speedLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = if (isActive) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1002,6 +1212,7 @@ internal fun ConnectComposerBar(
     replyTarget: ConnectMessage?,
     editTarget: ConnectMessage?,
     isRecording: Boolean,
+    isRecordingLocked: Boolean = false,
     recordingSeconds: Int,
     previewClip: RecordedVoiceClip?,
     previewPlaying: Boolean,
@@ -1015,6 +1226,7 @@ internal fun ConnectComposerBar(
     onPickFile: () -> Unit = {},
     onSendDirectLink: () -> Unit = {},
     onStartRecording: () -> Unit,
+    onToggleLockRecording: () -> Unit = {},
     onStopRecording: () -> Unit,
     onCancelRecording: () -> Unit,
     onTogglePreviewPlay: () -> Unit,
@@ -1183,13 +1395,23 @@ internal fun ConnectComposerBar(
                         IconButton(onClick = onCancelRecording) {
                             Icon(Icons.Default.Delete, contentDescription = "إلغاء التسجيل", tint = MaterialTheme.colorScheme.error)
                         }
+                        IconButton(
+                            onClick = onToggleLockRecording,
+                            modifier = Modifier.testTag("connect_lock_recording_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isRecordingLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = if (isRecordingLocked) "التسجيل مقفل" else "قفل التسجيل المستمر",
+                                tint = if (isRecordingLocked) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f))
                                 .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1203,7 +1425,12 @@ internal fun ConnectComposerBar(
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.error)
                                 )
-                                Text("جاري التسجيل...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                                Text(
+                                    text = if (isRecordingLocked) "مقفل · تحدث بحرية" else "جاري التسجيل...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1
+                                )
                             }
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Text(

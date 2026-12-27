@@ -65,7 +65,7 @@ object CloudinaryUploader {
     const val CLOUD_NAME = "n4dj2cw8"
     const val UPLOAD_PRESET = "ml_default"
 
-    private const val LARGE_UPLOAD_WARNING_BYTES = 25L * 1024L * 1024L
+    private const val LARGE_UPLOAD_WARNING_BYTES = 15L * 1024L * 1024L
     private const val FRIENDLY_GENERIC_ERROR = "تعذر رفع الملف — أعد المحاولة."
     private const val FRIENDLY_NETWORK_ERROR = "تعذر الاتصال بالخادم — تحقق من الإنترنت وأعد المحاولة."
     private const val FRIENDLY_TIMEOUT_ERROR = "انتهت مهلة الرفع — تحقق من سرعة الإنترنت وأعد المحاولة."
@@ -119,7 +119,7 @@ object CloudinaryUploader {
         val label = ConnectMediaHelper.formatFileSize(size)
         val warning = when {
             isVideo && size >= LARGE_UPLOAD_WARNING_BYTES ->
-                "حجم الفيديو كبير ($label) — قد يستغرق الرفع وقتاً أطول."
+                "حجم الفيديو كبير ($label) — قد يستهلك مساحة حصة Cloudinary المجانية."
             !isImage && !isVideo && size >= LARGE_UPLOAD_WARNING_BYTES ->
                 "حجم الملف كبير ($label) — يُفضّل الاتصال بشبكة Wi‑Fi."
             else -> null

@@ -233,12 +233,17 @@ data class ConnectRoom(
         )
     }
 
+    fun isSelfChat(currentUid: String): Boolean =
+        ConnectRoomType.fromRaw(roomType) == ConnectRoomType.DIRECT &&
+            (directKey == "saved__$currentUid" || (memberUids.size == 1 && memberUids.firstOrNull() == currentUid))
+
     fun peerUid(currentUid: String): String? =
-        if (ConnectRoomType.fromRaw(roomType) == ConnectRoomType.DIRECT) {
+        if (ConnectRoomType.fromRaw(roomType) == ConnectRoomType.DIRECT && !isSelfChat(currentUid)) {
             memberUids.firstOrNull { it != currentUid }
         } else null
 
     fun displayTitleFor(currentUid: String): String {
+        if (isSelfChat(currentUid)) return "ملاحظاتي"
         val peer = peerUid(currentUid)
         return if (peer != null) {
             memberInfo(peer).displayName.ifBlank { title.ifBlank { "محادثة خاصة" } }
@@ -250,6 +255,7 @@ data class ConnectRoom(
     }
 
     fun displayPhotoFor(currentUid: String): String {
+        if (isSelfChat(currentUid)) return ""
         val peer = peerUid(currentUid)
         return if (peer != null) memberInfo(peer).photoUrl else photoUrl
     }
@@ -284,6 +290,7 @@ data class ConnectMessage(
     val replyToText: String = "",
     val replyToSenderName: String = "",
     val edited: Boolean = false,
+    val forwarded: Boolean = false,
     val stickerId: String = "",
     val audioDurationSec: Int = 0,
     val hasVoiceData: Boolean = false,
@@ -379,6 +386,9 @@ data class ConnectStatus(
     val text: String = "",
     val bgColorHex: String = "#0B2E22",
     val imageBase64: String = "",
+    val mediaUrl: String = "",
+    val mediaType: String = "TEXT",
+    val durationSec: Int = 0,
     val visibility: String = "EVERYONE",
     val allowedUids: List<String> = emptyList(),
     val expiresAt: Timestamp? = null,

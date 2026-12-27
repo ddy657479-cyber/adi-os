@@ -478,6 +478,7 @@ class AdiConnectViewModel(
         }
 
         // Watch incoming voice calls
+        var lastNotifiedCallId: String? = null
         viewModelScope.launch {
             activeCallsState.collect { st ->
                 if (st !is UiState.Success) return@collect
@@ -491,6 +492,21 @@ class AdiConnectViewModel(
                 _incomingCall.value = ringing
                 if (ringing != null) {
                     soundEngine.playPulse()
+                    if (ringing.id != lastNotifiedCallId) {
+                        lastNotifiedCallId = ringing.id
+                        ConnectNotificationHelper.showIncomingCallNotification(
+                            context = appContext,
+                            callId = ringing.id,
+                            roomId = ringing.roomId,
+                            callerName = ringing.callerName.ifBlank { ringing.roomTitle },
+                            isVideo = ringing.isVideoCall
+                        )
+                    }
+                } else {
+                    lastNotifiedCallId?.let { oldId ->
+                        ConnectNotificationHelper.cancelCallNotification(appContext, oldId)
+                    }
+                    lastNotifiedCallId = null
                 }
             }
         }
@@ -848,9 +864,23 @@ class AdiConnectViewModel(
         }
     }
 
+    fun openSavedMessages() {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = connectRepo.openOrCreateSavedMessagesRoom(currentUserId, _myProfile.value)
+            _busy.value = false
+            result.onSuccess { room ->
+                openRoom(room.id)
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر فتح ملاحظاتي.")
+            }
+        }
+    }
+
     fun openRoom(roomId: String) {
         if (_selectedRoomId.value == roomId) return
         _selectedRoomId.value = roomId
+        ConnectNotificationHelper.activeOpenRoomId = roomId
         _unreadRoomIds.value = _unreadRoomIds.value - roomId
         _messagesState.value = UiState.Loading
         _typingUsers.value = emptyList()
@@ -907,6 +937,7 @@ class AdiConnectViewModel(
         peerProfileListenerJob = null
         _activePeerProfile.value = null
         _selectedRoomId.value = null
+        ConnectNotificationHelper.activeOpenRoomId = null
         _typingUsers.value = emptyList()
         _messagesState.value = UiState.Success(emptyList())
     }
@@ -1480,7 +1511,85 @@ class AdiConnectViewModel(
         deleteMessageForEveryone(roomId, messageId)
     }
 
-    // --- 24h Statuses / Stories ---
+    fun deleteMultipleMessagesForMe(roomId: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        viewModelScope.launch {
+            var count = 0
+            messageIds.distinct().forEach { id ->
+                connectRepo.deleteMessageForMe(currentUserId, roomId, id).onSuccess { count++ }
+            }
+            if (count > 0) emitFeedback("تم حذف $count رسالة لديك.")
+        }
+    }
+
+    fun deleteMultipleMessagesForEveryone(roomId: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        viewModelScope.launch {
+            var count = 0
+            messageIds.distinct().forEach { id ->
+                connectRepo.deleteMessageForEveryone(currentUserId, roomId, id).onSuccess { count++ }
+            }
+            if (count > 0) emitFeedback("تم حذف $count رسالة لدى الجميع.")
+        }
+    }
+
+    fun forwardMessages(
+        messages: List<ConnectMessage>,
+        targetRooms: List<ConnectRoom>,
+        includeSavedMessages: Boolean,
+        onDone: () -> Unit = {}
+    ) {
+        if (messages.isEmpty() || (targetRooms.isEmpty() && !includeSavedMessages)) return
+        viewModelScope.launch {
+            _busy.value = true
+            val finalRooms = targetRooms.toMutableList()
+            if (includeSavedMessages) {
+                connectRepo.openOrCreateSavedMessagesRoom(currentUserId, _myProfile.value)
+                    .onSuccess { saved ->
+                        if (finalRooms.none { it.id == saved.id }) {
+                            finalRooms.add(0, saved)
+                        }
+                    }
+                    .onFailure {
+                        emitFeedback(it.localizedMessage ?: "تعذر الوصول إلى ملاحظاتي.")
+                    }
+            }
+            var successCount = 0
+            finalRooms.forEach { target ->
+                messages.forEach { msg ->
+                    connectRepo.forwardMessage(
+                        userId = currentUserId,
+                        myProfile = _myProfile.value,
+                        sourceMsg = msg,
+                        targetRoom = target
+                    ).onSuccess { successCount++ }
+                }
+            }
+            _busy.value = false
+            if (successCount > 0) {
+                soundEngine.playSuccess()
+                val destLabel = if (finalRooms.size == 1 && finalRooms.first().isSelfChat(currentUserId)) {
+                    "إلى ملاحظاتي"
+                } else {
+                    "إلى ${finalRooms.size} محادثة"
+                }
+                emitFeedback("تمت إعادة التوجيه $destLabel.")
+                onDone()
+            } else {
+                emitFeedback("تعذر إعادة توجيه الرسالة — حاول مجدداً.")
+            }
+        }
+    }
+
+    fun cycleVoiceSpeed(): Float = voicePlayer.cycleSpeed()
+
+    fun getVideoPositionMs(messageId: String): Int = localStore.getVideoPositionMs(messageId)
+
+    fun setVideoPositionMs(messageId: String, positionMs: Int) {
+        localStore.setVideoPositionMs(messageId, positionMs)
+    }
+
+    // --- 24h Statuses / Stories (Text / Image / Short Video via Cloudinary) ---
     fun createStatus(
         text: String,
         imageBase64: String,
@@ -1499,7 +1608,8 @@ class AdiConnectViewModel(
                 imageBase64 = imageBase64,
                 bgColorHex = bgColorHex,
                 visibility = visibility,
-                friendUids = friendUids
+                friendUids = friendUids,
+                mediaType = if (imageBase64.length >= 20) "IMAGE" else "TEXT"
             )
             _busy.value = false
             result.onSuccess {
@@ -1509,6 +1619,137 @@ class AdiConnectViewModel(
             }.onFailure {
                 emitFeedback(it.localizedMessage ?: "تعذر نشر الحالة.")
             }
+        }
+    }
+
+    fun createMediaStatus(
+        text: String,
+        mediaUri: Uri,
+        isVideo: Boolean,
+        bgColorHex: String,
+        visibility: String,
+        onProgress: (Float) -> Unit = {},
+        onDone: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val prep = ConnectMediaHelper.prepareUriForCloudUpload(
+                    context = appContext,
+                    sourceUri = mediaUri,
+                    isImage = !isVideo,
+                    isVideo = isVideo
+                )
+                val prepared = prep.getOrElse {
+                    val msg = it.localizedMessage ?: "تعذر قراءة وسائط الحالة."
+                    emitFeedback(msg)
+                    onError(msg)
+                    return@launch
+                }
+                try {
+                    val preCheck = CloudinaryUploader.inspectBeforeUpload(
+                        file = prepared.file,
+                        mimeType = prepared.mimeType,
+                        isImage = !isVideo,
+                        isVideo = isVideo
+                    )
+                    if (!preCheck.ok) {
+                        val msg = preCheck.errorMessage ?: "الملف المختار غير صالح."
+                        emitFeedback(msg)
+                        onError(msg)
+                        return@launch
+                    }
+                    preCheck.warningMessage?.let { emitFeedback(it) }
+
+                    val uploaded = CloudinaryUploader.uploadFile(
+                        file = prepared.file,
+                        fileName = prepared.fileName,
+                        mimeType = prepared.mimeType,
+                        resourceType = if (isVideo) CloudinaryResourceType.VIDEO else CloudinaryResourceType.IMAGE,
+                        folder = "adi_os_status/$currentUserId",
+                        onProgress = onProgress
+                    ).getOrElse { err ->
+                        val msg = (err as? CloudinaryUploadException)?.userMessage
+                            ?: "تعذر رفع وسائط الحالة — أعد المحاولة."
+                        emitFeedback(msg)
+                        onError(msg)
+                        return@launch
+                    }
+
+                    val friendUids = (friendsState.value as? UiState.Success)?.data?.map { it.friendUid }.orEmpty()
+                    val resolvedDur = if (prepared.durationSec > 0) prepared.durationSec else uploaded.durationSec
+                    socialRepo.createStatus(
+                        userId = currentUserId,
+                        profile = _myProfile.value,
+                        text = text,
+                        imageBase64 = "",
+                        bgColorHex = bgColorHex,
+                        visibility = visibility,
+                        friendUids = friendUids,
+                        mediaUrl = uploaded.secureUrl,
+                        mediaType = if (isVideo) "VIDEO" else "IMAGE",
+                        durationSec = resolvedDur
+                    ).onSuccess {
+                        soundEngine.playSuccess()
+                        emitFeedback("تم نشر حالتك (تختفي تلقائياً بعد 24 ساعة).")
+                        onDone()
+                    }.onFailure { err ->
+                        val msg = err.localizedMessage ?: "تعذر حفظ الحالة على السحابة."
+                        emitFeedback(msg)
+                        onError(msg)
+                    }
+                } finally {
+                    runCatching { prepared.file.delete() }
+                }
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun replyToStatus(status: ConnectStatus, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isEmpty() || status.userId == currentUserId) return
+        viewModelScope.launch {
+            _busy.value = true
+            val result = socialRepo.openOrCreateDirectChatWithFriend(
+                userId = currentUserId,
+                myProfile = _myProfile.value,
+                peerUid = status.userId,
+                peerName = status.displayName,
+                peerPhotoUrl = status.photoUrl,
+                peerCodename = if (status.username.isNotBlank()) "@${status.username}" else "ADI"
+            )
+            result.onSuccess { roomId ->
+                val targetRoom = (roomsState.value as? UiState.Success)?.data?.firstOrNull { it.id == roomId }
+                    ?: ConnectRoom(
+                        id = roomId,
+                        roomType = ConnectRoomType.DIRECT.name,
+                        title = status.displayName,
+                        ownerId = currentUserId,
+                        memberUids = listOf(currentUserId, status.userId).sorted(),
+                        adminUids = listOf(currentUserId, status.userId).sorted(),
+                        directKey = roomId
+                    )
+                val statusPreview = status.text.ifBlank { if (status.mediaType == "VIDEO") "حالة فيديو" else "حالة صورة" }.take(60)
+                val messageBody = "رد على حالتك ($statusPreview): $clean"
+                connectRepo.sendMessage(
+                    userId = currentUserId,
+                    room = targetRoom,
+                    myProfile = _myProfile.value,
+                    text = messageBody
+                ).onSuccess {
+                    soundEngine.playSuccess()
+                    emitFeedback("تم إرسال ردك على حالة ${status.displayName}.")
+                }.onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر إرسال الرد.")
+                }
+            }.onFailure {
+                emitFeedback(it.localizedMessage ?: "تعذر فتح المحادثة للرد على الحالة.")
+            }
+            _busy.value = false
         }
     }
 

@@ -1,0 +1,17 @@
+{
+  "name": "adi-os-functions",
+  "description": "Firebase Cloud Functions v2 for ADI CONNECT FCM push notifications (messages & calls)",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.2.0"
+  },
+  "private": true
+}

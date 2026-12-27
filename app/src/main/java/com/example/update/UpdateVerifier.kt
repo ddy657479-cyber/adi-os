@@ -114,7 +114,7 @@ class UpdateVerifier(
         if (archive.signingCertSha256 != installed.signingCertSha256) {
             safeDelete(apkFile)
             return@withContext ApkVerificationResult.Rejected(
-                "شهادة توقيع ملف APK غير مطابقة للنسخة المثبتة. تم رفض التحديث لحماية بياناتك."
+                "توقيع ملف التحديث (APK) مختلف عن النسخة المثبتة حالياً. لحماية بياناتك أوقف التثبيت التلقائي؛ إذا كنت متأكداً من مصدر الإصدار الجديد وتريد استبدال مفتاح التوقيع، احذف النسخة القديمة أولاً ثم ثبّت الجديدة."
             )
         }
 

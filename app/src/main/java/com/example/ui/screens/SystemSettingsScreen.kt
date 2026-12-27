@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolumeUp
@@ -37,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,9 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.BuildConfig
+import com.example.core.ConnectNotificationHelper
 import com.example.data.ThemeAccent
 import com.example.data.UserProfile
 import com.example.data.UserSession
@@ -85,6 +93,22 @@ fun SystemSettingsScreen(
     val activeAccent = ThemeAccent.fromRaw(profile?.themeAccent)
     val soundEnabled = profile?.soundEnabled ?: true
     val motionReduced = profile?.motionReduced ?: false
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var notifGranted by remember { mutableStateOf(ConnectNotificationHelper.hasNotificationPermission(context)) }
+    var batteryUnrestricted by remember { mutableStateOf(ConnectNotificationHelper.isIgnoringBatteryOptimizations(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = ConnectNotificationHelper.hasNotificationPermission(context)
+                batteryUnrestricted = ConnectNotificationHelper.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var confirmClearNotifications by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -251,6 +275,88 @@ fun SystemSettingsScreen(
                 }
             }
 
+            // Notifications & Battery Optimization Card
+            item {
+                AdiGlassCard(
+                    accentBorder = if (notifGranted && batteryUnrestricted) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                    },
+                    contentPadding = 16.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("الإشعارات والعمل في الخلفية", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("صلاحية الإشعارات", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "لإشعارات الرسائل والمكالمات الواردة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AdiBadgePill(
+                            text = if (notifGranted) "مفعّلة" else "موقفة",
+                            color = if (notifGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("تجاهل قيود البطارية", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "يساعد في استمرار استقبال المكالمات والرسائل",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AdiBadgePill(
+                            text = if (batteryUnrestricted) "مسموح" else "مقيّد",
+                            color = if (batteryUnrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AdiGlowButton(
+                            text = "إعدادات الإشعارات",
+                            icon = Icons.Default.NotificationsActive,
+                            secondaryStyle = true,
+                            onClick = { ConnectNotificationHelper.openNotificationSettings(context) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_notification_settings")
+                        )
+                        AdiGlowButton(
+                            text = "البطارية",
+                            icon = Icons.Default.BatteryChargingFull,
+                            secondaryStyle = true,
+                            onClick = { ConnectNotificationHelper.openBatteryOptimizationSettings(context) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_battery_settings")
+                        )
+                    }
+                }
+            }
+
             // App Updates Card
             item {
                 AdiGlassCard(
@@ -304,7 +410,7 @@ fun SystemSettingsScreen(
                                 onClick = onCheckUpdates,
                                 modifier = Modifier.testTag("settings_check_updates_button")
                             ) {
-                                Text("فحص الآن")
+                                Text("تحقق من التحديث الآن")
                             }
                         }
                     }

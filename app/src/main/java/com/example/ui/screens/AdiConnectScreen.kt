@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
@@ -189,6 +190,8 @@ fun AdiConnectScreen(
         Boolean, Boolean, PrivacyLevel, PrivacyLevel, PrivacyLevel, Boolean, Boolean, Boolean
     ) -> Unit,
     onCreateStatus: (String, String, String, String, () -> Unit) -> Unit,
+    onCreateMediaStatus: (String, Uri, Boolean, String, String, (Float) -> Unit, () -> Unit, (String) -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onReplyToStatus: (ConnectStatus, String) -> Unit = { _, _ -> },
     onMarkStatusViewed: (ConnectStatus) -> Unit,
     onDeleteStatus: (String) -> Unit,
     onSearchUsername: (String) -> Unit,
@@ -199,6 +202,7 @@ fun AdiConnectScreen(
     onOpenUserProfile: (String) -> Unit = {},
     onCloseUserProfile: () -> Unit = {},
     onOpenChatWithProfile: (ConnectProfile) -> Unit = {},
+    onOpenSavedMessages: () -> Unit = {},
     onSendFriendRequest: (ConnectProfile) -> Unit,
     onAcceptFriendRequest: (ConnectFriendRequest) -> Unit,
     onDeclineOrCancelRequest: (ConnectFriendRequest) -> Unit,
@@ -212,13 +216,19 @@ fun AdiConnectScreen(
     onSendFile: (ConnectRoom, Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onSendDirectLinkCard: (ConnectRoom, String, String, Long, String, Boolean, String, Int, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onLoadMediaFile: (String, ConnectMessage, (java.io.File) -> Unit) -> Unit = { _, _, _ -> },
+    onForwardMessages: (List<ConnectMessage>, List<ConnectRoom>, Boolean, () -> Unit) -> Unit = { _, _, _, _ -> },
     onTogglePlayVoice: (String, ConnectMessage) -> Unit,
+    onCycleVoiceSpeed: () -> Unit = {},
+    getVideoPositionMs: (String) -> Int = { 0 },
+    setVideoPositionMs: (String, Int) -> Unit = { _, _ -> },
     onEditMessage: (String, String, String, () -> Unit) -> Unit,
     onPinMessage: (ConnectRoom, ConnectMessage) -> Unit,
     onUnpinMessage: (ConnectRoom, String?) -> Unit,
     onToggleReaction: (String, ConnectMessage, String) -> Unit,
     onDeleteMessageForMe: (String, String) -> Unit,
     onDeleteMessageForEveryone: (String, String) -> Unit,
+    onDeleteMessagesForMe: (String, List<String>) -> Unit = { _, _ -> },
+    onDeleteMessagesForEveryone: (String, List<String>) -> Unit = { _, _ -> },
     onTypingChanged: (ConnectRoom, Boolean) -> Unit,
     onToggleMute: (String) -> Unit,
     onSaveWallpaper: (String, Uri, Float) -> Unit,
@@ -325,6 +335,7 @@ fun AdiConnectScreen(
         val dmAlias = dmPeerUid?.let { contactAliases[it].orEmpty() }.orEmpty()
         ConnectChatScreen(
             room = selectedRoom,
+            allRooms = rooms,
             currentUserId = currentUserId,
             messagesState = messagesState,
             typingUsers = typingUsers,
@@ -332,6 +343,7 @@ fun AdiConnectScreen(
             themeConfig = activeTheme,
             isMuted = selectedRoom.id in mutedRoomIds,
             aliasName = dmAlias,
+            contactAliases = contactAliases,
             peerProfile = activePeerProfile?.takeIf { it.userId == dmPeerUid },
             onSetContactAlias = onSetContactAlias,
             busy = busy,
@@ -359,13 +371,19 @@ fun AdiConnectScreen(
                 onSendDirectLinkCard(selectedRoom, name, url, sizeBytes, mime, isVideo, thumb, dur, reply, onSent)
             },
             onLoadMediaFile = { msg, onReady -> onLoadMediaFile(selectedRoom.id, msg, onReady) },
+            onForwardMessages = onForwardMessages,
             onTogglePlayVoice = { msg -> onTogglePlayVoice(selectedRoom.id, msg) },
+            onCycleVoiceSpeed = onCycleVoiceSpeed,
+            getVideoPositionMs = getVideoPositionMs,
+            setVideoPositionMs = setVideoPositionMs,
             onEditMessage = { msgId, text, onDone -> onEditMessage(selectedRoom.id, msgId, text, onDone) },
             onPinMessage = { msg -> onPinMessage(selectedRoom, msg) },
             onUnpinMessage = { msgId -> onUnpinMessage(selectedRoom, msgId) },
             onToggleReaction = { msg, emoji -> onToggleReaction(selectedRoom.id, msg, emoji) },
             onDeleteMessageForMe = { msgId -> onDeleteMessageForMe(selectedRoom.id, msgId) },
             onDeleteMessageForEveryone = { msgId -> onDeleteMessageForEveryone(selectedRoom.id, msgId) },
+            onDeleteMessagesForMe = { ids -> onDeleteMessagesForMe(selectedRoom.id, ids) },
+            onDeleteMessagesForEveryone = { ids -> onDeleteMessagesForEveryone(selectedRoom.id, ids) },
             onTypingChanged = { typing -> onTypingChanged(selectedRoom, typing) },
             onToggleMute = { onToggleMute(selectedRoom.id) },
             onApplyWallpaper = { uri, dim -> onSaveWallpaper(selectedRoom.id, uri, dim) },
@@ -393,8 +411,12 @@ fun AdiConnectScreen(
 
     BackHandler { onBack() }
 
-    val filteredRooms = remember(rooms, searchQuery, filter, blockedSet, contactAliases) {
+    val savedMessagesRoom = remember(rooms, currentUserId) {
+        rooms.firstOrNull { it.isSelfChat(currentUserId) }
+    }
+    val filteredRooms = remember(rooms, searchQuery, filter, blockedSet, contactAliases, currentUserId) {
         rooms.filter { room ->
+            if (room.isSelfChat(currentUserId)) return@filter false
             val type = ConnectRoomType.fromRaw(room.roomType)
             val peer = room.peerUid(currentUserId)
             val notBlockedDm = peer == null || peer !in blockedSet
@@ -519,6 +541,22 @@ fun AdiConnectScreen(
                     }
                 }
 
+                // Stories / Statuses Bar (Photo & Short Video via Cloudinary)
+                item {
+                    ConnectStatusesBar(
+                        myProfile = myProfile,
+                        currentUserId = currentUserId,
+                        statuses = statuses,
+                        busy = busy,
+                        onCreateStatus = onCreateStatus,
+                        onCreateMediaStatus = onCreateMediaStatus,
+                        onReplyToStatus = onReplyToStatus,
+                        onMarkViewed = onMarkStatusViewed,
+                        onDeleteStatus = onDeleteStatus,
+                        onOpenUserProfile = onOpenUserProfile
+                    )
+                }
+
                 // Compact Filter Pills
                 item {
                     Row(
@@ -555,6 +593,67 @@ fun AdiConnectScreen(
                                     color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Pinned Saved Messages ("ملاحظاتي") Card
+                if (filter == RoomFilter.ALL || filter == RoomFilter.DIRECT) {
+                    val savedQueryOk = searchQuery.trim().isEmpty() || "ملاحظاتي".contains(searchQuery.trim(), ignoreCase = true) || "محفوظة".contains(searchQuery.trim(), ignoreCase = true)
+                    if (savedQueryOk) {
+                        item(key = "pinned_saved_messages") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xD90B1416))
+                                    .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onOpenSavedMessages)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("connect_saved_messages_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(primary.copy(alpha = 0.18f))
+                                            .border(1.5.dp, primary.copy(alpha = 0.85f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Bookmark,
+                                            contentDescription = "ملاحظاتي",
+                                            tint = primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "ملاحظاتي (الرسائل المحفوظة)",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = savedMessagesRoom?.lastMessageText?.ifBlank { null }
+                                                ?: "مساحتك الشخصية لحفظ النصوص والصور والفيديوهات والملفات",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

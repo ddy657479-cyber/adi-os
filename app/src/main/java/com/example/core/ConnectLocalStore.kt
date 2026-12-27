@@ -105,6 +105,41 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putString(KEY_CONTACT_ALIASES, json.toString()).apply()
     }
 
+    fun getVideoPositionMs(messageId: String): Int {
+        if (messageId.isBlank()) return 0
+        return getVideoPositionsMap()[messageId]?.coerceAtLeast(0) ?: 0
+    }
+
+    fun setVideoPositionMs(messageId: String, positionMs: Int) {
+        if (messageId.isBlank()) return
+        val map = getVideoPositionsMap().toMutableMap()
+        if (positionMs <= 1500) {
+            map.remove(messageId)
+        } else {
+            map[messageId] = positionMs
+        }
+        val trimmed = if (map.size > 120) {
+            map.entries.toList().takeLast(120).associate { it.key to it.value }
+        } else map
+        val json = org.json.JSONObject()
+        trimmed.forEach { (k, v) -> json.put(k, v) }
+        prefs.edit().putString(KEY_VIDEO_POSITIONS, json.toString()).apply()
+    }
+
+    private fun getVideoPositionsMap(): Map<String, Int> = runCatching {
+        val raw = prefs.getString(KEY_VIDEO_POSITIONS, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val json = org.json.JSONObject(raw)
+        val out = linkedMapOf<String, Int>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val pos = json.optInt(id, 0)
+            if (id.isNotBlank() && pos > 0) out[id] = pos
+        }
+        out
+    }.getOrDefault(emptyMap())
+
     private companion object {
         const val PREFS_NAME = "adi_connect_local_prefs"
         const val KEY_MUTED_ROOMS = "muted_room_ids"
@@ -113,5 +148,6 @@ class ConnectLocalStore(context: Context) {
         const val KEY_NOTIFY_GROUPS = "notify_groups"
         const val KEY_DEVICE_ID = "device_session_id"
         const val KEY_CONTACT_ALIASES = "local_contact_aliases_json"
+        const val KEY_VIDEO_POSITIONS = "video_playback_positions_json"
     }
 }

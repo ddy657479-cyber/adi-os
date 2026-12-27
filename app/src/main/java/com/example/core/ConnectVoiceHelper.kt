@@ -25,7 +25,8 @@ data class VoicePlaybackState(
     val activeKey: String? = null,
     val isPlaying: Boolean = false,
     val positionMs: Int = 0,
-    val durationMs: Int = 0
+    val durationMs: Int = 0,
+    val playbackSpeed: Float = 1.0f
 )
 
 /**
@@ -175,8 +176,27 @@ class ConnectVoiceRecorder(private val context: Context) {
 
 class ConnectVoicePlayer {
     private var mediaPlayer: MediaPlayer? = null
+    private var currentSpeed: Float = 1.0f
     private val _state = MutableStateFlow(VoicePlaybackState())
     val state: StateFlow<VoicePlaybackState> = _state.asStateFlow()
+
+    fun cycleSpeed(): Float {
+        currentSpeed = when {
+            currentSpeed < 1.25f -> 1.5f
+            currentSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        val mp = mediaPlayer
+        if (mp != null) {
+            runCatching {
+                val params = mp.playbackParams
+                params.speed = currentSpeed
+                mp.playbackParams = params
+            }
+        }
+        _state.value = _state.value.copy(playbackSpeed = currentSpeed)
+        return currentSpeed
+    }
 
     fun togglePlay(key: String, file: File) {
         val current = _state.value
@@ -184,10 +204,15 @@ class ConnectVoicePlayer {
             val mp = mediaPlayer ?: return
             if (mp.isPlaying) {
                 mp.pause()
-                _state.value = current.copy(isPlaying = false, positionMs = mp.currentPosition)
+                _state.value = current.copy(isPlaying = false, positionMs = mp.currentPosition, playbackSpeed = currentSpeed)
             } else {
+                runCatching {
+                    val params = mp.playbackParams
+                    params.speed = currentSpeed
+                    mp.playbackParams = params
+                }
                 mp.start()
-                _state.value = current.copy(isPlaying = true)
+                _state.value = current.copy(isPlaying = true, playbackSpeed = currentSpeed)
             }
             return
         }
@@ -197,8 +222,13 @@ class ConnectVoicePlayer {
             val mp = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
                 prepare()
+                runCatching {
+                    val params = playbackParams
+                    params.speed = currentSpeed
+                    playbackParams = params
+                }
                 setOnCompletionListener {
-                    _state.value = VoicePlaybackState(activeKey = null, isPlaying = false)
+                    _state.value = VoicePlaybackState(activeKey = null, isPlaying = false, playbackSpeed = currentSpeed)
                     stop()
                 }
                 start()
@@ -208,7 +238,8 @@ class ConnectVoicePlayer {
                 activeKey = key,
                 isPlaying = true,
                 positionMs = 0,
-                durationMs = mp.duration.coerceAtLeast(1)
+                durationMs = mp.duration.coerceAtLeast(1),
+                playbackSpeed = currentSpeed
             )
         }.onFailure {
             stop()
@@ -221,7 +252,8 @@ class ConnectVoicePlayer {
         if (cur.activeKey != null && mp.isPlaying) {
             _state.value = cur.copy(
                 positionMs = mp.currentPosition.coerceAtLeast(0),
-                durationMs = mp.duration.coerceAtLeast(1)
+                durationMs = mp.duration.coerceAtLeast(1),
+                playbackSpeed = currentSpeed
             )
         }
     }
@@ -233,6 +265,6 @@ class ConnectVoicePlayer {
             runCatching { if (mp.isPlaying) mp.stop() }
             runCatching { mp.release() }
         }
-        _state.value = VoicePlaybackState()
+        _state.value = VoicePlaybackState(playbackSpeed = currentSpeed)
     }
 }

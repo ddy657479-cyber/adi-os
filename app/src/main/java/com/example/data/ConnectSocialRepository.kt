@@ -801,12 +801,24 @@ class ConnectSocialRepository(
         imageBase64: String,
         bgColorHex: String,
         visibility: String,
-        friendUids: List<String>
+        friendUids: List<String>,
+        mediaUrl: String = "",
+        mediaType: String = "TEXT",
+        durationSec: Int = 0
     ): Result<String> = try {
         val uid = requireUserId(userId)
         val cleanText = text.trim().take(400)
         val cleanImage = imageBase64.take(180_000)
-        require(cleanText.isNotEmpty() || cleanImage.length >= 20) { "أضف نصاً أو صورة للحالة." }
+        val cleanMediaUrl = mediaUrl.trim().take(2048)
+        val safeMediaType = when {
+            mediaType.uppercase() == "VIDEO" && cleanMediaUrl.startsWith("https://", ignoreCase = true) -> "VIDEO"
+            mediaType.uppercase() == "IMAGE" && (cleanMediaUrl.startsWith("https://", ignoreCase = true) || cleanImage.length >= 20) -> "IMAGE"
+            cleanImage.length >= 20 -> "IMAGE"
+            else -> "TEXT"
+        }
+        require(cleanText.isNotEmpty() || cleanImage.length >= 20 || cleanMediaUrl.length >= 10) {
+            "أضف نصاً أو صورة أو فيديو للحالة."
+        }
         val safeVis = if (visibility == "FRIENDS") "FRIENDS" else "EVERYONE"
         val allowed = (friendUids + uid).distinct().take(200)
         val expiresAt = Timestamp(java.util.Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
@@ -819,6 +831,9 @@ class ConnectSocialRepository(
             "text" to cleanText,
             "bgColorHex" to bgColorHex.take(12).ifBlank { "#0E2E26" },
             "imageBase64" to cleanImage,
+            "mediaUrl" to cleanMediaUrl,
+            "mediaType" to safeMediaType,
+            "durationSec" to durationSec.coerceIn(0, 120),
             "visibility" to safeVis,
             "allowedUids" to allowed,
             "expiresAt" to expiresAt,

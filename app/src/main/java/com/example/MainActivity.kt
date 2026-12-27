@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.AdiFcmTokenManager
 import com.example.core.AdiFirebaseProvider
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
@@ -79,7 +80,10 @@ import com.example.update.RemoteUpdateConfig
 import com.example.update.RemoteUpdateRepository
 import com.example.update.UpdateManager
 import com.example.update.UpdateUiState
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.ui.screens.AdiConnectScreen
 import com.example.ui.screens.AdminAuthGateDialog
 import com.example.ui.screens.AdminUpdatePanelDialog
@@ -397,6 +401,7 @@ private fun AdiAuthenticatedShell(
 
     LaunchedEffect(userId) {
         remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
+        AdiFcmTokenManager.syncCurrentToken(context, userId, vm.databaseId)
     }
 
     val runManualUpdateCheck: () -> Unit = {
@@ -452,6 +457,11 @@ private fun AdiAuthenticatedShell(
     LaunchedEffect(sessionRevoked) {
         if (sessionRevoked) {
             vm.soundEngine.stopAmbient()
+            withContext(NonCancellable) {
+                withTimeoutOrNull(2500L) {
+                    AdiFcmTokenManager.removeCurrentToken(context, userId, vm.databaseId)
+                }
+            }
             adiSignOut(credentialManager = credentialManager, scope = scope)
         }
     }
@@ -481,7 +491,14 @@ private fun AdiAuthenticatedShell(
 
     val performSignOut: () -> Unit = {
         vm.soundEngine.stopAmbient()
-        adiSignOut(credentialManager = credentialManager, scope = scope)
+        scope.launch {
+            withContext(NonCancellable) {
+                withTimeoutOrNull(2500L) {
+                    AdiFcmTokenManager.removeCurrentToken(context, userId, vm.databaseId)
+                }
+            }
+            adiSignOut(credentialManager = credentialManager, scope = scope)
+        }
     }
 
     val selectModule: (AdiModule) -> Unit = { next ->
@@ -745,6 +762,8 @@ private fun AdiAuthenticatedShell(
                                         },
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
                                         onCreateStatus = connectVm::createStatus,
+                                        onCreateMediaStatus = connectVm::createMediaStatus,
+                                        onReplyToStatus = connectVm::replyToStatus,
                                         onMarkStatusViewed = connectVm::markStatusViewed,
                                         onDeleteStatus = connectVm::deleteStatus,
                                         onSearchUsername = connectVm::searchUsername,
@@ -755,6 +774,7 @@ private fun AdiAuthenticatedShell(
                                         onOpenUserProfile = connectVm::openUserProfile,
                                         onCloseUserProfile = connectVm::closeUserProfile,
                                         onOpenChatWithProfile = connectVm::openChatWithProfile,
+                                        onOpenSavedMessages = connectVm::openSavedMessages,
                                         onSendFriendRequest = connectVm::sendFriendRequest,
                                         onAcceptFriendRequest = connectVm::acceptFriendRequest,
                                         onDeclineOrCancelRequest = connectVm::declineOrCancelFriendRequest,
@@ -768,13 +788,19 @@ private fun AdiAuthenticatedShell(
                                         onSendFile = connectVm::sendFileMessage,
                                         onSendDirectLinkCard = connectVm::sendDirectLinkCard,
                                         onLoadMediaFile = connectVm::loadMediaFile,
+                                        onForwardMessages = connectVm::forwardMessages,
                                         onTogglePlayVoice = connectVm::togglePlayVoiceMessage,
+                                        onCycleVoiceSpeed = { connectVm.cycleVoiceSpeed() },
+                                        getVideoPositionMs = connectVm::getVideoPositionMs,
+                                        setVideoPositionMs = connectVm::setVideoPositionMs,
                                         onEditMessage = connectVm::editMessage,
                                         onPinMessage = connectVm::pinMessage,
                                         onUnpinMessage = connectVm::unpinMessage,
                                         onToggleReaction = connectVm::toggleReaction,
                                         onDeleteMessageForMe = connectVm::deleteMessageForMe,
                                         onDeleteMessageForEveryone = connectVm::deleteMessageForEveryone,
+                                        onDeleteMessagesForMe = connectVm::deleteMultipleMessagesForMe,
+                                        onDeleteMessagesForEveryone = connectVm::deleteMultipleMessagesForEveryone,
                                         onTypingChanged = connectVm::updateTyping,
                                         onToggleMute = connectVm::toggleRoomMute,
                                         onSaveWallpaper = connectVm::saveRoomWallpaper,

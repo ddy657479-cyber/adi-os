@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -27,11 +30,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,19 +50,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,13 +76,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
 import com.example.data.ConnectProfile
 import com.example.data.ConnectStatus
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val StatusBgColors = listOf(
     "#0B2E22",
@@ -90,6 +100,17 @@ fun ConnectStatusesBar(
     statuses: List<ConnectStatus>,
     busy: Boolean,
     onCreateStatus: (text: String, imageBase64: String, bgColorHex: String, visibility: String, onDone: () -> Unit) -> Unit,
+    onCreateMediaStatus: (
+        text: String,
+        mediaUri: Uri,
+        isVideo: Boolean,
+        bgColorHex: String,
+        visibility: String,
+        onProgress: (Float) -> Unit,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onReplyToStatus: (ConnectStatus, String) -> Unit = { _, _ -> },
     onMarkViewed: (ConnectStatus) -> Unit,
     onDeleteStatus: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit = {}
@@ -216,8 +237,11 @@ fun ConnectStatusesBar(
     if (showCreateDialog) {
         CreateStatusDialog(
             busy = busy,
-            onPublish = { text, img, hex, vis ->
-                onCreateStatus(text, img, hex, vis) { showCreateDialog = false }
+            onPublishText = { text, hex, vis, onDone ->
+                onCreateStatus(text, "", hex, vis, onDone)
+            },
+            onPublishMedia = { text, uri, isVideo, hex, vis, onProgress, onDone, onError ->
+                onCreateMediaStatus(text, uri, isVideo, hex, vis, onProgress, onDone, onError)
             },
             onDismiss = { showCreateDialog = false }
         )
@@ -233,6 +257,9 @@ fun ConnectStatusesBar(
                 viewingStatus = null
                 onOpenUserProfile(fresh.userId)
             },
+            onReply = { replyText ->
+                onReplyToStatus(fresh, replyText)
+            },
             onDelete = {
                 onDeleteStatus(fresh.id)
                 viewingStatus = null
@@ -245,42 +272,82 @@ fun ConnectStatusesBar(
 @Composable
 private fun CreateStatusDialog(
     busy: Boolean,
-    onPublish: (text: String, imageBase64: String, bgColorHex: String, visibility: String) -> Unit,
+    onPublishText: (text: String, bgColorHex: String, visibility: String, onDone: () -> Unit) -> Unit,
+    onPublishMedia: (
+        text: String,
+        mediaUri: Uri,
+        isVideo: Boolean,
+        bgColorHex: String,
+        visibility: String,
+        onProgress: (Float) -> Unit,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var bgHex by remember { mutableStateOf(StatusBgColors.first()) }
     var visibility by remember { mutableStateOf("EVERYONE") }
-    var imageBase64 by remember { mutableStateOf("") }
-    var encoding by remember { mutableStateOf(false) }
+    var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedIsVideo by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableFloatStateOf(0f) }
+    var uploading by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            encoding = true
-            scope.launch {
-                ConnectMediaHelper.encodeStatusImageToDataUri(context, uri)
-                    .onSuccess { imageBase64 = it }
-                    .onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
-                    }
-                encoding = false
-            }
+            selectedMediaUri = uri
+            selectedIsVideo = false
+            uploadError = null
         }
     }
 
-    val previewBmp = remember(imageBase64) {
-        if (imageBase64.isNotBlank()) ConnectMediaHelper.decodeDataUriBitmap(imageBase64)?.asImageBitmap() else null
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedMediaUri = uri
+            selectedIsVideo = true
+            uploadError = null
+        }
     }
+
     val parsedColor = remember(bgHex) {
         runCatching { Color(android.graphics.Color.parseColor(bgHex)) }.getOrDefault(Color(0xFF0B2E22))
     }
 
+    val triggerPublish: () -> Unit = {
+        uploadError = null
+        val uri = selectedMediaUri
+        if (uri != null) {
+            uploading = true
+            uploadProgress = 0.05f
+            onPublishMedia(
+                text,
+                uri,
+                selectedIsVideo,
+                bgHex,
+                visibility,
+                { p -> uploadProgress = p.coerceIn(0f, 1f) },
+                {
+                    uploading = false
+                    onDismiss()
+                },
+                { err ->
+                    uploading = false
+                    uploadError = err
+                }
+            )
+        } else {
+            onPublishText(text, bgHex, visibility) { onDismiss() }
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!uploading) onDismiss() },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("نشر حالة جديدة (24 ساعة)") },
         text = {
@@ -295,32 +362,74 @@ private fun CreateStatusDialog(
                         .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (previewBmp != null) {
-                        Image(
-                            bitmap = previewBmp,
-                            contentDescription = "معاينة صورة الحالة",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+                    if (selectedMediaUri != null) {
+                        if (selectedIsVideo) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Videocam,
+                                    contentDescription = "فيديو الحالة",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                                Text(
+                                    text = "تم اختيار فيديو قصير للحالة",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                        } else {
+                            AsyncImage(
+                                model = selectedMediaUri,
+                                contentDescription = "معاينة صورة الحالة",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
+                        }
+                        if (!uploading) {
+                            IconButton(
+                                onClick = {
+                                    selectedMediaUri = null
+                                    selectedIsVideo = false
+                                    uploadError = null
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "إزالة الوسائط", tint = Color.White)
+                            }
+                        }
                     }
                     if (text.isNotBlank()) {
                         Text(
                             text = text,
                             style = MaterialTheme.typography.titleMedium.copy(color = Color.White),
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(14.dp)
+                            modifier = Modifier
+                                .align(if (selectedIsVideo) Alignment.BottomCenter else Alignment.Center)
+                                .padding(14.dp)
                         )
-                    } else if (previewBmp == null) {
-                        Text("اكتب نصاً أو اختر صورة للمعاينة", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp)
+                    } else if (selectedMediaUri == null) {
+                        Text(
+                            "اكتب نصاً أو اختر صورة / فيديو للمعاينة",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
 
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it.take(400) },
-                    label = { Text("نص الحالة (اختياري مع الصورة)") },
+                    label = { Text("نص / تعليق الحالة (اختياري)") },
                     maxLines = 3,
+                    enabled = !uploading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("status_text_input")
@@ -334,7 +443,7 @@ private fun CreateStatusDialog(
                         val c = Color(android.graphics.Color.parseColor(hex))
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(c)
                                 .border(
@@ -342,46 +451,95 @@ private fun CreateStatusDialog(
                                     color = if (bgHex == hex) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
                                     shape = CircleShape
                                 )
-                                .clickable { bgHex = hex }
+                                .clickable(enabled = !uploading) { bgHex = hex }
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
+                        enabled = !uploading,
                         onClick = {
                             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (encoding) "..." else "صورة")
+                        Text("صورة")
+                    }
+                    OutlinedButton(
+                        enabled = !uploading,
+                        onClick = {
+                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Videocam, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("فيديو قصير")
                     }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = visibility == "EVERYONE",
-                        onClick = { visibility = "EVERYONE" },
+                        onClick = { if (!uploading) visibility = "EVERYONE" },
                         label = { Text("الجميع") }
                     )
                     FilterChip(
                         selected = visibility == "FRIENDS",
-                        onClick = { visibility = "FRIENDS" },
+                        onClick = { if (!uploading) visibility = "FRIENDS" },
                         label = { Text("الأصدقاء فقط") }
+                    )
+                }
+
+                if (uploading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "جاري رفع وسائط الحالة... ${(uploadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { uploadProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+
+                uploadError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onPublish(text, imageBase64, bgHex, visibility) },
-                enabled = !busy && !encoding && (text.isNotBlank() || imageBase64.isNotBlank()),
+                onClick = triggerPublish,
+                enabled = !busy && !uploading && (text.isNotBlank() || selectedMediaUri != null),
                 modifier = Modifier.testTag("status_publish_button")
             ) {
-                Text(if (busy) "جاري النشر..." else "نشر الحالة")
+                Text(
+                    when {
+                        uploading -> "جاري الرفع..."
+                        busy -> "جاري النشر..."
+                        uploadError != null -> "إعادة المحاولة"
+                        else -> "نشر الحالة"
+                    }
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = { if (!uploading) onDismiss() }, enabled = !uploading) {
+                Text("إلغاء")
+            }
         }
     )
 }
@@ -392,24 +550,42 @@ private fun StatusViewerDialog(
     status: ConnectStatus,
     isMine: Boolean,
     onOpenProfile: () -> Unit,
+    onReply: (String) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var progress by remember { mutableFloatStateOf(0f) }
+    val context = LocalContext.current
+    val isVideo = status.mediaType.equals("VIDEO", ignoreCase = true) && status.mediaUrl.startsWith("https://", ignoreCase = true)
+    val hasCloudImage = status.mediaType.equals("IMAGE", ignoreCase = true) && status.mediaUrl.startsWith("https://", ignoreCase = true)
+    var progress by remember(status.id) { mutableFloatStateOf(0f) }
     var showViewersSheet by remember { mutableStateOf(false) }
+    var isMuted by remember(status.id) { mutableStateOf(false) }
+    var replyText by remember(status.id) { mutableStateOf("") }
+    var replyFocused by remember { mutableStateOf(false) }
+    var videoPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+
     val bmp = remember(status.imageBase64) {
-        if (status.imageBase64.isNotBlank()) ConnectMediaHelper.decodeDataUriBitmap(status.imageBase64)?.asImageBitmap() else null
+        if (!hasCloudImage && status.imageBase64.isNotBlank()) ConnectMediaHelper.decodeDataUriBitmap(status.imageBase64)?.asImageBitmap() else null
     }
     val bgColor = remember(status.bgColorHex) {
         runCatching { Color(android.graphics.Color.parseColor(status.bgColorHex)) }.getOrDefault(Color(0xFF0B2E22))
     }
 
-    LaunchedEffect(status.id, showViewersSheet) {
-        if (showViewersSheet) return@LaunchedEffect
-        val steps = 80
+    LaunchedEffect(isMuted, videoPlayerRef) {
+        runCatching {
+            val vol = if (isMuted) 0f else 1f
+            videoPlayerRef?.setVolume(vol, vol)
+        }
+    }
+
+    LaunchedEffect(status.id, showViewersSheet, replyFocused, isVideo) {
+        if (showViewersSheet || replyFocused) return@LaunchedEffect
+        val totalMs = if (isVideo && status.durationSec > 0) (status.durationSec.coerceIn(5, 60) * 1000L) else 6500L
+        val tickMs = 80L
+        val inc = tickMs.toFloat() / totalMs.toFloat()
         while (progress < 1f) {
-            delay(75L)
-            progress = (progress + 1f / steps).coerceAtMost(1f)
+            delay(tickMs)
+            progress = (progress + inc).coerceAtMost(1f)
         }
         onDismiss()
     }
@@ -423,23 +599,81 @@ private fun StatusViewerDialog(
                 .fillMaxSize()
                 .background(bgColor)
                 .safeDrawingPadding()
+                .imePadding()
         ) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = "صورة الحالة",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.65f))
+            when {
+                isVideo -> {
+                    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+                    DisposableEffect(status.mediaUrl) {
+                        onDispose {
+                            runCatching { videoViewRef?.stopPlayback() }
+                        }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.parse(status.mediaUrl))
+                                setOnPreparedListener { mp ->
+                                    videoPlayerRef = mp
+                                    val vol = if (isMuted) 0f else 1f
+                                    mp.setVolume(vol, vol)
+                                    mp.isLooping = false
+                                    start()
+                                }
+                                setOnCompletionListener { onDismiss() }
+                                setOnErrorListener { _, _, _ ->
+                                    Toast.makeText(ctx, "تعذر تشغيل فيديو الحالة.", Toast.LENGTH_SHORT).show()
+                                    true
+                                }
+                                videoViewRef = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.7f))
+                                )
                             )
-                        )
-                )
+                    )
+                }
+                hasCloudImage -> {
+                    AsyncImage(
+                        model = status.mediaUrl,
+                        contentDescription = "صورة الحالة",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                )
+                            )
+                    )
+                }
+                bmp != null -> {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = "صورة الحالة",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                )
+                            )
+                    )
+                }
             }
 
             Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -453,7 +687,7 @@ private fun StatusViewerDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -472,6 +706,15 @@ private fun StatusViewerDialog(
                             )
                         }
                     }
+                    if (isVideo) {
+                        IconButton(onClick = { isMuted = !isMuted }) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = if (isMuted) "تشغيل الصوت" else "كتم الصوت",
+                                tint = Color.White
+                            )
+                        }
+                    }
                     if (isMine) {
                         IconButton(onClick = onDelete) {
                             Icon(Icons.Default.Delete, contentDescription = "حذف الحالة", tint = MaterialTheme.colorScheme.error)
@@ -486,12 +729,16 @@ private fun StatusViewerDialog(
                 if (status.text.isNotBlank()) {
                     Text(
                         text = status.text,
-                        style = MaterialTheme.typography.headlineSmall.copy(color = Color.White, fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.titleLarge.copy(color = Color.White, fontWeight = FontWeight.Medium),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isVideo || hasCloudImage || bmp != null) Color.Black.copy(alpha = 0.42f) else Color.Transparent)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     )
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(14.dp))
 
                 if (isMine) {
                     OutlinedButton(
@@ -501,6 +748,56 @@ private fun StatusViewerDialog(
                         Icon(Icons.Default.Visibility, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("المشاهدات (${status.viewerUids.size})", color = Color.White)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it.take(400) },
+                            placeholder = { Text("رد سريع على الحالة...", color = Color.White.copy(alpha = 0.7f)) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                                focusedContainerColor = Color.Black.copy(alpha = 0.45f),
+                                unfocusedContainerColor = Color.Black.copy(alpha = 0.35f)
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { replyFocused = it.isFocused }
+                        )
+                        IconButton(
+                            onClick = {
+                                val trimmed = replyText.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onReply(trimmed)
+                                    replyText = ""
+                                    Toast.makeText(context, "تم إرسال ردك على الحالة.", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                }
+                            },
+                            enabled = replyText.isNotBlank(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (replyText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                    else Color.White.copy(alpha = 0.2f)
+                                )
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "إرسال الرد",
+                                tint = if (replyText.isNotBlank()) Color.Black else Color.White
+                            )
+                        }
                     }
                 }
             }

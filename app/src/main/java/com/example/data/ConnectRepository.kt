@@ -1457,13 +1457,144 @@ class ConnectRepository(
         }
     }
 
+    suspend fun openOrCreateSavedMessagesRoom(
+        userId: String,
+        myProfile: ConnectProfile
+    ): Result<ConnectRoom> {
+        val roomId = "saved__$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val safeRoomId = "saved__$uid"
+            val roomRef = db.collection("connect_rooms").document(safeRoomId)
+            val existing = runCatching { roomRef.get().await() }.getOrNull()
+            if (existing != null && existing.exists()) {
+                val room = existing.toObject(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (room != null) return Result.success(room)
+            }
+            val memberProfiles = mapOf(
+                uid to mapOf(
+                    "displayName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "photoUrl" to myProfile.photoUrl.take(45_000),
+                    "codename" to myProfile.handleDisplay.take(30)
+                )
+            )
+            roomRef.set(
+                mapOf(
+                    "roomType" to ConnectRoomType.DIRECT.name,
+                    "title" to "ملاحظاتي",
+                    "photoUrl" to "",
+                    "ownerId" to uid,
+                    "memberUids" to listOf(uid),
+                    "adminUids" to listOf(uid),
+                    "memberProfiles" to memberProfiles,
+                    "inviteCode" to "",
+                    "directKey" to safeRoomId,
+                    "lastMessageText" to "مساحتك الشخصية لحفظ الرسائل والوسائط",
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val created = ConnectRoom(
+                id = safeRoomId,
+                roomType = ConnectRoomType.DIRECT.name,
+                title = "ملاحظاتي",
+                ownerId = uid,
+                memberUids = listOf(uid),
+                adminUids = listOf(uid),
+                memberProfiles = memberProfiles,
+                directKey = safeRoomId,
+                lastMessageText = "مساحتك الشخصية لحفظ الرسائل والوسائط",
+                lastMessageSenderId = uid,
+                lastMessageSenderName = myProfile.displayName.take(60)
+            )
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "connect_rooms/$roomId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun forwardMessage(
+        userId: String,
+        myProfile: ConnectProfile,
+        sourceMsg: ConnectMessage,
+        targetRoom: ConnectRoom
+    ): Result<Unit> {
+        val path = "connect_rooms/${targetRoom.id}/messages"
+        return try {
+            val uid = requireUserId(userId)
+            require(targetRoom.id.isNotBlank() && uid in targetRoom.memberUids) {
+                "ليست لديك صلاحية الإرسال في هذه المحادثة."
+            }
+            val msgType = ConnectMessageType.fromRaw(sourceMsg.messageType)
+            val safeText = sourceMsg.text.trim().ifBlank { "رسالة معاد توجيهها" }.take(2000)
+            val roomRef = db.collection("connect_rooms").document(targetRoom.id)
+            val msgRef = roomRef.collection("messages").document()
+
+            val payload = mutableMapOf<String, Any>(
+                "roomId" to targetRoom.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                "text" to safeText,
+                "messageType" to msgType.name,
+                "memberUids" to targetRoom.memberUids,
+                "forwarded" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (sourceMsg.stickerId.isNotBlank()) payload["stickerId"] = sourceMsg.stickerId.take(64)
+            if (sourceMsg.audioDurationSec > 0) payload["audioDurationSec"] = sourceMsg.audioDurationSec.coerceIn(0, 600)
+            if (sourceMsg.hasVoiceData && sourceMsg.mediaUrl.isNotBlank()) payload["hasVoiceData"] = true
+            if (sourceMsg.mediaThumbUrl.isNotBlank()) payload["mediaThumbUrl"] = sourceMsg.mediaThumbUrl.take(35_000)
+            if (sourceMsg.mediaUrl.isNotBlank()) payload["mediaUrl"] = sourceMsg.mediaUrl.take(2048)
+            if (sourceMsg.storagePath.isNotBlank()) payload["storagePath"] = sourceMsg.storagePath.take(512)
+            if (sourceMsg.mediaMimeType.isNotBlank()) payload["mediaMimeType"] = sourceMsg.mediaMimeType.take(128)
+            if (sourceMsg.mediaSizeBytes > 0L) payload["mediaSizeBytes"] = sourceMsg.mediaSizeBytes.coerceIn(0L, 2_000_000_000L)
+            if (sourceMsg.mediaDurationSec > 0) payload["mediaDurationSec"] = sourceMsg.mediaDurationSec.coerceIn(0, 600)
+            if (sourceMsg.hasMediaData && sourceMsg.mediaUrl.isBlank()) {
+                // Legacy inline media note cannot cross room boundary without re-copying payload; downgrade safely to text notice
+                payload["messageType"] = ConnectMessageType.TEXT.name
+                payload["hasMediaData"] = false
+                payload["text"] = "تمت إعادة التوجيه: $safeText".take(2000)
+            } else {
+                payload["hasMediaData"] = false
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, payload)
+            batch.update(
+                roomRef,
+                mapOf(
+                    "lastMessageText" to safeText.take(200),
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteRoom(userId: String, room: ConnectRoom): Result<Unit> {
         val path = "connect_rooms/${room.id}"
         return try {
             val uid = requireUserId(userId)
             val isDirect = ConnectRoomType.fromRaw(room.roomType) == ConnectRoomType.DIRECT
-            require(isDirect && uid in room.memberUids || room.isOwner(uid)) {
-                "فقط مؤسس المجموعة يمكنه حذف المجموعة بالكامل."
+            require(isDirect && uid in room.memberUids || room.isOwner(uid) || (!isDirect && room.isAdmin(uid))) {
+                "فقط مؤسس أو مشرف المجموعة يمكنه حذف المجموعة بالكامل."
             }
             val roomRef = db.collection("connect_rooms").document(room.id)
             // Best-effort cleanup of own/admin-deletable messages
