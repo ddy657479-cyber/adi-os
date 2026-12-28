@@ -160,9 +160,27 @@ class ExampleUnitTest {
 
     @Test
     fun connectVoiceAndStickersAndNewEnums_behaveCorrectly() {
-        assertEquals("0:00", ConnectVoiceRecorder.formatDuration(-5))
-        assertEquals("0:07", ConnectVoiceRecorder.formatDuration(7))
-        assertEquals("1:05", ConnectVoiceRecorder.formatDuration(65))
+        assertEquals("00:00", ConnectVoiceRecorder.formatDuration(-5))
+        assertEquals("00:07", ConnectVoiceRecorder.formatDuration(7))
+        assertEquals("00:57", ConnectVoiceRecorder.formatDuration(57))
+        assertEquals("01:05", ConnectVoiceRecorder.formatDuration(65))
+
+        val calAm = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 28, 0, 4, 37)
+        }
+        assertEquals("12:04:37 ص", com.example.core.AdiTimeFormatter.formatTime12h(calAm.time, includeSeconds = true))
+        val calOneAm = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 28, 1, 4, 37)
+        }
+        assertEquals("01:04:37 ص", com.example.core.AdiTimeFormatter.formatTime12h(calOneAm.time, includeSeconds = true))
+        val calNoon = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 28, 12, 0, 0)
+        }
+        assertEquals("12:00 م", com.example.core.AdiTimeFormatter.formatTime12h(calNoon.time))
+        val calOnePm = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 28, 13, 4, 37)
+        }
+        assertEquals("01:04:37 م", com.example.core.AdiTimeFormatter.formatTime12h(calOnePm.time, includeSeconds = true))
 
         assertTrue(ConnectStickers.all.size >= 8)
         assertNotNull(ConnectStickers.byId("adi_crown"))

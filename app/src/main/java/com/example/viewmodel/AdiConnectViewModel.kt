@@ -305,6 +305,13 @@ class AdiConnectViewModel(
                 ).onSuccess {
                     _failedMediaUpload.value = null
                     soundEngine.playSuccess()
+                    val preview = when (saved.messageType) {
+                        ConnectMessageType.VOICE -> "🎤 رسالة صوتية"
+                        ConnectMessageType.IMAGE -> "📷 صورة"
+                        ConnectMessageType.VIDEO -> "🎥 فيديو"
+                        else -> "📎 ${saved.fileName}"
+                    }
+                    notifyRoomRecipientsViaOneSignal(room, preview)
                 }.onFailure { err ->
                     Log.w(TAG, "Retry Firestore save-only failed ($kind)", err)
                     val msg = "تم رفع الملف مسبقاً، تعذر حفظ الرسالة — أعد المحاولة لإرسال الرابط فقط."
@@ -1291,20 +1298,37 @@ class AdiConnectViewModel(
     }
 
     private fun notifyRoomRecipientsViaOneSignal(room: ConnectRoom, preview: String) {
-        val recipients = room.memberUids.filter { it.isNotBlank() && it != currentUserId }.distinct()
-        if (recipients.isEmpty()) return
+        val stateRoom = (roomsState.value as? UiState.Success)?.data?.firstOrNull { it.id == room.id }
+        val resolvedMembers = room.memberUids
+            .ifEmpty { stateRoom?.memberUids.orEmpty() }
+            .filter { it.isNotBlank() && it != currentUserId }
+            .distinct()
+        val recipients = if (resolvedMembers.isNotEmpty()) {
+            resolvedMembers
+        } else if (room.id.contains("__")) {
+            room.id.split("__")
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != currentUserId }
+                .distinct()
+        } else {
+            emptyList()
+        }
+        if (recipients.isEmpty()) {
+            if (!room.isSelfChat(currentUserId)) {
+                Log.w(TAG, "Skipping OneSignal push: no recipients resolved for room=${room.id}")
+            }
+            return
+        }
         val isGroup = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
         val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
         val title = if (isGroup && room.title.isNotBlank()) room.title else senderName
         val body = if (isGroup) "$senderName: $preview" else preview
-        viewModelScope.launch {
-            AdiOneSignalManager.sendMessagePush(
-                recipientUids = recipients,
-                roomId = room.id,
-                title = title,
-                body = body
-            )
-        }
+        AdiOneSignalManager.enqueueMessagePush(
+            recipientUids = recipients,
+            roomId = room.id,
+            title = title,
+            body = body
+        )
     }
 
     fun sendMessage(
@@ -1848,7 +1872,23 @@ class AdiConnectViewModel(
                         myProfile = _myProfile.value,
                         sourceMsg = msg,
                         targetRoom = target
-                    ).onSuccess { successCount++ }
+                    ).onSuccess {
+                        successCount++
+                        if (!target.isSelfChat(currentUserId)) {
+                            val fallbackPreview = when (ConnectMessageType.fromRaw(msg.messageType)) {
+                                ConnectMessageType.VOICE -> "🎤 رسالة صوتية"
+                                ConnectMessageType.IMAGE -> "📷 صورة"
+                                ConnectMessageType.VIDEO -> "🎥 فيديو"
+                                ConnectMessageType.STICKER -> "ملصق"
+                                ConnectMessageType.FILE -> "📎 ملف"
+                                else -> "رسالة معاد توجيهها"
+                            }
+                            notifyRoomRecipientsViaOneSignal(
+                                target,
+                                msg.text.ifBlank { fallbackPreview }.take(160)
+                            )
+                        }
+                    }
                 }
             }
             _busy.value = false
@@ -2027,6 +2067,7 @@ class AdiConnectViewModel(
                     myProfile = _myProfile.value,
                     text = messageBody
                 ).onSuccess {
+                    notifyRoomRecipientsViaOneSignal(targetRoom, messageBody.take(160))
                     soundEngine.playSuccess()
                     emitFeedback("تم إرسال ردك على حالة ${status.displayName}.")
                 }.onFailure {

@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -118,6 +121,10 @@ import com.example.core.RoomThemeConfig
 import com.example.core.VoicePlaybackState
 import com.example.data.ConnectMessage
 import com.example.data.ConnectMessageType
+import com.example.ui.theme.AdiEmeraldPrimary
+import com.example.ui.theme.AdiEmeraldGlow
+import com.example.ui.theme.AdiThemePurple
+import com.example.ui.theme.AdiVioletGlow
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.io.File
 import kotlin.math.abs
@@ -489,6 +496,7 @@ internal fun ConnectMessageBubble(
     isMine: Boolean,
     isGroup: Boolean,
     timestampText: String,
+    replySenderPhotoUrl: String = "",
     isSent: Boolean,
     isRead: Boolean,
     isHighlighted: Boolean = false,
@@ -597,22 +605,50 @@ internal fun ConnectMessageBubble(
                         )
                     }
                 }
+                val violetAccent = AdiThemePurple
+                val violetGlow = AdiVioletGlow
+                val emeraldAccent = AdiEmeraldPrimary
+                val emeraldGlow = AdiEmeraldGlow
+                val hasReplyQuote = !msg.deletedForEveryone && msg.replyToText.isNotBlank()
+                val isStandaloneVoice = !msg.deletedForEveryone &&
+                    msgType == ConnectMessageType.VOICE &&
+                    !hasReplyQuote
+
                 // In LTR parent: bottomStart = physical left, bottomEnd = physical right
-                val bubbleShape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 16.dp,
-                    bottomStart = if (isMine) 4.dp else 16.dp,
-                    bottomEnd = if (isMine) 16.dp else 4.dp
-                )
-                val bubbleBackground = if (isMine) {
-                    Brush.linearGradient(
+                val bubbleShape = when {
+                    hasReplyQuote -> RoundedCornerShape(
+                        topStart = 18.dp,
+                        topEnd = 18.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = 4.dp
+                    )
+                    isStandaloneVoice -> RoundedCornerShape(
+                        topStart = 18.dp,
+                        topEnd = 18.dp,
+                        bottomStart = if (isMine) 5.dp else 18.dp,
+                        bottomEnd = if (isMine) 18.dp else 5.dp
+                    )
+                    else -> RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isMine) 4.dp else 16.dp,
+                        bottomEnd = if (isMine) 16.dp else 4.dp
+                    )
+                }
+                val bubbleBackground = when {
+                    hasReplyQuote || isStandaloneVoice -> Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF141122).copy(alpha = 0.96f),
+                            Color(0xFF0C0A16).copy(alpha = 0.95f)
+                        )
+                    )
+                    isMine -> Brush.linearGradient(
                         colors = listOf(
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f),
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.80f)
                         )
                     )
-                } else {
-                    Brush.linearGradient(
+                    else -> Brush.linearGradient(
                         colors = listOf(
                             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                             MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
@@ -622,16 +658,35 @@ internal fun ConnectMessageBubble(
                 val bubbleBorder = when {
                     isSelected -> primary
                     isHighlighted -> Color(0xFFFFD54F)
+                    hasReplyQuote || isStandaloneVoice -> violetAccent.copy(alpha = 0.92f)
                     isMine -> primary.copy(alpha = 0.85f)
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                }
+                val bubbleBorderWidth = when {
+                    isHighlighted || isSelected -> 2.dp
+                    hasReplyQuote || isStandaloneVoice -> 1.35.dp
+                    else -> 1.dp
                 }
 
                 Box(
                     modifier = Modifier
-                        .widthIn(min = 74.dp, max = bubbleMaxWidth)
+                        .then(
+                            if (hasReplyQuote || isStandaloneVoice) {
+                                Modifier.shadow(
+                                    elevation = 7.dp,
+                                    shape = bubbleShape,
+                                    ambientColor = violetAccent.copy(alpha = 0.65f),
+                                    spotColor = violetAccent.copy(alpha = 0.65f)
+                                )
+                            } else Modifier
+                        )
+                        .widthIn(min = if (isStandaloneVoice) 224.dp else 74.dp, max = bubbleMaxWidth)
+                        .then(
+                            if (isStandaloneVoice) Modifier.heightIn(min = 50.dp) else Modifier
+                        )
                         .clip(bubbleShape)
                         .background(bubbleBackground)
-                        .border(if (isHighlighted || isSelected) 2.dp else 1.dp, bubbleBorder, bubbleShape)
+                        .border(bubbleBorderWidth, bubbleBorder, bubbleShape)
                         .combinedClickable(
                             onClick = {
                                 if (isSelectionMode) {
@@ -647,13 +702,23 @@ internal fun ConnectMessageBubble(
                             }
                         )
                         .padding(
-                            horizontal = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 12.dp,
-                            vertical = if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO) 6.dp else 7.dp
+                            horizontal = when {
+                                msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
+                                isStandaloneVoice -> 10.dp
+                                hasReplyQuote -> 10.dp
+                                else -> 12.dp
+                            },
+                            vertical = when {
+                                msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
+                                isStandaloneVoice -> 2.dp
+                                hasReplyQuote -> 9.dp
+                                else -> 7.dp
+                            }
                         )
                 ) {
                     // Restore proper Arabic RTL reading direction inside each bubble
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(if (hasReplyQuote) 6.dp else 3.dp)) {
                             if (msg.forwarded && !msg.deletedForEveryone) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +741,7 @@ internal fun ConnectMessageBubble(
                                     )
                                 }
                             }
-                            if (!isMine && isGroup && msg.senderName.isNotBlank()) {
+                            if (!isMine && isGroup && msg.senderName.isNotBlank() && !isStandaloneVoice) {
                                 Text(
                                     text = msg.senderName,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
@@ -687,34 +752,68 @@ internal fun ConnectMessageBubble(
                                 )
                             }
 
-                            // Quoted Reply preview inside bubble — tap jumps to original message
-                            if (msg.replyToText.isNotBlank()) {
-                                Box(
+                            // Quoted Reply Box: right = avatar + violet sender + light quote, left = violet vertical bar
+                            if (hasReplyQuote) {
+                                val quotedShape = RoundedCornerShape(12.dp)
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.Black.copy(alpha = 0.36f))
-                                        .border(1.dp, (if (isMine) primary else secondary).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .height(IntrinsicSize.Min)
+                                        .clip(quotedShape)
+                                        .background(Color(0xFF0A0812).copy(alpha = 0.88f))
+                                        .border(1.dp, violetAccent.copy(alpha = 0.6f), quotedShape)
                                         .clickable(enabled = msg.replyToId.isNotBlank()) {
                                             onJumpToReply(msg.replyToId)
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column {
+                                    // Right side (start in RTL): Circular avatar + sender name (violet) + quoted text (light)
+                                    GlowingConnectAvatar(
+                                        displayName = msg.replyToSenderName.ifBlank { "مستخدم" },
+                                        photoUrl = replySenderPhotoUrl,
+                                        size = 30.dp,
+                                        ringColor = violetAccent
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
                                             text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isMine) primary else secondary,
-                                            maxLines = 1
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp
+                                            ),
+                                            color = violetGlow,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = msg.replyToText,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 16.sp
+                                            ),
+                                            color = Color(0xFFE9E6F7),
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    // Left side (end in RTL): Vertical violet accent bar
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.5.dp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 1.dp)
+                                            .clip(RoundedCornerShape(50.dp))
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(violetGlow, violetAccent)
+                                                )
+                                            )
+                                    )
                                 }
                             }
 
@@ -988,98 +1087,91 @@ internal fun ConnectMessageBubble(
                             playbackState.positionMs / 1000
                         } else msg.audioDurationSec
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isMine) primary else secondary)
-                                    .clickable(onClick = onToggleVoicePlay),
-                                contentAlignment = Alignment.Center
+                        // Strict LTR order: ✓✓ + duration (00:57) + green/violet waveform + violet play circle with black triangle
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.heightIn(min = 46.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlaying) "إيقاف" else "تشغيل الرسالة الصوتية",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(19.dp)
+                                if (isMine) {
+                                    Icon(
+                                        imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
+                                        contentDescription = when {
+                                            isRead -> "تمت القراءة"
+                                            isSent -> "تم الإرسال والاستلام"
+                                            else -> "جاري الإرسال"
+                                        },
+                                        tint = if (isRead) emeraldGlow else Color(0xFFB8B2CC),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = ConnectVoiceRecorder.formatDuration(shownSec),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = Color(0xFFEAE6F8),
+                                    maxLines = 1
                                 )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Canvas(
                                     modifier = Modifier
-                                        .width(114.dp)
+                                        .width(118.dp)
                                         .height(22.dp)
                                 ) {
                                     val barCount = WaveformHeights.size
                                     val step = size.width / barCount
-                                    val barW = (step * 0.56f).coerceAtLeast(3f)
+                                    val barW = (step * 0.54f).coerceAtLeast(3f)
                                     WaveformHeights.forEachIndexed { idx, frac ->
-                                        val activeBar = (idx.toFloat() / barCount) <= progress
+                                        val ratio = idx.toFloat() / (barCount - 1).coerceAtLeast(1)
+                                        val isPlayed = ratio <= progress && isActive
                                         val barH = (size.height * frac).coerceAtLeast(5f)
                                         val top = (size.height - barH) / 2f
-                                        val barColor = if (activeBar || isPlaying) {
-                                            if (idx % 2 == 0) primary else secondary
-                                        } else {
-                                            if (idx % 2 == 0) primary.copy(alpha = 0.42f) else secondary.copy(alpha = 0.42f)
+                                        val baseTint = androidx.compose.ui.graphics.lerp(
+                                            start = emeraldAccent,
+                                            stop = violetAccent,
+                                            fraction = ratio
+                                        )
+                                        val alpha = when {
+                                            isPlayed -> 1.0f
+                                            isPlaying -> 0.62f
+                                            else -> 0.78f
                                         }
                                         drawRoundRect(
-                                            color = barColor,
+                                            color = baseTint.copy(alpha = alpha),
                                             topLeft = Offset(idx * step, top),
                                             size = Size(barW, barH),
                                             cornerRadius = CornerRadius(4f, 4f)
                                         )
                                     }
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(enabled = !isSelectionMode, onClick = onToggleVoicePlay),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        Icons.Default.Mic,
-                                        null,
-                                        tint = if (isMine) primary else secondary,
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text(
-                                            text = ConnectVoiceRecorder.formatDuration(shownSec),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontSize = 9.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    val speedLabel = when (playbackState.playbackSpeed) {
-                                        1.5f -> "1.5x"
-                                        2.0f -> "2x"
-                                        else -> "1x"
-                                    }
                                     Box(
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background((if (isActive) primary else MaterialTheme.colorScheme.outline).copy(alpha = 0.22f))
-                                            .clickable(enabled = !isSelectionMode, onClick = onCycleVoiceSpeed)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            .size(34.dp)
+                                            .shadow(
+                                                elevation = 4.dp,
+                                                shape = CircleShape,
+                                                ambientColor = violetAccent,
+                                                spotColor = violetAccent
+                                            )
+                                            .clip(CircleShape)
+                                            .background(violetAccent),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            Text(
-                                                text = speedLabel,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = if (isActive) primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isPlaying) "إيقاف" else "تشغيل الرسالة الصوتية",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1139,40 +1231,109 @@ internal fun ConnectMessageBubble(
                     }
                 }
 
-                // Meta row: edited flag, timestamp, sent/read receipts
-                Row(
-                    modifier = Modifier.align(Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (msg.edited) {
-                        Text(
-                            text = "معدّلة",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                        )
-                    }
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            text = timestampText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                        )
-                    }
-                    if (isMine) {
-                        Icon(
-                            imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
-                            contentDescription = when {
-                                isRead -> "تمت القراءة"
-                                isSent -> "تم الإرسال والاستلام"
-                                else -> "جاري الإرسال"
-                            },
-                            tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            modifier = Modifier.size(12.dp)
-                        )
+                // Meta row: hidden on compact standalone voice note; on reply bubbles show "رد" violet arrow on right + 12h time & ✓✓ on left
+                if (!isStandaloneVoice) {
+                    if (hasReplyQuote) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isSelectionMode, onClick = onSwipeReply)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = "رد",
+                                    tint = violetGlow,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "رد",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = violetGlow
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (msg.edited) {
+                                    Text(
+                                        text = "معدّلة",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = Color(0xFFB8B2CC)
+                                    )
+                                }
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = timestampText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = Color(0xFFD0CBE3)
+                                    )
+                                }
+                                if (isMine) {
+                                    Icon(
+                                        imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
+                                        contentDescription = when {
+                                            isRead -> "تمت القراءة"
+                                            isSent -> "تم الإرسال والاستلام"
+                                            else -> "جاري الإرسال"
+                                        },
+                                        tint = if (isRead) emeraldGlow else Color(0xFFB8B2CC),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (msg.edited) {
+                                Text(
+                                    text = "معدّلة",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                )
+                            }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = timestampText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 9.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                )
+                            }
+                            if (isMine) {
+                                Icon(
+                                    imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
+                                    contentDescription = when {
+                                        isRead -> "تمت القراءة"
+                                        isSent -> "تم الإرسال والاستلام"
+                                        else -> "جاري الإرسال"
+                                    },
+                                    tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                     }
                 }
                     }

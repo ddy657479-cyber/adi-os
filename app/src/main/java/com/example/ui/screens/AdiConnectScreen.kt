@@ -117,10 +117,7 @@ import com.example.ui.components.AdiErrorBanner
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import com.example.core.AdiTimeFormatter
 
 private enum class RoomFilter(val labelAr: String) {
     ALL("الكل"),
@@ -128,18 +125,6 @@ private enum class RoomFilter(val labelAr: String) {
     GROUP("مجموعات"),
     PUBLIC("عامة"),
     REQUESTS("طلبات الصداقة")
-}
-
-private fun formatRoomTimestamp(date: Date, timeFmt: SimpleDateFormat, dateFmt: SimpleDateFormat): String {
-    val nowCal = Calendar.getInstance()
-    val msgCal = Calendar.getInstance().apply { time = date }
-    return when {
-        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> timeFmt.format(date)
-        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-            nowCal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR) == 1 -> "أمس"
-        else -> dateFmt.format(date)
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -460,8 +445,6 @@ fun AdiConnectScreen(
         publicRooms.filter { q.isEmpty() || it.title.lowercase().contains(q) }
     }
 
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val dateFmt = remember { SimpleDateFormat("dd/MM", Locale.US) }
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
 
@@ -906,7 +889,7 @@ fun AdiConnectScreen(
                                     val title = if (!isGroup && alias.isNotBlank()) alias else realTitle
                                     val photo = room.displayPhotoFor(currentUserId)
                                     val timeText = room.lastMessageAt?.toDate()?.let {
-                                        formatRoomTimestamp(it, timeFmt, dateFmt)
+                                        AdiTimeFormatter.formatRoomTimestamp(it)
                                     }.orEmpty()
                                     val ringAccent = if (isGroup) secondary else primary
                                     val cardBorder = when {

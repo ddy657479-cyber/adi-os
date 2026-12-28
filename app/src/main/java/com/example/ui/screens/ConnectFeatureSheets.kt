@@ -81,8 +81,7 @@ import com.example.ui.components.AdiBadgePill
 import com.example.ui.components.AdiGlassCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Locale
+import com.example.core.AdiTimeFormatter
 
 @Composable
 fun BannerCropDialog(
@@ -276,7 +275,6 @@ fun InChatSearchBar(
     onJumpToMessage: (ConnectMessage) -> Unit,
     onClose: () -> Unit
 ) {
-    val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.US) }
     Surface(
         color = Color.Black.copy(alpha = 0.92f),
         modifier = Modifier.fillMaxWidth()
@@ -308,7 +306,7 @@ fun InChatSearchBar(
                 if (matches.isNotEmpty()) {
                     LazyColumn(modifier = Modifier.height(140.dp)) {
                         items(matches.take(25), key = { it.id }) { m ->
-                            val dateStr = m.createdAt?.toDate()?.let { dateFmt.format(it) }.orEmpty()
+                            val dateStr = m.createdAt?.toDate()?.let { AdiTimeFormatter.formatDateTime12h(it) }.orEmpty()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -458,7 +456,6 @@ fun ConnectedDevicesSheet(
     onRevokeAllOthers: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US) }
     val activeOtherCount = sessions.count { it.id != currentDeviceId && !it.revoked }
 
     ModalBottomSheet(
@@ -490,7 +487,7 @@ fun ConnectedDevicesSheet(
             ) {
                 items(sessions, key = { it.id }) { sess ->
                     val isCurrent = sess.id == currentDeviceId
-                    val lastSeen = (sess.lastActiveAt ?: sess.updatedAt ?: sess.createdAt)?.toDate()?.let { dateFmt.format(it) } ?: "الآن"
+                    val lastSeen = (sess.lastActiveAt ?: sess.updatedAt ?: sess.createdAt)?.toDate()?.let { AdiTimeFormatter.formatDateTime12h(it, includeYear = true) } ?: "الآن"
                     AdiGlassCard(
                         accentBorder = when {
                             isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)

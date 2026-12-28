@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.core.ActiveCallUiState
+import com.example.core.AdiTimeFormatter
 import com.example.data.ConnectCall
 import com.example.ui.components.AdiBadgePill
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -201,6 +202,18 @@ private fun IncomingCallFullOverlay(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                call.createdAt?.toDate()?.let { startedAt ->
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = AdiTimeFormatter.formatTime12h(startedAt),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)
+                        )
+                    }
                 }
             }
 

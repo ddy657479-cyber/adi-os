@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.AdiTimeFormatter
 import com.example.core.AmbientTrack
 import com.example.data.AdiModule
 import com.example.data.AdiNotification
@@ -141,7 +142,8 @@ fun DashboardScreen(
         }
     }
 
-    val timeStr = remember(now) { SimpleDateFormat("HH:mm:ss", Locale.US).format(now) }
+    val timeClockStr = remember(now) { AdiTimeFormatter.clockOnly12h(now, includeSeconds = true) }
+    val timePeriodStr = remember(now) { AdiTimeFormatter.periodAr(now) }
     val dateStr = remember(now) { SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar")).format(now) }
     val greeting = remember(now) {
         val hour = SimpleDateFormat("HH", Locale.US).format(now).toIntOrNull() ?: 12
@@ -333,16 +335,31 @@ fun DashboardScreen(
 
                     Column {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = timeStr,
-                                style = MaterialTheme.typography.displayLarge.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 38.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = timeClockStr,
+                                    style = MaterialTheme.typography.displayLarge.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 36.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = timePeriodStr,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(bottom = 5.dp)
+                                )
+                            }
                         }
                         Text(dateStr, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -777,6 +794,19 @@ fun DashboardScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(notif.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                notif.createdAt?.toDate()?.let { createdDate ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = AdiTimeFormatter.formatRoomTimestamp(createdDate),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

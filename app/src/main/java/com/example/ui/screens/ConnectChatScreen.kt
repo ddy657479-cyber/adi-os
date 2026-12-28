@@ -131,8 +131,8 @@ import com.example.ui.components.AdiGlassCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.core.AdiTimeFormatter
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -413,10 +413,17 @@ fun ConnectChatScreen(
         }
     }
 
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val rawMessagesList = (messagesState as? UiState.Success)?.data.orEmpty()
     val messagesList = remember(rawMessagesList, currentUserId) {
         rawMessagesList.filter { !it.isHiddenFor(currentUserId) }
+    }
+    val messagePhotosById = remember(messagesList) {
+        messagesList.associate { it.id to it.senderPhotoUrl }
+    }
+    val messagePhotosByName = remember(messagesList) {
+        messagesList
+            .filter { it.senderName.isNotBlank() && it.senderPhotoUrl.isNotBlank() }
+            .associate { it.senderName to it.senderPhotoUrl }
     }
     val pinnedItems = remember(room.pinnedMessages, room.pinnedMessageId, room.pinnedMessageText, room.pinnedByName) {
         room.pinnedItems()
@@ -775,7 +782,11 @@ fun ConnectChatScreen(
                                 ) { msg ->
                                     val isMine = msg.senderId == currentUserId
                                     val isSystem = ConnectMessageType.fromRaw(msg.messageType) == ConnectMessageType.SYSTEM
-                                    val tsText = msg.createdAt?.toDate()?.let { timeFmt.format(it) } ?: "..."
+                                    val tsText = msg.createdAt?.toDate()?.let { AdiTimeFormatter.formatTime12h(it) } ?: "..."
+                                    val replyPhotoUrl = if (msg.replyToId.isNotBlank()) {
+                                        messagePhotosById[msg.replyToId]?.takeIf { it.isNotBlank() }
+                                            ?: messagePhotosByName[msg.replyToSenderName].orEmpty()
+                                    } else ""
 
                                     if (isSystem) {
                                         Box(
@@ -831,6 +842,7 @@ fun ConnectChatScreen(
                                             isMine = isMine,
                                             isGroup = isGroupLike,
                                             timestampText = tsText,
+                                            replySenderPhotoUrl = replyPhotoUrl,
                                             isSent = msg.createdAt != null,
                                             isRead = isMine && !isSelfChat && room.isReadByOthers(currentUserId, msg.createdAt),
                                             isHighlighted = msg.id == highlightedMessageId,

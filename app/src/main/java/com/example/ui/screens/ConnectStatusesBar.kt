@@ -80,6 +80,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.example.core.AdiTimeFormatter
 import com.example.core.ConnectMediaHelper
 import com.example.data.ConnectProfile
 import com.example.data.ConnectStatus
@@ -699,11 +703,30 @@ private fun StatusViewerDialog(
                         ConnectAvatar(status.displayName, status.photoUrl, size = 40.dp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(status.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text(
-                                text = if (status.visibility == "FRIENDS") "للأصدقاء فقط" else "للجميع",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (status.visibility == "FRIENDS") "للأصدقاء فقط" else "للجميع",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                                status.createdAt?.toDate()?.let { created ->
+                                    Text(
+                                        text = "·",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.6f)
+                                    )
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = AdiTimeFormatter.formatTime12h(created),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (isVideo) {

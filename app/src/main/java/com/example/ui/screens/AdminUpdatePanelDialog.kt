@@ -88,9 +88,8 @@ import com.example.update.RemoteUpdateConfig
 import com.example.update.RemoteUpdateRepository
 import com.example.update.UrlCheckResult
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import com.example.core.AdiTimeFormatter
 import java.util.Date
-import java.util.Locale
 
 /**
  * Hidden authentication gate opened only after 10 quick taps on the app version line.
@@ -295,7 +294,7 @@ fun AdminUpdatePanelDialog(
 
     val updatedAtText = remember(lastUpdatedMs) {
         lastUpdatedMs?.let {
-            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it))
+            AdiTimeFormatter.formatIsoDateTime12h(Date(it))
         }
     }
 

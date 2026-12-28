@@ -386,7 +386,9 @@ class AdiBootReceiver : BroadcastReceiver() {
             AdiOneSignalManager.init(context)
             val savedUid = AdiOneSignalManager.getLastUserId(context)
             val savedDb = AdiOneSignalManager.getLastDatabaseId(context)
-            if (savedUid.isNotBlank() && savedDb.isNotBlank()) {
+            if (savedUid.isNotBlank() && savedDb.isNotBlank() &&
+                ConnectLocalStore(context).getKeepAliveServiceEnabled()
+            ) {
                 AdiMessagingKeepAliveService.start(context, savedDb)
             }
         }

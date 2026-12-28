@@ -102,6 +102,7 @@ fun SystemSettingsScreen(
     currentDeviceId: String,
     blockedUsers: List<BlockedUser> = emptyList(),
     inAppNotificationsEnabled: Boolean = true,
+    keepAliveEnabled: Boolean = false,
     appLockEnabled: Boolean = false,
     initialSection: String? = null,
     onConsumeInitialSection: () -> Unit = {},
@@ -109,6 +110,7 @@ fun SystemSettingsScreen(
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
     onToggleInAppNotifications: (Boolean) -> Unit = {},
+    onToggleKeepAlive: (Boolean) -> Unit = {},
     onUnblockUser: (String) -> Unit = {},
     onTestSound: () -> Unit,
     onUpdatePrivacyAndNotifications: (
@@ -449,24 +451,18 @@ fun SystemSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("الاستماع بالخلفية", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "يُظهر الإشعارات فور وصول رسالة والتطبيق بالخلفية",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        AdiBadgePill(
-                            text = if (bgServiceActive) "نشط" else "متوقف",
-                            color = if (bgServiceActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                        )
-                    }
+                    SettingSwitchRow(
+                        icon = Icons.Default.NotificationsActive,
+                        title = "خدمة الاستقبال المستمر في الخلفية",
+                        subtitle = if (bgServiceActive) {
+                            "نشطة حالياً — إشعارات OneSignal والمكالمات تعمل حتى بدونها"
+                        } else {
+                            "مطفأة افتراضياً — إشعارات OneSignal والمكالمات تعمل بدونها"
+                        },
+                        checked = keepAliveEnabled,
+                        onCheckedChange = onToggleKeepAlive,
+                        testTag = "settings_keep_alive_switch"
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

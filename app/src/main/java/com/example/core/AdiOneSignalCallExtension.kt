@@ -33,9 +33,11 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 // Prevent OneSignal's default plain notification from duplicating our full-screen call alert
                 event.preventDefault()
 
-                // Wake up foreground listener service to keep Firestore synced while ringing
-                val dbId = AdiOneSignalManager.getLastDatabaseId(context)
-                AdiMessagingKeepAliveService.start(context, dbId)
+                // Wake up optional foreground listener service only if the user opted in
+                if (ConnectLocalStore(context).getKeepAliveServiceEnabled()) {
+                    val dbId = AdiOneSignalManager.getLastDatabaseId(context)
+                    AdiMessagingKeepAliveService.start(context, dbId)
+                }
 
                 if (ConnectNotificationHelper.claimNotificationEvent("call:$callId")) {
                     ConnectNotificationHelper.showIncomingCallNotification(

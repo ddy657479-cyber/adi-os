@@ -155,9 +155,12 @@ object AdiOneSignalManager {
             OneSignal.User.pushSubscription.addObserver(object : IPushSubscriptionObserver {
                 override fun onPushSubscriptionChange(state: PushSubscriptionChangedState) {
                     val playerId = state.current.id.trim()
+                    val optedIn = state.current.optedIn
+                    Log.d(TAG, "OneSignal subscription changed: idLen=${playerId.length}, optedIn=$optedIn")
                     if (playerId.length >= 6) {
                         scope.launch { savePlayerIdIfSignedIn(appContext, playerId) }
                     }
+                    refreshDiagnostics()
                 }
             })
 
@@ -206,14 +209,32 @@ object AdiOneSignalManager {
         runCatching { OneSignal.login(userId) }
             .onFailure { Log.w(TAG, "OneSignal.login failed: ${it.message}") }
 
-        if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+        val hasPermission = ConnectNotificationHelper.hasNotificationPermission(context)
+        if (hasPermission) {
             runCatching { OneSignal.User.pushSubscription.optIn() }
                 .onFailure { Log.w(TAG, "OneSignal optIn failed: ${it.message}") }
+        } else {
+            Log.w(TAG, "Notification permission not granted yet; OneSignal push subscription may stay unsubscribed.")
         }
 
-        val playerId = runCatching { OneSignal.User.pushSubscription.id }.getOrNull().orEmpty().trim()
-        if (playerId.length >= 6) {
-            savePlayerId(context, userId, databaseId, playerId)
+        val immediateId = runCatching { OneSignal.User.pushSubscription.id }.getOrNull().orEmpty().trim()
+        val immediateOptedIn = runCatching { OneSignal.User.pushSubscription.optedIn }.getOrDefault(false)
+        Log.d(TAG, "OneSignal loginAndSync: uid=$userId, perm=$hasPermission, optedIn=$immediateOptedIn, idLen=${immediateId.length}")
+        if (immediateId.length >= 6) {
+            savePlayerId(context, userId, databaseId, immediateId)
+        } else {
+            // Fresh installs assign the push subscription ID asynchronously — retry saving briefly
+            scope.launch {
+                listOf(2500L, 5000L, 10_000L).forEach { delayMs ->
+                    kotlinx.coroutines.delay(delayMs)
+                    val retryId = runCatching { OneSignal.User.pushSubscription.id }.getOrNull().orEmpty().trim()
+                    if (retryId.length >= 6) {
+                        savePlayerId(context, userId, databaseId, retryId)
+                        return@launch
+                    }
+                }
+                Log.w(TAG, "OneSignal Player ID still empty after retries for uid=$userId")
+            }
         }
     }
 
@@ -304,6 +325,22 @@ object AdiOneSignalManager {
         idsToDelete.forEach { docId ->
             runCatching { col.document(docId).delete().await() }
                 .onFailure { Log.w(TAG, "Failed to delete OneSignal ID doc: ${it.message}") }
+        }
+    }
+
+    fun enqueueMessagePush(
+        recipientUids: List<String>,
+        roomId: String,
+        title: String,
+        body: String
+    ) {
+        scope.launch {
+            sendMessagePush(
+                recipientUids = recipientUids,
+                roomId = roomId,
+                title = title,
+                body = body
+            )
         }
     }
 
@@ -462,27 +499,58 @@ object AdiOneSignalManager {
             httpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    _pushDiagnostics.value = "فشل إرسال OneSignal: HTTP ${response.code}"
-                    Log.w(TAG, "OneSignal push failed: HTTP ${response.code} ${rawBody.take(300)}")
+                    val reason = "HTTP ${response.code}: ${rawBody.take(180)}"
+                    _pushDiagnostics.value = "فشل إرسال OneSignal ($type): HTTP ${response.code}"
+                    Log.e(TAG, "OneSignal push FAILED [type=$type, roomId=$roomId, targets=$targets] -> $reason")
                     false
                 } else {
                     val json = runCatching { JSONObject(rawBody) }.getOrNull()
-                    val errors = json?.optJSONArray("errors")
                     val notifId = json?.optString("id").orEmpty()
-                    if (errors != null && errors.length() > 0 && notifId.isBlank()) {
-                        val firstErr = errors.optString(0).take(120)
-                        _pushDiagnostics.value = "OneSignal: $firstErr"
-                        Log.w(TAG, "OneSignal accepted HTTP 200 with error: $firstErr")
-                        false
-                    } else {
-                        _pushDiagnostics.value = "جاهز لإرسال إشعارات الخلفية عبر OneSignal"
-                        true
+                    val recipientsCount = json?.optInt("recipients", -1) ?: -1
+                    val errorsValue = json?.opt("errors")
+                    val errorSummary = when (errorsValue) {
+                        is JSONArray -> if (errorsValue.length() > 0) errorsValue.toString().take(180) else ""
+                        is JSONObject -> if (errorsValue.length() > 0) errorsValue.toString().take(180) else ""
+                        else -> ""
+                    }
+                    when {
+                        errorSummary.isNotBlank() && notifId.isBlank() -> {
+                            _pushDiagnostics.value = "OneSignal: $errorSummary"
+                            Log.e(
+                                TAG,
+                                "OneSignal push REJECTED [type=$type, roomId=$roomId, targets=$targets] errors=$errorSummary raw=${rawBody.take(300)}"
+                            )
+                            false
+                        }
+                        recipientsCount == 0 -> {
+                            _pushDiagnostics.value = "الطرف الآخر غير مشترك في OneSignal (0 مستلم)"
+                            Log.w(
+                                TAG,
+                                "OneSignal push delivered to 0 recipients [type=$type, roomId=$roomId, targets=$targets] raw=${rawBody.take(300)}"
+                            )
+                            false
+                        }
+                        else -> {
+                            if (errorSummary.isNotBlank()) {
+                                Log.w(
+                                    TAG,
+                                    "OneSignal push PARTIAL [type=$type, roomId=$roomId, id=$notifId, recipients=$recipientsCount] errors=$errorSummary"
+                                )
+                            } else {
+                                Log.d(
+                                    TAG,
+                                    "OneSignal push OK [type=$type, roomId=$roomId, id=$notifId, recipients=$recipientsCount, targets=${targets.size}]"
+                                )
+                            }
+                            _pushDiagnostics.value = "جاهز لإرسال إشعارات الخلفية عبر OneSignal"
+                            true
+                        }
                     }
                 }
             }
         }.onFailure { err ->
             _pushDiagnostics.value = "خطأ اتصال بـ OneSignal: ${err.localizedMessage ?: "غير معروف"}"
-            Log.w(TAG, "OneSignal push error: ${err.message}")
+            Log.e(TAG, "OneSignal push EXCEPTION [type=$type, roomId=$roomId, targets=$targets]: ${err.message}", err)
         }.getOrDefault(false)
     }
 }

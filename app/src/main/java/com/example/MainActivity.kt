@@ -443,6 +443,7 @@ private fun AdiAuthenticatedShell(
     var profileStartInEdit by remember { mutableStateOf(false) }
     var settingsInitialSection by remember { mutableStateOf<String?>(null) }
     var appLockEnabled by remember { mutableStateOf(localStore.isAppLockEnabled()) }
+    var keepAliveEnabled by remember { mutableStateOf(localStore.getKeepAliveServiceEnabled()) }
     var isAppUnlocked by remember { mutableStateOf(!localStore.isAppLockEnabled()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showFaqDialog by remember { mutableStateOf(false) }
@@ -457,7 +458,9 @@ private fun AdiAuthenticatedShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted || ConnectNotificationHelper.hasNotificationPermission(context)) {
-            AdiMessagingKeepAliveService.start(context, vm.databaseId)
+            if (localStore.getKeepAliveServiceEnabled()) {
+                AdiMessagingKeepAliveService.start(context, vm.databaseId)
+            }
             scope.launch {
                 AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
             }
@@ -545,7 +548,7 @@ private fun AdiAuthenticatedShell(
                 Lifecycle.Event.ON_START -> {
                     ConnectNotificationHelper.isAppInForeground = true
                     connectVm.setPresence(true)
-                    if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+                    if (localStore.getKeepAliveServiceEnabled() && ConnectNotificationHelper.hasNotificationPermission(context)) {
                         AdiMessagingKeepAliveService.start(context, vm.databaseId)
                     }
                     scope.launch {
@@ -916,6 +919,7 @@ private fun AdiAuthenticatedShell(
                                         currentDeviceId = vm.currentDeviceId,
                                         blockedUsers = connectBlockedUsers,
                                         inAppNotificationsEnabled = connectInAppNotificationsEnabled,
+                                        keepAliveEnabled = keepAliveEnabled,
                                         appLockEnabled = appLockEnabled,
                                         initialSection = settingsInitialSection,
                                         onConsumeInitialSection = { settingsInitialSection = null },
@@ -923,6 +927,19 @@ private fun AdiAuthenticatedShell(
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onToggleInAppNotifications = connectVm::setInAppNotificationsEnabled,
+                                        onToggleKeepAlive = { enabled ->
+                                            localStore.setKeepAliveServiceEnabled(enabled)
+                                            keepAliveEnabled = enabled
+                                            if (enabled) {
+                                                if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+                                                    AdiMessagingKeepAliveService.start(context, vm.databaseId)
+                                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            } else {
+                                                AdiMessagingKeepAliveService.stop(context)
+                                            }
+                                        },
                                         onUnblockUser = connectVm::unblockUser,
                                         onTestSound = vm::playSuccess,
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
