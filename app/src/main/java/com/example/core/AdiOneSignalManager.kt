@@ -65,6 +65,9 @@ object AdiOneSignalManager {
     private val _pendingOpenRoomId = MutableStateFlow<String?>(null)
     val pendingOpenRoomId: StateFlow<String?> = _pendingOpenRoomId.asStateFlow()
 
+    private val _pushDiagnostics = MutableStateFlow("جارٍ التحقق...")
+    val pushDiagnostics: StateFlow<String> = _pushDiagnostics.asStateFlow()
+
     private val appId: String
         get() = BuildConfig.ONESIGNAL_APP_ID.trim().ifBlank { DEFAULT_ONESIGNAL_APP_ID }
 
@@ -75,6 +78,14 @@ object AdiOneSignalManager {
 
     fun isRestApiConfigured(): Boolean =
         isConfigured() && restApiKey.length >= 8 && !restApiKey.contains("YOUR_", ignoreCase = true)
+
+    fun refreshDiagnostics() {
+        _pushDiagnostics.value = when {
+            !isConfigured() -> "ONESIGNAL_APP_ID غير مضبوط"
+            !isRestApiConfigured() -> "يحتاج ONESIGNAL_REST_API_KEY في Secrets للإشعارات عند إغلاق التطبيق تماماً"
+            else -> "جاهز لإرسال إشعارات الخلفية عبر OneSignal"
+        }
+    }
 
     fun consumePendingOpenRoom() {
         _pendingOpenRoomId.value = null
@@ -123,12 +134,17 @@ object AdiOneSignalManager {
                     val roomId = data?.optString("roomId").orEmpty().trim()
                         .ifBlank { data?.optString(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID).orEmpty().trim() }
                     val inAppEnabled = ConnectLocalStore(appContext).getInAppNotificationsEnabled()
+                    val suppressForActiveChat = ConnectNotificationHelper.isAppInForeground &&
+                        roomId.isNotBlank() &&
+                        ConnectNotificationHelper.activeOpenRoomId == roomId
                     event.preventDefault()
-                    if (inAppEnabled && (roomId.isBlank() || ConnectNotificationHelper.activeOpenRoomId != roomId)) {
+                    if (inAppEnabled && !suppressForActiveChat) {
                         event.notification.display()
                     }
                 }
             })
+
+            refreshDiagnostics()
 
             OneSignal.User.pushSubscription.addObserver(object : IPushSubscriptionObserver {
                 override fun onPushSubscriptionChange(state: PushSubscriptionChangedState) {
@@ -154,6 +170,16 @@ object AdiOneSignalManager {
             .putString(KEY_LAST_DB_ID, databaseId)
             .apply()
     }
+
+    fun getLastUserId(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_USER_ID, null).orEmpty()
+
+    fun getLastDatabaseId(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_DB_ID, null).orEmpty()
 
     fun clearSessionContext(context: Context) {
         context.applicationContext
@@ -280,16 +306,31 @@ object AdiOneSignalManager {
         roomId: String,
         title: String,
         body: String
+    ): Boolean = sendDirectPush(
+        recipientUids = recipientUids,
+        roomId = roomId,
+        type = "MESSAGE",
+        title = title,
+        body = body
+    )
+
+    suspend fun sendDirectPush(
+        recipientUids: List<String>,
+        roomId: String,
+        type: String,
+        title: String,
+        body: String
     ): Boolean = withContext(Dispatchers.IO) {
         val targets = recipientUids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (targets.isEmpty() || roomId.isBlank()) return@withContext false
+        if (targets.isEmpty()) return@withContext false
         if (!isRestApiConfigured()) {
+            _pushDiagnostics.value = "يحتاج ONESIGNAL_REST_API_KEY في Secrets للإشعارات عند إغلاق التطبيق تماماً"
             Log.w(TAG, "ONESIGNAL_REST_API_KEY not configured; skipping OneSignal REST push.")
             return@withContext false
         }
 
         val safeTitle = title.ifBlank { "رسالة جديدة" }.take(60)
-        val safeBody = body.ifBlank { "لديك رسالة جديدة" }.take(160)
+        val safeBody = body.ifBlank { "لديك إشعار جديد" }.take(160)
 
         val payload = JSONObject().apply {
             put("app_id", appId)
@@ -306,9 +347,11 @@ object AdiOneSignalManager {
                 put("ar", safeBody)
             })
             put("data", JSONObject().apply {
-                put("type", "MESSAGE")
-                put("roomId", roomId)
-                put(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
+                put("type", type)
+                if (roomId.isNotBlank()) {
+                    put("roomId", roomId)
+                    put(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
+                }
             })
             put("existing_android_channel_id", ConnectNotificationHelper.CHANNEL_ID)
             put("android_visibility", 1)
@@ -325,13 +368,28 @@ object AdiOneSignalManager {
 
         runCatching {
             httpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty().take(300)
-                    Log.w(TAG, "OneSignal push failed: HTTP ${response.code} $errorBody")
+                    _pushDiagnostics.value = "فشل إرسال OneSignal: HTTP ${response.code}"
+                    Log.w(TAG, "OneSignal push failed: HTTP ${response.code} ${rawBody.take(300)}")
+                    false
+                } else {
+                    val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                    val errors = json?.optJSONArray("errors")
+                    val notifId = json?.optString("id").orEmpty()
+                    if (errors != null && errors.length() > 0 && notifId.isBlank()) {
+                        val firstErr = errors.optString(0).take(120)
+                        _pushDiagnostics.value = "OneSignal: $firstErr"
+                        Log.w(TAG, "OneSignal accepted HTTP 200 with error: $firstErr")
+                        false
+                    } else {
+                        _pushDiagnostics.value = "جاهز لإرسال إشعارات الخلفية عبر OneSignal"
+                        true
+                    }
                 }
-                response.isSuccessful
             }
         }.onFailure { err ->
+            _pushDiagnostics.value = "خطأ اتصال بـ OneSignal: ${err.localizedMessage ?: "غير معروف"}"
             Log.w(TAG, "OneSignal push error: ${err.message}")
         }.getOrDefault(false)
     }

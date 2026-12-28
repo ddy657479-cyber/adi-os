@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -622,7 +622,7 @@ private fun StatusViewerDialog(
                                 }
                                 setOnCompletionListener { onDismiss() }
                                 setOnErrorListener { _, _, _ ->
-                                    Toast.makeText(ctx, "تعذر تشغيل فيديو الحالة.", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تعذر تشغيل فيديو الحالة.")
                                     true
                                 }
                                 videoViewRef = this
@@ -779,7 +779,7 @@ private fun StatusViewerDialog(
                                 if (trimmed.isNotEmpty()) {
                                     onReply(trimmed)
                                     replyText = ""
-                                    Toast.makeText(context, "تم إرسال ردك على الحالة.", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم إرسال ردك على الحالة.")
                                     onDismiss()
                                 }
                             },

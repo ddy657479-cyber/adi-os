@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -195,7 +195,7 @@ fun UserProfileScreen(
                         onSaveProfile(displayName, codename, bio, encoded, effectiveBanner, bannerOffsetY, bannerZoom)
                     }
                     .onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الصورة", isError = true)
                     }
             }
         }
@@ -1018,7 +1018,7 @@ private fun EditProfileView(
                 ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
                     .onSuccess { encoded -> customPhotoUrl = encoded }
                     .onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الصورة", isError = true)
                     }
             }
         }

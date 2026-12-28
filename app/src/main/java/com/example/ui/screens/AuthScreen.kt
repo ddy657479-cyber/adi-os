@@ -54,7 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -265,7 +265,7 @@ fun AuthScreen(
                             TextButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(runtimeSha1))
-                                    Toast.makeText(context, "تم نسخ SHA-1", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم نسخ SHA-1")
                                 }
                             ) {
                                 Icon(

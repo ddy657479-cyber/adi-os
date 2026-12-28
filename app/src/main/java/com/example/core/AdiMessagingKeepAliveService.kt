@@ -11,17 +11,41 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.ConnectFriendRequest
+import com.example.data.ConnectRoom
+import com.example.data.ConnectRoomType
+import com.example.data.FriendRequestStatus
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Play-policy-compliant dataSync foreground service keeping ADI OS notification channels
- * ready for background messages and incoming native Android calls.
+ * ready and maintaining live Firestore listeners for incoming messages, groups, and
+ * friend requests while the app is in the background or screen-locked.
  */
 class AdiMessagingKeepAliveService : Service() {
+
+    private var roomsListener: ListenerRegistration? = null
+    private var requestsListener: ListenerRegistration? = null
+    private var listeningUid: String = ""
+    private var listeningDbId: String = ""
+
+    private val lastSeenRoomTimestamps = mutableMapOf<String, Long>()
+    private val knownRoomIds = mutableSetOf<String>()
+    private var roomsBaselineLoaded = false
+    private val knownRequestIds = mutableSetOf<String>()
+    private var requestsBaselineLoaded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,8 +65,182 @@ class AdiMessagingKeepAliveService : Service() {
                 0
             }
             ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notification, fgsType)
+            _isRunning.value = true
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to start foreground service: ${err.message}")
         }
+
+        val explicitDbId = intent?.getStringExtra(EXTRA_DATABASE_ID).orEmpty().trim()
+        val resolvedDbId = explicitDbId.ifBlank { AdiOneSignalManager.getLastDatabaseId(this) }
+        val resolvedUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+            .ifBlank { AdiOneSignalManager.getLastUserId(this) }
+
+        if (resolvedUid.isNotBlank() && resolvedDbId.isNotBlank()) {
+            attachBackgroundListeners(resolvedUid, resolvedDbId)
+        } else {
+            detachBackgroundListeners()
+        }
+
         return START_STICKY
+    }
+
+    private fun attachBackgroundListeners(uid: String, databaseId: String) {
+        if (roomsListener != null && requestsListener != null && listeningUid == uid && listeningDbId == databaseId) {
+            return
+        }
+        detachBackgroundListeners()
+        listeningUid = uid
+        listeningDbId = databaseId
+        roomsBaselineLoaded = false
+        requestsBaselineLoaded = false
+        lastSeenRoomTimestamps.clear()
+        knownRoomIds.clear()
+        knownRequestIds.clear()
+
+        val localStore = ConnectLocalStore(applicationContext)
+        val db = runCatching { AdiFirebaseProvider.getFirestore(databaseId) }
+            .onFailure { Log.w(TAG, "Firestore init failed in keep-alive service: ${it.message}") }
+            .getOrNull() ?: return
+
+        runCatching {
+            roomsListener = db.collection("connect_rooms")
+                .whereArrayContains("memberUids", uid)
+                .limit(100)
+                .addSnapshotListener { snap, error ->
+                    if (error != null || snap == null) {
+                        if (error != null) Log.w(TAG, "Rooms background listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val rooms = runCatching {
+                        snap.toObjects(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+
+                    if (!roomsBaselineLoaded) {
+                        rooms.forEach { room ->
+                            lastSeenRoomTimestamps[room.id] = room.lastMessageAt?.toDate()?.time ?: 0L
+                            knownRoomIds.add(room.id)
+                        }
+                        roomsBaselineLoaded = true
+                        return@addSnapshotListener
+                    }
+
+                    rooms.forEach { room ->
+                        val isNewRoom = room.id !in knownRoomIds
+                        if (isNewRoom) {
+                            knownRoomIds.add(room.id)
+                            val rType = ConnectRoomType.fromRaw(room.roomType)
+                            if ((rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC) &&
+                                room.ownerId != uid &&
+                                localStore.getNotifyGroups() &&
+                                !localStore.isRoomMuted(room.id) &&
+                                !ConnectNotificationHelper.isAppInForeground
+                            ) {
+                                val eventKey = "group_add:${room.id}"
+                                if (ConnectNotificationHelper.claimNotificationEvent(eventKey)) {
+                                    ConnectNotificationHelper.showMessageNotification(
+                                        context = applicationContext,
+                                        roomId = room.id,
+                                        title = "تمت إضافتك لمجموعة جديدة",
+                                        body = room.displayTitleFor(uid)
+                                    )
+                                }
+                            }
+                        }
+
+                        val msgTime = room.lastMessageAt?.toDate()?.time ?: 0L
+                        val prevTime = lastSeenRoomTimestamps[room.id] ?: 0L
+                        if (msgTime > prevTime) {
+                            lastSeenRoomTimestamps[room.id] = msgTime
+                            val fromOther = room.lastMessageSenderId.isNotBlank() &&
+                                room.lastMessageSenderId != uid
+                            if (fromOther && !localStore.isRoomMuted(room.id)) {
+                                val isGroupRoom = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
+                                val allowed = if (isGroupRoom) {
+                                    localStore.getNotifyGroups()
+                                } else {
+                                    localStore.getNotifyMessages()
+                                }
+                                if (allowed && !ConnectNotificationHelper.isAppInForeground) {
+                                    val eventKey = "msg:${room.id}:$msgTime:${room.lastMessageSenderId}"
+                                    if (ConnectNotificationHelper.claimNotificationEvent(eventKey)) {
+                                        val title = room.displayTitleFor(uid)
+                                        val senderPrefix = if (isGroupRoom && room.lastMessageSenderName.isNotBlank()) {
+                                            "${room.lastMessageSenderName}: "
+                                        } else ""
+                                        val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
+                                        ConnectNotificationHelper.showMessageNotification(
+                                            context = applicationContext,
+                                            roomId = room.id,
+                                            title = title,
+                                            body = body
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to attach rooms listener: ${err.message}")
+        }
+
+        runCatching {
+            requestsListener = db.collection("connect_friend_requests")
+                .whereEqualTo("toUid", uid)
+                .addSnapshotListener { snap, error ->
+                    if (error != null || snap == null) {
+                        if (error != null) Log.w(TAG, "Requests background listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val reqs = runCatching {
+                        snap.toObjects(ConnectFriendRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+
+                    if (!requestsBaselineLoaded) {
+                        reqs.forEach { knownRequestIds.add(it.id) }
+                        requestsBaselineLoaded = true
+                        return@addSnapshotListener
+                    }
+
+                    reqs.forEach { req ->
+                        if (req.id !in knownRequestIds) {
+                            knownRequestIds.add(req.id)
+                            if (req.toUid == uid &&
+                                FriendRequestStatus.fromRaw(req.status) == FriendRequestStatus.PENDING &&
+                                localStore.getNotifyFriendRequests() &&
+                                !ConnectNotificationHelper.isAppInForeground
+                            ) {
+                                val eventKey = "req:${req.id}"
+                                if (ConnectNotificationHelper.claimNotificationEvent(eventKey)) {
+                                    ConnectNotificationHelper.showMessageNotification(
+                                        context = applicationContext,
+                                        roomId = "",
+                                        title = "طلب صداقة جديد",
+                                        body = "أرسل لك ${req.fromName} طلب صداقة داخل ADI CONNECT"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to attach friend requests listener: ${err.message}")
+        }
+    }
+
+    private fun detachBackgroundListeners() {
+        runCatching { roomsListener?.remove() }
+        runCatching { requestsListener?.remove() }
+        roomsListener = null
+        requestsListener = null
+        listeningUid = ""
+        listeningDbId = ""
+    }
+
+    override fun onDestroy() {
+        detachBackgroundListeners()
+        _isRunning.value = false
+        super.onDestroy()
     }
 
     private fun ensureServiceChannel() {
@@ -73,7 +271,7 @@ class AdiMessagingKeepAliveService : Service() {
         return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("ADI OS")
-            .setContentText("جاهز لاستقبال الرسائل والمكالمات")
+            .setContentText("متصل في الخلفية لاستقبال الرسائل والتنبيهات")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)
@@ -82,11 +280,18 @@ class AdiMessagingKeepAliveService : Service() {
     }
 
     companion object {
+        private const val TAG = "AdiKeepAliveService"
         const val SERVICE_CHANNEL_ID = "adi_keep_alive_service"
         private const val SERVICE_NOTIFICATION_ID = 9001
+        private const val EXTRA_DATABASE_ID = "extra_database_id"
 
-        fun start(context: Context) {
-            val intent = Intent(context.applicationContext, AdiMessagingKeepAliveService::class.java)
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun start(context: Context, databaseId: String = "") {
+            val intent = Intent(context.applicationContext, AdiMessagingKeepAliveService::class.java).apply {
+                if (databaseId.isNotBlank()) putExtra(EXTRA_DATABASE_ID, databaseId)
+            }
             runCatching {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
             }

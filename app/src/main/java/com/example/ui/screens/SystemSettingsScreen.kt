@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -70,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.BuildConfig
+import com.example.core.AdiMessagingKeepAliveService
+import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectNotificationHelper
 import com.example.data.BlockedUser
 import com.example.data.ConnectProfile
@@ -141,6 +144,9 @@ fun SystemSettingsScreen(
     val listState = rememberLazyListState()
     var notifGranted by remember { mutableStateOf(ConnectNotificationHelper.hasNotificationPermission(context)) }
     var batteryUnrestricted by remember { mutableStateOf(ConnectNotificationHelper.isIgnoringBatteryOptimizations(context)) }
+    val bgServiceActive by AdiMessagingKeepAliveService.isRunning.collectAsState()
+    val oneSignalDiag by AdiOneSignalManager.pushDiagnostics.collectAsState()
+    val oneSignalRestReady = AdiOneSignalManager.isRestApiConfigured()
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -440,6 +446,44 @@ fun SystemSettingsScreen(
                         AdiBadgePill(
                             text = if (batteryUnrestricted) "مسموح" else "مقيّد",
                             color = if (batteryUnrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("الاستماع بالخلفية", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "يُظهر الإشعارات فور وصول رسالة والتطبيق بالخلفية",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AdiBadgePill(
+                            text = if (bgServiceActive) "نشط" else "متوقف",
+                            color = if (bgServiceActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("دفع OneSignal (عند الإغلاق الكامل)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = oneSignalDiag,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AdiBadgePill(
+                            text = if (oneSignalRestReady) "جاهز" else "غير مكتمل",
+                            color = if (oneSignalRestReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))

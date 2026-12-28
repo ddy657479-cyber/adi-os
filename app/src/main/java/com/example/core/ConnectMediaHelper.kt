@@ -12,7 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -460,7 +460,7 @@ object ConnectMediaHelper {
             }
             context.startActivity(Intent.createChooser(intent, "فتح الملف"))
         }.onFailure {
-            Toast.makeText(context, "لا يوجد تطبيق مناسب لفتح هذا الملف.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("لا يوجد تطبيق مناسب لفتح هذا الملف.")
         }
     }
 

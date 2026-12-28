@@ -30,6 +30,28 @@ object ConnectNotificationHelper {
     @Volatile
     var activeOpenRoomId: String? = null
 
+    @Volatile
+    var isAppInForeground: Boolean = false
+
+    private val seenEventKeys = object : LinkedHashMap<String, Long>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 180
+    }
+
+    /**
+     * Returns true if this event key has not yet been notified (claims it atomically).
+     * Shared across AdiConnectViewModel and AdiMessagingKeepAliveService to prevent duplicate alerts.
+     */
+    fun claimNotificationEvent(key: String): Boolean {
+        if (key.isBlank()) return true
+        val now = System.currentTimeMillis()
+        synchronized(seenEventKeys) {
+            val prev = seenEventKeys[key]
+            if (prev != null && now - prev < 60_000L) return false
+            seenEventKeys[key] = now
+            return true
+        }
+    }
+
     fun generateInviteCode(prefix: String): String {
         val random = java.security.SecureRandom()
         val suffix = buildString {
@@ -137,8 +159,8 @@ object ConnectNotificationHelper {
         title: String,
         body: String
     ) {
-        // Suppress duplicate notification when user is already viewing this exact conversation
-        if (roomId.isNotBlank() && activeOpenRoomId == roomId) return
+        // Suppress duplicate notification only when the user is actively viewing this room in foreground
+        if (isAppInForeground && roomId.isNotBlank() && activeOpenRoomId == roomId) return
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 

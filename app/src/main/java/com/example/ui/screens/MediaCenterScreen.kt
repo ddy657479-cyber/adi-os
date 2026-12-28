@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -553,7 +553,7 @@ fun MediaCenterScreen(
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.uriString)))
                         } catch (_: Exception) {
-                            Toast.makeText(context, "تعذر فتح الوسائط خارجياً.", Toast.LENGTH_SHORT).show()
+                            AdiTopBanner.show("تعذر فتح الوسائط خارجياً.")
                         }
                     }
                 ) {

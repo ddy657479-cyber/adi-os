@@ -2,7 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
+import com.example.ui.components.AdiTopBannerOverlay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -536,7 +537,7 @@ fun AdminUpdatePanelDialog(
                                         .onSuccess { saved ->
                                             publishing = false
                                             lastUpdatedMs = saved.updatedAtMillis
-                                            Toast.makeText(context, "تم نشر التحديث في Firebase بنجاح", Toast.LENGTH_SHORT).show()
+                                            AdiTopBanner.show("تم نشر التحديث في Firebase بنجاح")
                                             onPublished(saved)
                                         }
                                         .onFailure { err ->
@@ -646,7 +647,7 @@ fun RemoteUpdateDialog(
                         Button(
                             onClick = {
                                 if (isPreview) {
-                                    Toast.makeText(context, "معاينة زر التحميل", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("معاينة زر التحميل")
                                     return@Button
                                 }
                                 val url = config.downloadUrl.trim()
@@ -655,10 +656,10 @@ fun RemoteUpdateDialog(
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                         context.startActivity(intent)
                                     }.onFailure {
-                                        Toast.makeText(context, "تعذر فتح رابط التحميل", Toast.LENGTH_SHORT).show()
+                                        AdiTopBanner.show("تعذر فتح رابط التحميل")
                                     }
                                 } else {
-                                    Toast.makeText(context, "رابط التحميل غير صالح", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("رابط التحميل غير صالح")
                                 }
                             },
                             shape = RoundedCornerShape(14.dp),
@@ -690,6 +691,10 @@ fun RemoteUpdateDialog(
                         }
                     }
                 }
+
+                AdiTopBannerOverlay(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }

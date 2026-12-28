@@ -36,7 +36,10 @@ android {
       }
     }
     fun quotedEnv(key: String): String {
-      val raw = (System.getenv(key) ?: envValues[key] ?: "")
+      val raw = (providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() }
+        ?: envValues[key]
+        ?: "")
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
       return "\"$raw\""

@@ -8,7 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,7 +27,7 @@ object ConnectDownloadHelper {
         mimeType: String = ""
     ): Boolean {
         if (!httpsUrl.startsWith("https://", ignoreCase = true)) {
-            Toast.makeText(context, "رابط التنزيل غير صالح.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("رابط التنزيل غير صالح.")
             return false
         }
         return runCatching {
@@ -43,7 +43,7 @@ object ConnectDownloadHelper {
                 setAllowedOverRoaming(true)
             }
             dm.enqueue(req)
-            Toast.makeText(context, "بدأ التنزيل في مجلد التنزيلات.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("بدأ التنزيل في مجلد التنزيلات.")
             true
         }.getOrElse {
             runCatching {
@@ -183,7 +183,7 @@ object ConnectDownloadHelper {
             }
             context.startActivity(Intent.createChooser(intent, "مشاركة"))
         }.onFailure {
-            Toast.makeText(context, "تعذر فتح قائمة المشاركة.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("تعذر فتح قائمة المشاركة.")
         }
     }
 

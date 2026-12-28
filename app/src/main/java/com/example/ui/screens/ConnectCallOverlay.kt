@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -135,12 +135,12 @@ private fun IncomingCallFullOverlay(
                 val camGranted = grants[Manifest.permission.CAMERA] == true ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                 if (!camGranted) {
-                    Toast.makeText(context, "تم رفض إذن الكاميرا؛ سيتم الرد بدون بث الفيديو.", Toast.LENGTH_SHORT).show()
+                    AdiTopBanner.show("تم رفض إذن الكاميرا؛ سيتم الرد بدون بث الفيديو.", isError = true)
                 }
             }
             onAnswer()
         } else {
-            Toast.makeText(context, "يرجى السماح بإذن الميكروفون للرد على المكالمة.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("يرجى السماح بإذن الميكروفون للرد على المكالمة.", isError = true)
         }
     }
 

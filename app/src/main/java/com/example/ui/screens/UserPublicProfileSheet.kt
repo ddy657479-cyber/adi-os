@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -351,7 +351,7 @@ fun UserPublicProfileSheet(
                                 .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(50.dp))
                                 .clickable {
                                     clipboard.setText(AnnotatedString(profile.inviteCode))
-                                    Toast.makeText(context, "تم نسخ الرمز ${profile.inviteCode}", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم نسخ الرمز ${profile.inviteCode}")
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,

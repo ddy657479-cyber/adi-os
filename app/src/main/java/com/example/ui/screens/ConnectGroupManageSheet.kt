@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -274,7 +274,7 @@ fun ConnectGroupManageSheet(
                         ) {
                             TextButton(onClick = {
                                 clipboard.setText(AnnotatedString(room.inviteCode))
-                                Toast.makeText(context, "تم نسخ رمز المجموعة", Toast.LENGTH_SHORT).show()
+                                AdiTopBanner.show("تم نسخ رمز المجموعة")
                             }) {
                                 Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))

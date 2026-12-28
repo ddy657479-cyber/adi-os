@@ -3,7 +3,8 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.MediaController
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
+import com.example.ui.components.AdiTopBannerOverlay
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -126,10 +127,10 @@ fun ConnectMediaViewerDialog(
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
                                     }.onFailure {
-                                        Toast.makeText(ctx, "تعذر فتح رابط الفيديو.", Toast.LENGTH_SHORT).show()
+                                        AdiTopBanner.show("تعذر فتح رابط الفيديو.")
                                     }
                                 } else {
-                                    Toast.makeText(ctx, "تعذر تشغيل الفيديو.", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تعذر تشغيل الفيديو.")
                                 }
                                 onDismiss()
                                 true
@@ -262,11 +263,10 @@ fun ConnectMediaViewerDialog(
                                             context, File(mediaUri.path!!), "adi_video_${mediaMsg.id}.mp4", "video/mp4"
                                         )
                                         saving = false
-                                        Toast.makeText(
-                                            context,
+                                        AdiTopBanner.show(
                                             res.getOrElse { it.localizedMessage ?: "تعذر حفظ الفيديو." },
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                            isError = res.isFailure
+                                        )
                                     }
                                 }
                             } else {
@@ -279,11 +279,10 @@ fun ConnectMediaViewerDialog(
                                         fileNameHint = "adi_${mediaMsg.id.ifBlank { System.currentTimeMillis().toString() }}.$ext"
                                     )
                                     saving = false
-                                    Toast.makeText(
-                                        context,
+                                    AdiTopBanner.show(
                                         res.getOrElse { it.localizedMessage ?: "تعذر حفظ الصورة في المعرض." },
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                        isError = res.isFailure
+                                    )
                                 }
                             }
                         },
@@ -350,6 +349,11 @@ fun ConnectMediaViewerDialog(
                     )
                 }
             }
+
+            AdiTopBannerOverlay(
+                modifier = Modifier.align(Alignment.TopCenter),
+                applyStatusBarsPadding = false
+            )
         }
     }
 }

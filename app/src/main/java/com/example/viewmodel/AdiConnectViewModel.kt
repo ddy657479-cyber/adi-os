@@ -405,21 +405,26 @@ class AdiConnectViewModel(
                     if (isNewRoom) {
                         knownRoomIds.add(room.id)
                         val rType = ConnectRoomType.fromRaw(room.roomType)
+                        val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
                         if ((rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC) &&
                             room.ownerId != currentUserId &&
                             prof.notifyGroups &&
                             localStore.getNotifyGroups() &&
                             !localStore.isRoomMuted(room.id) &&
-                            inAppAllowed
+                            allowAlert
                         ) {
                             val title = room.displayTitleFor(currentUserId)
-                            ConnectNotificationHelper.showMessageNotification(
-                                context = appContext,
-                                roomId = room.id,
-                                title = "تمت إضافتك لمجموعة جديدة",
-                                body = title
-                            )
-                            emitFeedback("تمت إضافتك لمجموعة جديدة: $title")
+                            if (ConnectNotificationHelper.claimNotificationEvent("group_add:${room.id}")) {
+                                ConnectNotificationHelper.showMessageNotification(
+                                    context = appContext,
+                                    roomId = room.id,
+                                    title = "تمت إضافتك لمجموعة جديدة",
+                                    body = title
+                                )
+                            }
+                            if (ConnectNotificationHelper.isAppInForeground) {
+                                emitFeedback("تمت إضافتك لمجموعة جديدة: $title")
+                            }
                             adiRepo.addNotification(
                                 userId = currentUserId,
                                 title = "إضافة لمجموعة جديدة",
@@ -435,7 +440,9 @@ class AdiConnectViewModel(
                         lastSeenRoomTimestamps[room.id] = msgTime
                         val fromOther = room.lastMessageSenderId.isNotBlank() &&
                             room.lastMessageSenderId != currentUserId
-                        if (fromOther && _selectedRoomId.value != room.id) {
+                        val viewingThisRoomInForeground = ConnectNotificationHelper.isAppInForeground &&
+                            _selectedRoomId.value == room.id
+                        if (fromOther && !viewingThisRoomInForeground) {
                             _unreadRoomIds.value = _unreadRoomIds.value + room.id
                             val isGroupRoom = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
                             val notifyAllowed = if (isGroupRoom) {
@@ -443,20 +450,28 @@ class AdiConnectViewModel(
                             } else {
                                 prof.notifyMessages && localStore.getNotifyMessages()
                             }
-                            if (notifyAllowed && !localStore.isRoomMuted(room.id) && inAppAllowed) {
-                                soundEngine.playPulse()
+                            val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
+                            if (notifyAllowed && !localStore.isRoomMuted(room.id) && allowAlert) {
+                                if (ConnectNotificationHelper.isAppInForeground) {
+                                    soundEngine.playPulse()
+                                }
                                 val notifTitle = room.displayTitleFor(currentUserId)
                                 val senderPrefix = if (isGroupRoom && room.lastMessageSenderName.isNotBlank()) {
                                     "${room.lastMessageSenderName}: "
                                 } else ""
                                 val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
-                                emitFeedback("رسالة جديدة من $notifTitle")
-                                ConnectNotificationHelper.showMessageNotification(
-                                    context = appContext,
-                                    roomId = room.id,
-                                    title = notifTitle,
-                                    body = body
-                                )
+                                if (ConnectNotificationHelper.isAppInForeground) {
+                                    emitFeedback("رسالة جديدة من $notifTitle")
+                                }
+                                val eventKey = "msg:${room.id}:$msgTime:${room.lastMessageSenderId}"
+                                if (ConnectNotificationHelper.claimNotificationEvent(eventKey)) {
+                                    ConnectNotificationHelper.showMessageNotification(
+                                        context = appContext,
+                                        roomId = room.id,
+                                        title = notifTitle,
+                                        body = body
+                                    )
+                                }
                                 adiRepo.addNotification(
                                     userId = currentUserId,
                                     title = "رسالة جديدة من $notifTitle",
@@ -464,7 +479,7 @@ class AdiConnectViewModel(
                                     category = NotificationCategory.CONNECT
                                 )
                             }
-                        } else if (fromOther && _selectedRoomId.value == room.id) {
+                        } else if (fromOther && viewingThisRoomInForeground) {
                             if (inAppAllowed) soundEngine.playPulse()
                             markRoomRead(room.id)
                         }
@@ -488,20 +503,25 @@ class AdiConnectViewModel(
                 reqs.forEach { req ->
                     if (req.id !in knownRequestIds) {
                         knownRequestIds.add(req.id)
+                        val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
                         if (req.toUid == currentUserId &&
                             FriendRequestStatus.fromRaw(req.status) == FriendRequestStatus.PENDING &&
                             prof.notifyFriendRequests &&
                             localStore.getNotifyFriendRequests() &&
-                            inAppAllowed
+                            allowAlert
                         ) {
-                            soundEngine.playPulse()
-                            emitFeedback("طلب صداقة جديد من ${req.fromName}")
-                            ConnectNotificationHelper.showMessageNotification(
-                                context = appContext,
-                                roomId = "",
-                                title = "طلب صداقة جديد",
-                                body = "أرسل لك ${req.fromName} طلب صداقة داخل ADI CONNECT"
-                            )
+                            if (ConnectNotificationHelper.isAppInForeground) {
+                                soundEngine.playPulse()
+                                emitFeedback("طلب صداقة جديد من ${req.fromName}")
+                            }
+                            if (ConnectNotificationHelper.claimNotificationEvent("req:${req.id}")) {
+                                ConnectNotificationHelper.showMessageNotification(
+                                    context = appContext,
+                                    roomId = "",
+                                    title = "طلب صداقة جديد",
+                                    body = "أرسل لك ${req.fromName} طلب صداقة داخل ADI CONNECT"
+                                )
+                            }
                             adiRepo.addNotification(
                                 userId = currentUserId,
                                 title = "طلب صداقة جديد",
@@ -932,6 +952,16 @@ class AdiConnectViewModel(
                 .onSuccess {
                     soundEngine.playSuccess()
                     emitFeedback("تم إرسال طلب الصداقة إلى ${target.displayName}.")
+                    val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
+                    viewModelScope.launch {
+                        AdiOneSignalManager.sendDirectPush(
+                            recipientUids = listOf(target.userId),
+                            roomId = "",
+                            type = "FRIEND_REQUEST",
+                            title = "طلب صداقة جديد",
+                            body = "أرسل لك $senderName طلب صداقة داخل ADI CONNECT"
+                        )
+                    }
                 }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال طلب الصداقة.") }
         }
@@ -1168,6 +1198,15 @@ class AdiConnectViewModel(
                 .onSuccess {
                     soundEngine.playSuccess()
                     emitFeedback("تمت إضافة ${friend.displayName} للمجموعة.")
+                    viewModelScope.launch {
+                        AdiOneSignalManager.sendDirectPush(
+                            recipientUids = listOf(friend.friendUid),
+                            roomId = room.id,
+                            type = "GROUP_ADD",
+                            title = "تمت إضافتك لمجموعة جديدة",
+                            body = room.title.ifBlank { "مجموعة ADI CONNECT" }
+                        )
+                    }
                 }
                 .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إضافة الصديق.") }
         }

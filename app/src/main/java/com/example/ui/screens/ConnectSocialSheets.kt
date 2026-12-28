@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -166,7 +166,7 @@ fun ConnectProfileSheet(
                 ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
                     .onSuccess { photoUrl = it }
                     .onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الصورة", isError = true)
                     }
                 encodingPhoto = false
             }
@@ -287,7 +287,7 @@ fun ConnectProfileSheet(
                     }
                     TextButton(onClick = {
                         clipboard.setText(AnnotatedString("@${profile.username}"))
-                        Toast.makeText(context, "تم نسخ اسم المستخدم", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show("تم نسخ اسم المستخدم")
                     }) {
                         Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -468,11 +468,10 @@ fun ConnectQrDialog(
                         onDismiss()
                     }
                     .onFailure {
-                        Toast.makeText(
-                            context,
+                        AdiTopBanner.show(
                             it.localizedMessage ?: "لم يُعثر على رمز QR واضح في الصورة",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                            isError = true
+                        )
                     }
                 scanning = false
             }
@@ -534,7 +533,7 @@ fun ConnectQrDialog(
                     OutlinedButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(payload))
-                            Toast.makeText(context, "تم نسخ رابط الحساب", Toast.LENGTH_SHORT).show()
+                            AdiTopBanner.show("تم نسخ رابط الحساب")
                         },
                         modifier = Modifier.weight(1f)
                     ) {

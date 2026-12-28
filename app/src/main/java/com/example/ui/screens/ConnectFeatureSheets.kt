@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -155,7 +155,7 @@ fun BannerCropDialog(
                                 onApply(encoded, offsetY, zoom)
                             }
                             .onFailure {
-                                Toast.makeText(context, it.localizedMessage ?: "تعذر قص الصورة", Toast.LENGTH_SHORT).show()
+                                AdiTopBanner.show(it.localizedMessage ?: "تعذر قص الصورة", isError = true)
                             }
                         saving = false
                     }

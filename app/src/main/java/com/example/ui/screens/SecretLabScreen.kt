@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -295,7 +295,7 @@ fun SecretLabScreen(
                                         secondaryStyle = true,
                                         onClick = {
                                             clipboard.setText(AnnotatedString(cipherOutput))
-                                            Toast.makeText(context, "تم نسخ النتيجة", Toast.LENGTH_SHORT).show()
+                                            AdiTopBanner.show("تم نسخ النتيجة")
                                         },
                                         modifier = Modifier.weight(1f)
                                     )

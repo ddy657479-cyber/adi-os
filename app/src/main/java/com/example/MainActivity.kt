@@ -86,6 +86,7 @@ import com.example.ui.components.AdiAmbientBackground
 import com.example.ui.components.AdiBottomDock
 import com.example.ui.components.AdiSideDrawerContent
 import com.example.ui.components.AdiThemedSnackbarHost
+import com.example.ui.components.AdiTopBannerOverlay
 import com.example.ui.components.AppLockPinOverlay
 import com.example.ui.components.ContactUsDialog
 import com.example.ui.components.HelpFaqDialog
@@ -237,52 +238,60 @@ private fun AdiOsRoot(
         UpdateUiState.Idle, UpdateUiState.Checking -> false
     }
 
-    if (showSplash && !isMandatoryUpdateBlocking) {
-        AdiOsTheme(accent = savedThemeAccent) {
-            SplashScreen(onFinished = { showSplash = false })
-        }
-    } else {
-        val user = currentUser
-        if (user == null) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (showSplash && !isMandatoryUpdateBlocking) {
             AdiOsTheme(accent = savedThemeAccent) {
-                AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+                SplashScreen(onFinished = { showSplash = false })
             }
         } else {
-            key(user.uid) {
-                AdiAuthenticatedShell(
-                    userId = user.uid,
-                    displayName = user.displayName ?: "مستكشف ADI",
-                    email = user.email,
-                    photoUrl = user.photoUrl?.toString(),
-                    localStore = rootStore,
-                    activeAccent = savedThemeAccent,
-                    onAccentChanged = { next ->
-                        savedThemeAccent = next
-                        rootStore.setSavedThemeAccent(next)
-                    },
-                    pendingOpenRoomId = pendingOpenRoomId,
-                    pendingInviteCode = pendingInviteCode,
-                    onConsumeOpenRoom = onConsumeOpenRoom,
-                    onConsumeInviteCode = onConsumeInviteCode,
-                    checkingUpdates = checkingUpdates,
-                    onCheckUpdatesManually = { onStatus ->
-                        updateManager.checkManually(updateScope, onStatus)
-                    }
+            val user = currentUser
+            if (user == null) {
+                AdiOsTheme(accent = savedThemeAccent) {
+                    AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+                }
+            } else {
+                key(user.uid) {
+                    AdiAuthenticatedShell(
+                        userId = user.uid,
+                        displayName = user.displayName ?: "مستكشف ADI",
+                        email = user.email,
+                        photoUrl = user.photoUrl?.toString(),
+                        localStore = rootStore,
+                        activeAccent = savedThemeAccent,
+                        onAccentChanged = { next ->
+                            savedThemeAccent = next
+                            rootStore.setSavedThemeAccent(next)
+                        },
+                        pendingOpenRoomId = pendingOpenRoomId,
+                        pendingInviteCode = pendingInviteCode,
+                        onConsumeOpenRoom = onConsumeOpenRoom,
+                        onConsumeInviteCode = onConsumeInviteCode,
+                        checkingUpdates = checkingUpdates,
+                        onCheckUpdatesManually = { onStatus ->
+                            updateManager.checkManually(updateScope, onStatus)
+                        }
+                    )
+                }
+            }
+        }
+
+        if (updateUiState !is UpdateUiState.Idle && updateUiState !is UpdateUiState.Checking) {
+            AdiOsTheme(accent = savedThemeAccent) {
+                UpdateDialog(
+                    state = updateUiState,
+                    onUpdateNow = { updateManager.startUpdate(updateScope) },
+                    onCancelDownload = updateManager::cancelDownload,
+                    onGrantPermission = updateManager::requestInstallPermission,
+                    onInstallNow = updateManager::proceedToInstall,
+                    onRetry = { updateManager.retry(updateScope) },
+                    onDismissOptional = updateManager::dismissOptional
                 )
             }
         }
-    }
 
-    if (updateUiState !is UpdateUiState.Idle && updateUiState !is UpdateUiState.Checking) {
         AdiOsTheme(accent = savedThemeAccent) {
-            UpdateDialog(
-                state = updateUiState,
-                onUpdateNow = { updateManager.startUpdate(updateScope) },
-                onCancelDownload = updateManager::cancelDownload,
-                onGrantPermission = updateManager::requestInstallPermission,
-                onInstallNow = updateManager::proceedToInstall,
-                onRetry = { updateManager.retry(updateScope) },
-                onDismissOptional = updateManager::dismissOptional
+            AdiTopBannerOverlay(
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
     }
@@ -434,7 +443,7 @@ private fun AdiAuthenticatedShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted || ConnectNotificationHelper.hasNotificationPermission(context)) {
-            AdiMessagingKeepAliveService.start(context)
+            AdiMessagingKeepAliveService.start(context, vm.databaseId)
             scope.launch {
                 AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
             }
@@ -513,9 +522,10 @@ private fun AdiAuthenticatedShell(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
+                    ConnectNotificationHelper.isAppInForeground = true
                     connectVm.setPresence(true)
                     if (ConnectNotificationHelper.hasNotificationPermission(context)) {
-                        AdiMessagingKeepAliveService.start(context)
+                        AdiMessagingKeepAliveService.start(context, vm.databaseId)
                     }
                     scope.launch {
                         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
@@ -534,6 +544,7 @@ private fun AdiAuthenticatedShell(
                     )
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    ConnectNotificationHelper.isAppInForeground = false
                     connectVm.setPresence(false)
                     if (localStore.isAppLockEnabled()) {
                         isAppUnlocked = false
@@ -731,12 +742,6 @@ private fun AdiAuthenticatedShell(
                                 WindowInsets.safeDrawing.exclude(WindowInsets.statusBars)
                             !isWide -> WindowInsets.safeDrawing.exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime)
                             else -> WindowInsets.safeDrawing
-                        },
-                        snackbarHost = {
-                            AdiThemedSnackbarHost(
-                                hostState = snackbarHostState,
-                                modifier = Modifier.padding(bottom = 12.dp)
-                            )
                         },
                         bottomBar = {
                             if (!isWide && !isConnectFullScreen) {
@@ -1209,6 +1214,11 @@ private fun AdiAuthenticatedShell(
                         onDismiss = { showAdminUpdatePanel = false }
                     )
                 }
+
+                AdiThemedSnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }

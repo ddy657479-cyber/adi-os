@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -191,7 +191,7 @@ fun InviteDialog(
                             TextButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(myCode))
-                                    Toast.makeText(context, "تم نسخ رمز الدعوة", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم نسخ رمز الدعوة")
                                 }
                             ) {
                                 Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
@@ -201,7 +201,7 @@ fun InviteDialog(
                             TextButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(myLink))
-                                    Toast.makeText(context, "تم نسخ رابط الدعوة", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم نسخ رابط الدعوة")
                                 }
                             ) {
                                 Icon(Icons.Default.Link, null, modifier = Modifier.size(16.dp))
@@ -277,7 +277,7 @@ fun CreateGroupDialog(
                 ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
                     .onSuccess { photoDataUri = it }
                     .onFailure {
-                        Toast.makeText(context, it.localizedMessage ?: "تعذر معالجة الصورة", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show(it.localizedMessage ?: "تعذر معالجة الصورة", isError = true)
                     }
                 encodingPhoto = false
             }

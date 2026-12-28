@@ -82,7 +82,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
+// Toast replaced by AdiTopBanner
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -572,7 +572,7 @@ fun AdiErrorBanner(
             TextButton(
                 onClick = {
                     clipboard.setText(AnnotatedString(debugToken))
-                    Toast.makeText(context, "تم نسخ رمز App Check", Toast.LENGTH_SHORT).show()
+                    AdiTopBanner.show("تم نسخ رمز App Check")
                 },
                 modifier = Modifier.testTag("copy_appcheck_token_button")
             ) {
@@ -651,8 +651,8 @@ val adiDockItems = listOf(
     DockItem(AdiModule.SECRET_LAB, "المختبر", Icons.Filled.Science, Icons.Outlined.Science, "dock_secret"),
     DockItem(AdiModule.DIGITAL_VAULT, "الخزنة", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial, "dock_vault"),
     DockItem(AdiModule.CREATIVE_LAB, "الإبداع", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "dock_creative"),
-    DockItem(AdiModule.USER_PROFILE, "الحساب", Icons.Filled.Person, Icons.Outlined.Person, "dock_profile"),
-    DockItem(AdiModule.CONNECT, "الرسائل", Icons.Filled.Forum, Icons.Outlined.Forum, "dock_connect")
+    DockItem(AdiModule.CONNECT, "الرسائل", Icons.Filled.Forum, Icons.Outlined.Forum, "dock_connect"),
+    DockItem(AdiModule.USER_PROFILE, "الحساب", Icons.Filled.Person, Icons.Outlined.Person, "dock_profile")
 )
 
 @Composable

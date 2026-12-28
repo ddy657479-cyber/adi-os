@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -266,7 +266,7 @@ fun ConnectRoomMediaSheet(
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                             }.onFailure {
-                                                Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
+                                                AdiTopBanner.show("تعذر فتح الرابط.")
                                             }
                                         }
                                         .padding(12.dp),

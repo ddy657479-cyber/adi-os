@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -290,7 +290,7 @@ fun DigitalVaultScreen(
                                         try {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.content.trim())))
                                         } catch (_: Exception) {
-                                            Toast.makeText(context, "تعذر فتح المرجع.", Toast.LENGTH_SHORT).show()
+                                            AdiTopBanner.show("تعذر فتح المرجع.")
                                         }
                                     }
                                 ) {
@@ -311,7 +311,7 @@ fun DigitalVaultScreen(
                             IconButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(item.content.ifBlank { item.title }))
-                                    Toast.makeText(context, "تم النسخ إلى الحافظة", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم النسخ إلى الحافظة")
                                 }
                             ) {
                                 Icon(Icons.Default.ContentCopy, "نسخ المحتوى", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -368,7 +368,7 @@ fun DigitalVaultScreen(
                 TextButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(item.content.ifBlank { item.title }))
-                        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                        AdiTopBanner.show("تم النسخ")
                     }
                 ) { Text("نسخ", color = MaterialTheme.colorScheme.primary) }
             },

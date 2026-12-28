@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -271,7 +271,7 @@ fun CreativeLabScreen(
                                         IconButton(
                                             onClick = {
                                                 clipboard.setText(AnnotatedString(aiState.text))
-                                                Toast.makeText(context, "تم نسخ المحتوى", Toast.LENGTH_SHORT).show()
+                                                AdiTopBanner.show("تم نسخ المحتوى")
                                             }
                                         ) {
                                             Icon(Icons.Default.ContentCopy, contentDescription = "نسخ", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -434,7 +434,7 @@ fun CreativeLabScreen(
                                 IconButton(
                                     onClick = {
                                         clipboard.setText(AnnotatedString(entry.output))
-                                        Toast.makeText(context, "تم نسخ الفكرة", Toast.LENGTH_SHORT).show()
+                                        AdiTopBanner.show("تم نسخ الفكرة")
                                     }
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = "نسخ", tint = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.widget.Toast
+import com.example.ui.components.AdiTopBanner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -267,7 +267,7 @@ fun ConnectChatScreen(
             }
         } else {
             pendingStartCall = false
-            Toast.makeText(context, "يرجى السماح بإذن الميكروفون لإجراء المكالمات الصوتية.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("يرجى السماح بإذن الميكروفون لإجراء المكالمات الصوتية.", isError = true)
         }
     }
 
@@ -279,7 +279,7 @@ fun ConnectChatScreen(
         if (micOk) {
             onStartVideoCall()
         } else {
-            Toast.makeText(context, "يرجى السماح بإذن الميكروفون والكاميرا لإجراء مكالمة الفيديو.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("يرجى السماح بإذن الميكروفون والكاميرا لإجراء مكالمة الفيديو.", isError = true)
         }
     }
 
@@ -356,7 +356,7 @@ fun ConnectChatScreen(
                     voiceRecorder.stopRecording()
                         .onSuccess { previewClip = it }
                         .onFailure {
-                            Toast.makeText(context, "تم الوصول للحد الأقصى للتسجيل (10 دقائق).", Toast.LENGTH_SHORT).show()
+                            AdiTopBanner.show("تم الوصول للحد الأقصى للتسجيل (10 دقائق).", isError = true)
                         }
                 }
             }
@@ -367,7 +367,7 @@ fun ConnectChatScreen(
                 showEmojiPicker = false
             }
             .onFailure {
-                Toast.makeText(context, it.localizedMessage ?: "تعذر بدء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
+                AdiTopBanner.show(it.localizedMessage ?: "تعذر بدء التسجيل الصوتي", isError = true)
             }
     }
 
@@ -377,7 +377,7 @@ fun ConnectChatScreen(
         if (granted) {
             beginRecordingNow()
         } else {
-            Toast.makeText(context, "يرجى السماح بإذن الميكروفون لإرسال الرسائل الصوتية.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("يرجى السماح بإذن الميكروفون لإرسال الرسائل الصوتية.", isError = true)
         }
     }
 
@@ -388,7 +388,7 @@ fun ConnectChatScreen(
             scope.launch {
                 ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
                     .onSuccess { onUpdateGroupPhoto(it) }
-                    .onFailure { Toast.makeText(context, it.localizedMessage ?: "تعذر معالجة الصورة", Toast.LENGTH_SHORT).show() }
+                    .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر معالجة الصورة", isError = true) }
             }
         }
     }
@@ -401,7 +401,7 @@ fun ConnectChatScreen(
                 isRecording = false
                 voiceRecorder.stopRecording()
                     .onSuccess { previewClip = it }
-                    .onFailure { Toast.makeText(context, it.localizedMessage ?: "خطأ في التسجيل", Toast.LENGTH_SHORT).show() }
+                    .onFailure { AdiTopBanner.show(it.localizedMessage ?: "خطأ في التسجيل", isError = true) }
             }
         }
     }
@@ -436,7 +436,7 @@ fun ConnectChatScreen(
                 if (highlightedMessageId == targetId) highlightedMessageId = null
             }
         } else {
-            Toast.makeText(context, "الرسالة غير موجودة في القائمة الحالية.", Toast.LENGTH_SHORT).show()
+            AdiTopBanner.show("الرسالة غير موجودة في القائمة الحالية.", isError = true)
         }
     }
 
@@ -532,7 +532,7 @@ fun ConnectChatScreen(
                                     .joinToString("\n") { it.text }
                                 if (combined.isNotBlank()) {
                                     clipboard.setText(AnnotatedString(combined))
-                                    Toast.makeText(context, "تم نسخ الرسائل المحددة", Toast.LENGTH_SHORT).show()
+                                    AdiTopBanner.show("تم نسخ الرسائل المحددة")
                                 }
                                 selectedMessageIds = emptySet()
                             }
@@ -810,7 +810,7 @@ fun ConnectChatScreen(
                                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                         )
                                                     }.onFailure {
-                                                        Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
+                                                        AdiTopBanner.show("تعذر فتح الرابط.")
                                                     }
                                                 } else if (msg.hasMediaData) {
                                                     onLoadMediaFile(msg) { file ->
@@ -878,9 +878,9 @@ fun ConnectChatScreen(
                                                                 fileName = msg.text.ifBlank { file.name },
                                                                 mimeType = msg.mediaMimeType
                                                             ).onSuccess {
-                                                                Toast.makeText(context, "تم حفظ الملف في التنزيلات", Toast.LENGTH_SHORT).show()
+                                                                AdiTopBanner.show("تم حفظ الملف في التنزيلات")
                                                             }.onFailure {
-                                                                Toast.makeText(context, "تعذر حفظ الملف", Toast.LENGTH_SHORT).show()
+                                                                AdiTopBanner.show("تعذر حفظ الملف")
                                                             }
                                                         }
                                                     }
@@ -1068,14 +1068,14 @@ fun ConnectChatScreen(
                     isRecordingLocked = false
                     voiceRecorder.stopRecording()
                         .onSuccess { previewClip = it }
-                        .onFailure { Toast.makeText(context, it.localizedMessage ?: "التسجيل قصير جداً", Toast.LENGTH_SHORT).show() }
+                        .onFailure { AdiTopBanner.show(it.localizedMessage ?: "التسجيل قصير جداً", isError = true) }
                 },
                 onCancelRecording = {
                     isRecording = false
                     isRecordingLocked = false
                     recordingSeconds = 0
                     voiceRecorder.cancelRecording()
-                    Toast.makeText(context, "تم إلغاء التسجيل الصوتي", Toast.LENGTH_SHORT).show()
+                    AdiTopBanner.show("تم إلغاء التسجيل الصوتي")
                 },
                 onTogglePreviewPlay = {
                     previewClip?.let { voicePlayer.togglePlay("preview", it.file) }
@@ -1192,7 +1192,7 @@ fun ConnectChatScreen(
                         OutlinedButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(msg.text))
-                                Toast.makeText(context, "تم نسخ الرسالة", Toast.LENGTH_SHORT).show()
+                                AdiTopBanner.show("تم نسخ الرسالة")
                                 selectedMessageForActions = null
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1614,7 +1614,7 @@ fun ConnectChatScreen(
                     onClick = {
                         val trimmedUrl = linkUrl.trim()
                         if (!trimmedUrl.startsWith("https://", ignoreCase = true)) {
-                            Toast.makeText(context, "أدخل رابط تحميل يبدأ بـ https://", Toast.LENGTH_SHORT).show()
+                            AdiTopBanner.show("أدخل رابط تحميل يبدأ بـ https://", isError = true)
                             return@Button
                         }
                         val computedBytes = info?.sizeBytes?.takeIf { it > 0L && sizeMbInput.isBlank() }
