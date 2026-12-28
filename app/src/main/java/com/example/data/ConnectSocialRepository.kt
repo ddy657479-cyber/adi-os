@@ -348,6 +348,25 @@ class ConnectSocialRepository(
         }
     }
 
+    suspend fun updateBadges(userId: String, badges: ProfileBadgesConfig): Result<Unit> {
+        val path = "connect_profiles/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("connect_profiles").document(uid).update(
+                mapOf(
+                    "badges" to badges.toFirestoreMap(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendlyFirestoreError(e, "تعذر حفظ الشارات."))
+        }
+    }
+
     suspend fun syncFriendsCount(userId: String, count: Int) {
         runCatching {
             val uid = requireUserId(userId)
@@ -357,6 +376,26 @@ class ConnectSocialRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+        }
+    }
+
+    suspend fun syncProfileStats(
+        userId: String,
+        friendsCount: Int? = null,
+        messagesCount: Int? = null,
+        groupsCount: Int? = null
+    ) {
+        runCatching {
+            val uid = requireUserId(userId)
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            friendsCount?.let { updates["friendsCount"] = it.coerceIn(0, 10_000) }
+            messagesCount?.let { updates["messagesCount"] = it.coerceIn(0, 1_000_000) }
+            groupsCount?.let { updates["groupsCount"] = it.coerceIn(0, 10_000) }
+            if (updates.size > 1) {
+                db.collection("connect_profiles").document(uid).update(updates).await()
+            }
         }
     }
 

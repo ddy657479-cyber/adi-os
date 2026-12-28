@@ -86,6 +86,61 @@ data class ConnectMemberInfo(
     val codename: String = ""
 )
 
+enum class BadgeBorderColor(val hex: Long?, val labelAr: String) {
+    NONE(null, "بدون إطار"),
+    BLUE(0xFF3B82F6, "أزرق"),
+    PURPLE(0xFF8A4FFF, "بنفسجي"),
+    RED(0xFFEF4444, "أحمر");
+
+    companion object {
+        fun fromRaw(raw: String?): BadgeBorderColor =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileBadgeConfig(
+    val text: String = "",
+    val color: String = BadgeBorderColor.NONE.name
+) {
+    fun normalized(): ProfileBadgeConfig = copy(
+        text = text.trim().take(11),
+        color = BadgeBorderColor.fromRaw(color).name
+    )
+
+    fun toFirestoreMap(): Map<String, Any> {
+        val clean = normalized()
+        return mapOf(
+            "text" to clean.text,
+            "color" to clean.color
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileBadgesConfig(
+    val leader: ProfileBadgeConfig = ProfileBadgeConfig(text = "قائد", color = BadgeBorderColor.NONE.name),
+    val social: ProfileBadgeConfig = ProfileBadgeConfig(text = "اجتماعي", color = BadgeBorderColor.NONE.name),
+    val explorer: ProfileBadgeConfig = ProfileBadgeConfig(text = "مستكشف", color = BadgeBorderColor.NONE.name)
+) {
+    fun normalized(): ProfileBadgesConfig = ProfileBadgesConfig(
+        leader = leader.normalized(),
+        social = social.normalized(),
+        explorer = explorer.normalized()
+    )
+
+    fun toFirestoreMap(): Map<String, Any> {
+        val clean = normalized()
+        return mapOf(
+            "leader" to clean.leader.toFirestoreMap(),
+            "social" to clean.social.toFirestoreMap(),
+            "explorer" to clean.explorer.toFirestoreMap()
+        )
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ConnectProfile(
@@ -113,6 +168,9 @@ data class ConnectProfile(
     val notifyGroups: Boolean = true,
     val hideFriends: Boolean = false,
     val friendsCount: Int = 0,
+    val messagesCount: Int = 0,
+    val groupsCount: Int = 0,
+    val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

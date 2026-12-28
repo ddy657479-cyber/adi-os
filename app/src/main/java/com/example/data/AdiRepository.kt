@@ -147,7 +147,8 @@ class AdiRepository(
         photoUrl: String? = null,
         bannerUrl: String? = null,
         bannerOffsetY: Double? = null,
-        bannerZoom: Double? = null
+        bannerZoom: Double? = null,
+        badges: ProfileBadgesConfig? = null
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -165,6 +166,7 @@ class AdiRepository(
             bannerUrl?.let { updates["bannerUrl"] = it.take(65_000) }
             bannerOffsetY?.let { updates["bannerOffsetY"] = it.coerceIn(-1.0, 1.0) }
             bannerZoom?.let { updates["bannerZoom"] = it.coerceIn(1.0, 3.0) }
+            badges?.let { updates["badges"] = it.toFirestoreMap() }
 
             db.collection("users").document(uid).update(updates).await()
             Result.success(Unit)

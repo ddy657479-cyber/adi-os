@@ -131,6 +131,12 @@ object AdiOneSignalManager {
             OneSignal.Notifications.addForegroundLifecycleListener(object : INotificationLifecycleListener {
                 override fun onWillDisplay(event: INotificationWillDisplayEvent) {
                     val data = event.notification.additionalData
+                    val type = data?.optString("type").orEmpty().trim().uppercase()
+                    // Call lifecycle pushes are rendered by AdiOneSignalCallExtension / IncomingCallActivity
+                    if (type == "CALL" || type == "CALL_CANCEL" || type == "MISSED_CALL") {
+                        event.preventDefault()
+                        return
+                    }
                     val roomId = data?.optString("roomId").orEmpty().trim()
                         .ifBlank { data?.optString(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID).orEmpty().trim() }
                     val inAppEnabled = ConnectLocalStore(appContext).getInAppNotificationsEnabled()
@@ -314,12 +320,97 @@ object AdiOneSignalManager {
         body = body
     )
 
+    suspend fun sendCallPush(
+        recipientUids: List<String>,
+        callId: String,
+        roomId: String,
+        callerUid: String,
+        callerName: String,
+        roomTitle: String,
+        isVideo: Boolean,
+        isGroup: Boolean
+    ): Boolean {
+        val label = when {
+            isGroup && isVideo -> "مكالمة فيديو جماعية واردة"
+            isGroup -> "مكالمة صوتية جماعية واردة"
+            isVideo -> "مكالمة فيديو واردة"
+            else -> "مكالمة صوتية واردة"
+        }
+        return sendDirectPush(
+            recipientUids = recipientUids,
+            roomId = roomId,
+            type = "CALL",
+            title = if (isGroup && roomTitle.isNotBlank()) roomTitle else callerName.ifBlank { "مكالمة واردة" },
+            body = label,
+            channelId = ConnectNotificationHelper.CALL_CHANNEL_ID,
+            ttlSeconds = 45,
+            extraData = mapOf(
+                "callId" to callId,
+                "callerUid" to callerUid,
+                "callerName" to callerName.take(60),
+                "roomTitle" to roomTitle.take(80),
+                "isVideo" to isVideo,
+                "isGroup" to isGroup
+            )
+        )
+    }
+
+    suspend fun sendCallCancelPush(
+        recipientUids: List<String>,
+        callId: String,
+        roomId: String,
+        callerName: String,
+        isVideo: Boolean,
+        missed: Boolean
+    ): Boolean = sendDirectPush(
+        recipientUids = recipientUids,
+        roomId = roomId,
+        type = "CALL_CANCEL",
+        title = if (missed) "مكالمة فائتة" else "انتهت المكالمة",
+        body = if (missed) "لم ترد على مكالمة من ${callerName.ifBlank { "مستخدم ADI" }}" else "انتهت المكالمة",
+        channelId = ConnectNotificationHelper.CALL_CHANNEL_ID,
+        ttlSeconds = 120,
+        extraData = mapOf(
+            "callId" to callId,
+            "callerName" to callerName.take(60),
+            "isVideo" to isVideo,
+            "missed" to missed
+        )
+    )
+
+    suspend fun sendMissedCallPush(
+        recipientUids: List<String>,
+        callId: String,
+        roomId: String,
+        callerName: String,
+        isVideo: Boolean
+    ): Boolean {
+        val typeLabel = if (isVideo) "مكالمة فيديو فائتة" else "مكالمة صوتية فائتة"
+        return sendDirectPush(
+            recipientUids = recipientUids,
+            roomId = roomId,
+            type = "MISSED_CALL",
+            title = "مكالمة فائتة",
+            body = "$typeLabel من ${callerName.ifBlank { "مستخدم ADI" }}",
+            channelId = ConnectNotificationHelper.CALL_CHANNEL_ID,
+            ttlSeconds = 86400,
+            extraData = mapOf(
+                "callId" to callId,
+                "callerName" to callerName.take(60),
+                "isVideo" to isVideo
+            )
+        )
+    }
+
     suspend fun sendDirectPush(
         recipientUids: List<String>,
         roomId: String,
         type: String,
         title: String,
-        body: String
+        body: String,
+        channelId: String = ConnectNotificationHelper.CHANNEL_ID,
+        ttlSeconds: Int = 86400,
+        extraData: Map<String, Any> = emptyMap()
     ): Boolean = withContext(Dispatchers.IO) {
         val targets = recipientUids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (targets.isEmpty()) return@withContext false
@@ -352,11 +443,12 @@ object AdiOneSignalManager {
                     put("roomId", roomId)
                     put(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
                 }
+                extraData.forEach { (k, v) -> put(k, v) }
             })
-            put("existing_android_channel_id", ConnectNotificationHelper.CHANNEL_ID)
+            put("existing_android_channel_id", channelId)
             put("android_visibility", 1)
             put("priority", 10)
-            put("ttl", 86400)
+            put("ttl", ttlSeconds)
         }
 
         val request = Request.Builder()

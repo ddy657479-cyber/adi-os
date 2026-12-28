@@ -311,7 +311,7 @@ fun AdiConnectScreen(
                     it.toUid == currentUserId &&
                     FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
             }
-            UserPublicProfileSheet(
+            UserProfilePage(
                 profileState = state,
                 currentUserId = currentUserId,
                 isFriend = targetUid in friendUidSet,

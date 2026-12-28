@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ActiveCallUiState
+import com.example.core.AdiCallRingtoneManager
 import com.example.core.AdiOneSignalManager
 import com.example.core.AdiSoundEngine
 import com.example.core.CloudinaryResourceType
@@ -42,6 +43,7 @@ import com.example.data.ConnectStatus
 import com.example.data.FriendRequestStatus
 import com.example.data.NotificationCategory
 import com.example.data.PrivacyLevel
+import com.example.data.ProfileBadgesConfig
 import com.example.data.ReportReason
 import com.example.data.TypingStatus
 import com.example.data.UiState
@@ -179,6 +181,10 @@ class AdiConnectViewModel(
     val incomingCall: StateFlow<ConnectCall?> = _incomingCall.asStateFlow()
 
     private val dismissedCallIds = mutableSetOf<String>()
+    private val answeredCallIds = mutableSetOf<String>()
+    private var outgoingRingTimeoutJob: Job? = null
+    private var lastOutgoingRoom: ConnectRoom? = null
+    private var lastOutgoingCallId: String? = null
 
     private val _selectedRoomId = MutableStateFlow<String?>(null)
     val selectedRoomId: StateFlow<String?> = _selectedRoomId.asStateFlow()
@@ -385,11 +391,23 @@ class AdiConnectViewModel(
             }
         }
 
-        // Watch incoming messages AND newly added groups
+        // Watch incoming messages AND newly added groups + sync public stats
         viewModelScope.launch {
             roomsState.collect { state ->
                 if (state !is UiState.Success) return@collect
                 val rooms = state.data
+                if (_profileLoaded.value) {
+                    val realMsgs = rooms.count { !it.isSelfChat(currentUserId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT }
+                    val realGroups = rooms.count { ConnectRoomType.fromRaw(it.roomType) != ConnectRoomType.DIRECT }
+                    val cur = _myProfile.value
+                    if (realMsgs != cur.messagesCount || realGroups != cur.groupsCount) {
+                        socialRepo.syncProfileStats(
+                            userId = currentUserId,
+                            messagesCount = realMsgs,
+                            groupsCount = realGroups
+                        )
+                    }
+                }
                 if (!roomsBaselineLoaded) {
                     rooms.forEach { room ->
                         lastSeenRoomTimestamps[room.id] = room.lastMessageAt?.toDate()?.time ?: 0L
@@ -534,36 +552,74 @@ class AdiConnectViewModel(
             }
         }
 
-        // Watch incoming voice calls
+        // Watch incoming voice & video calls
         var lastNotifiedCallId: String? = null
+        var lastRingingCall: ConnectCall? = null
         viewModelScope.launch {
             activeCallsState.collect { st ->
                 if (st !is UiState.Success) return@collect
-                val activeId = activeCallState.value?.call?.id
+                val activeCall = activeCallState.value?.call
+                val activeId = activeCall?.id
+
+                // Cancel outgoing unanswered ring timer as soon as someone else joins!
+                if (activeCall != null &&
+                    activeCall.id == lastOutgoingCallId &&
+                    activeCall.participantUids.size > 1
+                ) {
+                    outgoingRingTimeoutJob?.cancel()
+                    outgoingRingTimeoutJob = null
+                }
+
                 val ringing = st.data.firstOrNull { call ->
                     CallStatus.fromRaw(call.status) == CallStatus.RINGING &&
                         call.callerUid != currentUserId &&
                         call.id != activeId &&
-                        call.id !in dismissedCallIds
+                        call.id !in dismissedCallIds &&
+                        call.id !in answeredCallIds
                 }
                 _incomingCall.value = ringing
                 if (ringing != null) {
-                    soundEngine.playPulse()
+                    lastRingingCall = ringing
+                    AdiCallRingtoneManager.start(appContext, ringing.id)
                     if (ringing.id != lastNotifiedCallId) {
                         lastNotifiedCallId = ringing.id
-                        ConnectNotificationHelper.showIncomingCallNotification(
-                            context = appContext,
-                            callId = ringing.id,
-                            roomId = ringing.roomId,
-                            callerName = ringing.callerName.ifBlank { ringing.roomTitle },
-                            isVideo = ringing.isVideoCall
-                        )
+                        if (ConnectNotificationHelper.claimNotificationEvent("call:${ringing.id}")) {
+                            ConnectNotificationHelper.showIncomingCallNotification(
+                                context = appContext,
+                                callId = ringing.id,
+                                roomId = ringing.roomId,
+                                callerUid = ringing.callerUid,
+                                callerName = ringing.callerName.ifBlank { ringing.roomTitle },
+                                callerPhotoUrl = ringing.callerPhotoUrl,
+                                roomTitle = ringing.roomTitle,
+                                isVideo = ringing.isVideoCall,
+                                isGroup = ringing.isGroupCall,
+                                launchFullScreenDirectly = false
+                            )
+                        }
                     }
                 } else {
+                    val prev = lastRingingCall
                     lastNotifiedCallId?.let { oldId ->
                         ConnectNotificationHelper.cancelCallNotification(appContext, oldId)
                     }
+                    if (prev != null &&
+                        prev.id !in answeredCallIds &&
+                        prev.id !in dismissedCallIds &&
+                        prev.id != activeId
+                    ) {
+                        if (ConnectNotificationHelper.claimNotificationEvent("missed:${prev.id}")) {
+                            ConnectNotificationHelper.showMissedCallNotification(
+                                context = appContext,
+                                roomId = prev.roomId,
+                                callerName = prev.callerName.ifBlank { prev.roomTitle },
+                                isVideo = prev.isVideoCall
+                            )
+                        }
+                    }
+                    lastRingingCall = null
                     lastNotifiedCallId = null
+                    AdiCallRingtoneManager.stop()
                 }
             }
         }
@@ -752,6 +808,17 @@ class AdiConnectViewModel(
                 codename = codename,
                 photoUrl = nextPhoto
             ).onSuccess { _myProfile.value = it }
+        }
+    }
+
+    fun updateBadges(badges: ProfileBadgesConfig) {
+        val clean = badges.normalized()
+        _myProfile.value = _myProfile.value.copy(badges = clean)
+        viewModelScope.launch {
+            socialRepo.updateBadges(currentUserId, clean)
+                .onFailure {
+                    emitFeedback(it.localizedMessage ?: "تعذر مزامنة الشارات.")
+                }
         }
     }
 
@@ -1998,12 +2065,50 @@ class AdiConnectViewModel(
             emitFeedback("لديك مكالمة نشطة بالفعل.")
             return
         }
+        val recipients = room.memberUids.filter { it != currentUserId }
         viewModelScope.launch {
             soundEngine.playPulse()
             callRepo.createCall(currentUserId, room, _myProfile.value, isVideo = isVideo)
                 .onSuccess { call ->
+                    lastOutgoingRoom = room
+                    lastOutgoingCallId = call.id
                     callManager.attachToCall(call, enableCamera = isVideo) {
+                        outgoingRingTimeoutJob?.cancel()
+                        outgoingRingTimeoutJob = null
                         emitFeedback("انتهت المكالمة.")
+                    }
+
+                    // Wake callee devices via OneSignal push on channel "calls"
+                    if (recipients.isNotEmpty()) {
+                        launch {
+                            AdiOneSignalManager.sendCallPush(
+                                recipientUids = recipients,
+                                callId = call.id,
+                                roomId = room.id,
+                                callerUid = currentUserId,
+                                callerName = _myProfile.value.displayName.ifBlank { "مستخدم ADI" },
+                                roomTitle = call.roomTitle,
+                                isVideo = isVideo,
+                                isGroup = call.isGroupCall
+                            )
+                        }
+                    }
+
+                    // Auto-timeout after 35s if nobody answers -> missed call notification + chat log
+                    outgoingRingTimeoutJob?.cancel()
+                    outgoingRingTimeoutJob = launch {
+                        delay(35_000L)
+                        val liveCall = callRepo.fetchCall(currentUserId, call.id) ?: call
+                        val stillUnanswered = CallStatus.fromRaw(liveCall.status) == CallStatus.RINGING &&
+                            liveCall.participantUids.size <= 1
+                        if (stillUnanswered) {
+                            callManager.detach()
+                            callRepo.leaveOrEndCall(currentUserId, liveCall)
+                            recordMissedCall(room, liveCall, recipients)
+                            emitFeedback("لم يتم الرد على المكالمة.")
+                        }
+                        lastOutgoingCallId = null
+                        lastOutgoingRoom = null
                     }
                 }
                 .onFailure {
@@ -2012,7 +2117,57 @@ class AdiConnectViewModel(
         }
     }
 
+    private suspend fun recordMissedCall(
+        room: ConnectRoom,
+        call: ConnectCall,
+        recipients: List<String>
+    ) {
+        val text = if (call.isVideoCall) "📹 مكالمة فيديو فائتة" else "📞 مكالمة صوتية فائتة"
+        runCatching {
+            connectRepo.sendMessage(
+                userId = currentUserId,
+                room = room,
+                myProfile = _myProfile.value,
+                text = text,
+                messageType = ConnectMessageType.SYSTEM
+            )
+        }
+        if (recipients.isNotEmpty()) {
+            AdiOneSignalManager.sendCallCancelPush(
+                recipientUids = recipients,
+                callId = call.id,
+                roomId = room.id,
+                callerName = _myProfile.value.displayName.ifBlank { call.callerName },
+                isVideo = call.isVideoCall,
+                missed = true
+            )
+        }
+    }
+
+    fun answerCallById(callId: String) {
+        if (callId.isBlank()) return
+        AdiCallRingtoneManager.stop(callId)
+        ConnectNotificationHelper.cancelCallNotification(appContext, callId)
+        viewModelScope.launch {
+            val fromState = (activeCallsState.value as? UiState.Success)?.data?.firstOrNull { it.id == callId }
+            val call = fromState ?: callRepo.fetchCall(currentUserId, callId)
+            if (call == null) {
+                emitFeedback("انتهت المكالمة قبل الرد.")
+                return@launch
+            }
+            val status = CallStatus.fromRaw(call.status)
+            if (status != CallStatus.RINGING && status != CallStatus.ACTIVE) {
+                emitFeedback("انتهت المكالمة بالفعل.")
+                return@launch
+            }
+            answerCall(call)
+        }
+    }
+
     fun answerCall(call: ConnectCall) {
+        answeredCallIds.add(call.id)
+        AdiCallRingtoneManager.stop(call.id)
+        ConnectNotificationHelper.cancelCallNotification(appContext, call.id)
         _incomingCall.value = null
         viewModelScope.launch {
             callRepo.joinOrAnswerCall(currentUserId, call)
@@ -2033,6 +2188,8 @@ class AdiConnectViewModel(
 
     fun declineCall(call: ConnectCall) {
         dismissedCallIds.add(call.id)
+        AdiCallRingtoneManager.stop(call.id)
+        ConnectNotificationHelper.cancelCallNotification(appContext, call.id)
         _incomingCall.value = null
         viewModelScope.launch {
             callRepo.declineCall(currentUserId, call)
@@ -2049,9 +2206,42 @@ class AdiConnectViewModel(
 
     fun leaveOrEndCall() {
         val current = activeCallState.value?.call ?: return
+        val wasOutgoingUnanswered = current.callerUid == currentUserId &&
+            CallStatus.fromRaw(current.status) == CallStatus.RINGING &&
+            current.participantUids.size <= 1
+        val cachedRoom = lastOutgoingRoom?.takeIf { it.id == current.roomId }
+            ?: (roomsState.value as? UiState.Success)?.data?.firstOrNull { it.id == current.roomId }
+        val recipients = current.memberUids.filter { it != currentUserId }
+
+        outgoingRingTimeoutJob?.cancel()
+        outgoingRingTimeoutJob = null
+        lastOutgoingCallId = null
+        lastOutgoingRoom = null
         callManager.detach()
+        AdiCallRingtoneManager.stop(current.id)
+        ConnectNotificationHelper.cancelCallNotification(appContext, current.id)
+
         viewModelScope.launch {
-            callRepo.leaveOrEndCall(currentUserId, current)
+            val latest = if (wasOutgoingUnanswered) {
+                callRepo.fetchCall(currentUserId, current.id) ?: current
+            } else current
+            callRepo.leaveOrEndCall(currentUserId, latest)
+            if (wasOutgoingUnanswered &&
+                CallStatus.fromRaw(latest.status) == CallStatus.RINGING &&
+                latest.participantUids.size <= 1 &&
+                cachedRoom != null
+            ) {
+                recordMissedCall(cachedRoom, latest, recipients)
+            } else if (wasOutgoingUnanswered && recipients.isNotEmpty()) {
+                AdiOneSignalManager.sendCallCancelPush(
+                    recipientUids = recipients,
+                    callId = latest.id,
+                    roomId = latest.roomId,
+                    callerName = _myProfile.value.displayName.ifBlank { latest.callerName },
+                    isVideo = latest.isVideoCall,
+                    missed = false
+                )
+            }
             emitFeedback("تم إنهاء المكالمة.")
         }
     }

@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwitchAccount
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,8 +89,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
 import com.example.core.ConnectQrHelper
+import com.example.data.BadgeBorderColor
 import com.example.data.ConnectFriend
 import com.example.data.ConnectProfile
+import com.example.data.ProfileBadgeConfig
+import com.example.data.ProfileBadgesConfig
 import com.example.data.UserProfile
 import com.example.data.UsernameAvailability
 import com.example.ui.components.AdiEmptyState
@@ -134,7 +136,8 @@ fun UserProfileScreen(
         photoUrl: String?,
         bannerUrl: String?,
         bannerOffsetY: Double?,
-        bannerZoom: Double?
+        bannerZoom: Double?,
+        badges: ProfileBadgesConfig
     ) -> Unit,
     onSwitchAccount: () -> Unit = {},
     onBack: () -> Unit
@@ -157,8 +160,8 @@ fun UserProfileScreen(
             photoUrl = photoUrl,
             usernameAvailability = usernameAvailability,
             onCheckUsername = onCheckUsername,
-            onSaveProfile = { name, codename, bio, photo, banner, offsetY, zoom, newUsername ->
-                onSaveProfile(name, codename, bio, photo, banner, offsetY, zoom)
+            onSaveProfile = { name, codename, bio, photo, banner, offsetY, zoom, newUsername, newBadges ->
+                onSaveProfile(name, codename, bio, photo, banner, offsetY, zoom, newBadges)
                 if (newUsername != ConnectQrHelper.canonicalizeUsername(publicUsername)) {
                     onSaveUsername(newUsername)
                 }
@@ -185,6 +188,8 @@ fun UserProfileScreen(
     val bannerOffsetY by remember(profile?.bannerOffsetY) { mutableDoubleStateOf(profile?.bannerOffsetY ?: 0.0) }
     val bannerZoom by remember(profile?.bannerZoom) { mutableDoubleStateOf(profile?.bannerZoom ?: 1.0) }
 
+    val effectiveBadges = profile?.badges ?: ProfileBadgesConfig()
+
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -192,7 +197,16 @@ fun UserProfileScreen(
             scope.launch {
                 ConnectMediaHelper.encodeAvatarToDataUri(context, uri)
                     .onSuccess { encoded ->
-                        onSaveProfile(displayName, codename, bio, encoded, effectiveBanner, bannerOffsetY, bannerZoom)
+                        onSaveProfile(
+                            displayName,
+                            codename,
+                            bio,
+                            encoded,
+                            effectiveBanner,
+                            bannerOffsetY,
+                            bannerZoom,
+                            effectiveBadges
+                        )
                     }
                     .onFailure {
                         AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الصورة", isError = true)
@@ -206,24 +220,6 @@ fun UserProfileScreen(
     ) { uri ->
         if (uri != null) {
             onUploadBanner(uri)
-        }
-    }
-
-    val badges = remember(friends.size, messagesCount, groupsCount, publicUsername) {
-        buildList {
-            add(ProfileBadgeItem("موثّق", Icons.Default.Verified, primary))
-            if (friends.isNotEmpty()) {
-                add(ProfileBadgeItem("اجتماعي", Icons.Default.People, secondary))
-            }
-            if (messagesCount >= 3) {
-                add(ProfileBadgeItem("متواصل", Icons.Default.Forum, primary))
-            }
-            if (groupsCount >= 1) {
-                add(ProfileBadgeItem("قائد", Icons.Default.Groups, secondary))
-            }
-            if (publicUsername.isNotBlank()) {
-                add(ProfileBadgeItem("مستكشف", Icons.Default.Star, primary))
-            }
         }
     }
 
@@ -517,37 +513,8 @@ fun UserProfileScreen(
                                     }
                                 }
 
-                                // Badges directly under the name
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    badges.forEach { badge ->
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50.dp))
-                                                .background(badge.color.copy(alpha = 0.14f))
-                                                .border(1.dp, badge.color.copy(alpha = 0.4f), RoundedCornerShape(50.dp))
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = badge.icon,
-                                                contentDescription = null,
-                                                tint = badge.color,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = badge.label,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = badge.color
-                                            )
-                                        }
-                                    }
-                                }
+                                // Up to 3 editable custom badges directly under the name
+                                ProfileBadgesRow(badges = effectiveBadges)
 
                                 // @username · Codename aligned directly below badges
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -811,11 +778,7 @@ private fun ProfileAddFriendSheet(
     }
 }
 
-private data class ProfileBadgeItem(
-    val label: String,
-    val icon: ImageVector,
-    val color: Color
-)
+
 
 @Composable
 private fun ProfileStatCounter(
@@ -982,7 +945,8 @@ private fun EditProfileView(
         bannerUrl: String?,
         bannerOffsetY: Double?,
         bannerZoom: Double?,
-        canonicalUsername: String
+        canonicalUsername: String,
+        badges: ProfileBadgesConfig
     ) -> Unit,
     onClose: () -> Unit
 ) {
@@ -991,6 +955,7 @@ private fun EditProfileView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
     val bgColor = MaterialTheme.colorScheme.background
 
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
@@ -999,6 +964,15 @@ private fun EditProfileView(
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
     var customPhotoUrl by remember(profile?.photoUrl, photoUrl) {
         mutableStateOf(profile?.photoUrl?.takeIf { it.isNotBlank() } ?: photoUrl.orEmpty())
+    }
+    var leaderBadge by remember(profile?.badges?.leader) {
+        mutableStateOf(profile?.badges?.leader ?: ProfileBadgeConfig("قائد", BadgeBorderColor.NONE.name))
+    }
+    var socialBadge by remember(profile?.badges?.social) {
+        mutableStateOf(profile?.badges?.social ?: ProfileBadgeConfig("اجتماعي", BadgeBorderColor.NONE.name))
+    }
+    var explorerBadge by remember(profile?.badges?.explorer) {
+        mutableStateOf(profile?.badges?.explorer ?: ProfileBadgeConfig("مستكشف", BadgeBorderColor.NONE.name))
     }
     val bannerUrl = profile?.bannerUrl.orEmpty()
     val bannerOffsetY = profile?.bannerOffsetY ?: 0.0
@@ -1208,27 +1182,193 @@ private fun EditProfileView(
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    AdiGlowButton(
-                        text = "حفظ التغييرات",
-                        icon = Icons.Default.Save,
-                        enabled = userValid && usernameAvailability !is UsernameAvailability.Checking,
-                        onClick = {
-                            onSaveProfile(
-                                displayName.trim().ifBlank { "مستكشف ADI" },
-                                codename.trim().ifBlank { "ADI-USER" },
-                                bio.trim(),
-                                customPhotoUrl,
-                                bannerUrl,
-                                bannerOffsetY,
-                                bannerZoom,
-                                canonicalUser
+                }
+            }
+
+            // Custom 3 Badges Editor Card (leader / social / explorer)
+            item {
+                AdiGlassCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "الشارات (3 شارات مخصصة)",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "عدّل النص (حد أقصى 11 حرفاً) واختر لون الإطار. اترك الحقل فارغاً لإخفاء الشارة.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        BadgeSlotEditor(
+                            title = "شارة القائد (Leader)",
+                            config = leaderBadge,
+                            icon = Icons.Default.Groups,
+                            defaultAccent = secondary,
+                            testTagPrefix = "badge_leader",
+                            onChange = { leaderBadge = it }
+                        )
+                        BadgeSlotEditor(
+                            title = "شارة الاجتماعي (Social)",
+                            config = socialBadge,
+                            icon = Icons.Default.People,
+                            defaultAccent = primary,
+                            testTagPrefix = "badge_social",
+                            onChange = { socialBadge = it }
+                        )
+                        BadgeSlotEditor(
+                            title = "شارة المستكشف (Explorer)",
+                            config = explorerBadge,
+                            icon = Icons.Default.Star,
+                            defaultAccent = primary,
+                            testTagPrefix = "badge_explorer",
+                            onChange = { explorerBadge = it }
+                        )
+                    }
+                }
+            }
+
+            item {
+                AdiGlowButton(
+                    text = "حفظ التغييرات",
+                    icon = Icons.Default.Save,
+                    enabled = userValid && usernameAvailability !is UsernameAvailability.Checking,
+                    onClick = {
+                        val updatedBadges = ProfileBadgesConfig(
+                            leader = leaderBadge.normalized(),
+                            social = socialBadge.normalized(),
+                            explorer = explorerBadge.normalized()
+                        )
+                        onSaveProfile(
+                            displayName.trim().ifBlank { "مستكشف ADI" },
+                            codename.trim().ifBlank { "ADI-USER" },
+                            bio.trim(),
+                            customPhotoUrl,
+                            bannerUrl,
+                            bannerOffsetY,
+                            bannerZoom,
+                            canonicalUser,
+                            updatedBadges
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_save_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadgeSlotEditor(
+    title: String,
+    config: ProfileBadgeConfig,
+    icon: ImageVector,
+    defaultAccent: Color,
+    testTagPrefix: String,
+    onChange: (ProfileBadgeConfig) -> Unit
+) {
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+    val selectedBorder = BadgeBorderColor.fromRaw(config.color)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (config.text.isNotBlank()) {
+                ProfileBadgeChip(
+                    config = config,
+                    icon = icon,
+                    defaultAccent = defaultAccent,
+                    neutralBg = surfaceHigh
+                )
+            } else {
+                Text(
+                    text = "مخفية",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = config.text,
+            onValueChange = { onChange(config.copy(text = it.take(11))) },
+            placeholder = { Text("اتركها فارغة لإخفاء الشارة") },
+            singleLine = true,
+            supportingText = {
+                Text("${config.text.length}/11")
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BadgeBorderColor.entries.forEach { option ->
+                val isSelected = selectedBorder == option
+                val swatchColor = option.hex?.let { Color(it) } ?: MaterialTheme.colorScheme.outline
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(
+                            if (isSelected) swatchColor.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
+                        )
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) swatchColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(50.dp)
+                        )
+                        .clickable { onChange(config.copy(color = option.name)) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("${testTagPrefix}_color_${option.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (option.hex != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(option.hex))
                             )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_save_button")
-                    )
+                        }
+                        Text(
+                            text = option.labelAr,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            color = if (isSelected && option.hex != null) Color(option.hex)
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }

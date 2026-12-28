@@ -170,6 +170,15 @@ class ConnectCallRepository(
         }
     }
 
+    suspend fun fetchCall(userId: String, callId: String): ConnectCall? = runCatching {
+        requireUserId(userId)
+        if (callId.isBlank()) return@runCatching null
+        val snap = db.collection("connect_calls").document(callId).get().await()
+        if (snap.exists()) {
+            snap.toObject(ConnectCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else null
+    }.getOrNull()
+
     suspend fun joinOrAnswerCall(userId: String, call: ConnectCall): Result<Unit> = try {
         val uid = requireUserId(userId)
         val updates = mutableMapOf<String, Any>(

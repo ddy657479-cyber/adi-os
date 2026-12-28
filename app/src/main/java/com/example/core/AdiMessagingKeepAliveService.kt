@@ -17,6 +17,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.CallStatus
+import com.example.data.ConnectCall
 import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectRoom
 import com.example.data.ConnectRoomType
@@ -38,6 +40,7 @@ class AdiMessagingKeepAliveService : Service() {
 
     private var roomsListener: ListenerRegistration? = null
     private var requestsListener: ListenerRegistration? = null
+    private var callsListener: ListenerRegistration? = null
     private var listeningUid: String = ""
     private var listeningDbId: String = ""
 
@@ -46,6 +49,7 @@ class AdiMessagingKeepAliveService : Service() {
     private var roomsBaselineLoaded = false
     private val knownRequestIds = mutableSetOf<String>()
     private var requestsBaselineLoaded = false
+    private val activeRingingCalls = mutableMapOf<String, ConnectCall>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,7 +89,9 @@ class AdiMessagingKeepAliveService : Service() {
     }
 
     private fun attachBackgroundListeners(uid: String, databaseId: String) {
-        if (roomsListener != null && requestsListener != null && listeningUid == uid && listeningDbId == databaseId) {
+        if (roomsListener != null && requestsListener != null && callsListener != null &&
+            listeningUid == uid && listeningDbId == databaseId
+        ) {
             return
         }
         detachBackgroundListeners()
@@ -96,6 +102,7 @@ class AdiMessagingKeepAliveService : Service() {
         lastSeenRoomTimestamps.clear()
         knownRoomIds.clear()
         knownRequestIds.clear()
+        activeRingingCalls.clear()
 
         val localStore = ConnectLocalStore(applicationContext)
         val db = runCatching { AdiFirebaseProvider.getFirestore(databaseId) }
@@ -226,13 +233,81 @@ class AdiMessagingKeepAliveService : Service() {
         }.onFailure { err ->
             Log.w(TAG, "Failed to attach friend requests listener: ${err.message}")
         }
+
+        // Live incoming voice/video call listener (works while app is backgrounded or screen locked)
+        runCatching {
+            callsListener = db.collection("connect_calls")
+                .whereArrayContains("memberUids", uid)
+                .limit(20)
+                .addSnapshotListener { snap, error ->
+                    if (error != null || snap == null) {
+                        if (error != null) Log.w(TAG, "Calls background listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    val calls = runCatching {
+                        snap.toObjects(ConnectCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+
+                    val currentlyRingingIds = mutableSetOf<String>()
+                    calls.forEach { call ->
+                        val status = CallStatus.fromRaw(call.status)
+                        val ageMs = nowMs - (call.updatedAt?.toDate()?.time ?: call.createdAt?.toDate()?.time ?: nowMs)
+                        if (status == CallStatus.RINGING && call.callerUid != uid && ageMs < 60_000L) {
+                            currentlyRingingIds.add(call.id)
+                            if (call.id !in activeRingingCalls) {
+                                activeRingingCalls[call.id] = call
+                                if (ConnectNotificationHelper.claimNotificationEvent("call:${call.id}")) {
+                                    ConnectNotificationHelper.showIncomingCallNotification(
+                                        context = applicationContext,
+                                        callId = call.id,
+                                        roomId = call.roomId,
+                                        callerUid = call.callerUid,
+                                        callerName = call.callerName.ifBlank { call.roomTitle },
+                                        callerPhotoUrl = call.callerPhotoUrl,
+                                        roomTitle = call.roomTitle,
+                                        isVideo = call.isVideoCall,
+                                        isGroup = call.isGroupCall,
+                                        launchFullScreenDirectly = true
+                                    )
+                                }
+                            }
+                        } else if (call.id in activeRingingCalls && status != CallStatus.RINGING) {
+                            val prev = activeRingingCalls.remove(call.id)
+                            ConnectNotificationHelper.cancelCallNotification(applicationContext, call.id)
+                            if (prev != null && status == CallStatus.ENDED && uid !in call.participantUids) {
+                                if (ConnectNotificationHelper.claimNotificationEvent("missed:${call.id}")) {
+                                    ConnectNotificationHelper.showMissedCallNotification(
+                                        context = applicationContext,
+                                        roomId = prev.roomId,
+                                        callerName = prev.callerName.ifBlank { prev.roomTitle },
+                                        isVideo = prev.isVideoCall
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Clean up removed docs
+                    val removedIds = activeRingingCalls.keys.filter { it !in currentlyRingingIds }
+                    removedIds.forEach { oldId ->
+                        activeRingingCalls.remove(oldId)
+                        ConnectNotificationHelper.cancelCallNotification(applicationContext, oldId)
+                    }
+                }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to attach calls listener: ${err.message}")
+        }
     }
 
     private fun detachBackgroundListeners() {
         runCatching { roomsListener?.remove() }
         runCatching { requestsListener?.remove() }
+        runCatching { callsListener?.remove() }
         roomsListener = null
         requestsListener = null
+        callsListener = null
+        activeRingingCalls.clear()
         listeningUid = ""
         listeningDbId = ""
     }
@@ -309,6 +384,11 @@ class AdiBootReceiver : BroadcastReceiver() {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             ConnectNotificationHelper.ensureChannel(context)
             AdiOneSignalManager.init(context)
+            val savedUid = AdiOneSignalManager.getLastUserId(context)
+            val savedDb = AdiOneSignalManager.getLastDatabaseId(context)
+            if (savedUid.isNotBlank() && savedDb.isNotBlank()) {
+                AdiMessagingKeepAliveService.start(context, savedDb)
+            }
         }
     }
 }

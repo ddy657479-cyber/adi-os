@@ -237,7 +237,8 @@ class AdiOsViewModel(
         photoUrl: String? = null,
         bannerUrl: String? = null,
         bannerOffsetY: Double? = null,
-        bannerZoom: Double? = null
+        bannerZoom: Double? = null,
+        badges: com.example.data.ProfileBadgesConfig? = null
     ) {
         viewModelScope.launch {
             repository.updateProfile(
@@ -248,7 +249,8 @@ class AdiOsViewModel(
                 photoUrl = photoUrl,
                 bannerUrl = bannerUrl,
                 bannerOffsetY = bannerOffsetY,
-                bannerZoom = bannerZoom
+                bannerZoom = bannerZoom,
+                badges = badges
             )
                 .onSuccess {
                     soundEngine.playSuccess()

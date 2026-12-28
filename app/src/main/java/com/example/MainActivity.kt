@@ -119,7 +119,7 @@ import com.example.ui.screens.SecretLabScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SystemSettingsScreen
 import com.example.ui.screens.UserProfileScreen
-import com.example.ui.screens.UserPublicProfileSheet
+import com.example.ui.screens.UserProfilePage
 import com.example.ui.theme.AdiOsTheme
 import com.example.viewmodel.AdiConnectViewModel
 import com.example.viewmodel.AdiOsViewModel
@@ -130,6 +130,7 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
     private val pendingOpenRoomId = mutableStateOf<String?>(null)
     private val pendingInviteCode = mutableStateOf<String?>(null)
+    private val pendingAnswerCallId = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,8 +147,10 @@ class MainActivity : ComponentActivity() {
                 AdiOsRoot(
                     pendingOpenRoomId = pendingOpenRoomId.value,
                     pendingInviteCode = pendingInviteCode.value,
+                    pendingAnswerCallId = pendingAnswerCallId.value,
                     onConsumeOpenRoom = { pendingOpenRoomId.value = null },
-                    onConsumeInviteCode = { pendingInviteCode.value = null }
+                    onConsumeInviteCode = { pendingInviteCode.value = null },
+                    onConsumeAnswerCall = { pendingAnswerCallId.value = null }
                 )
             }
         }
@@ -166,6 +169,11 @@ class MainActivity : ComponentActivity() {
             ?: intent.getStringExtra("roomId")
         if (!roomId.isNullOrBlank()) {
             pendingOpenRoomId.value = roomId
+        }
+        val answerCallId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_ANSWER_CALL_ID)
+            ?.takeIf { it.isNotBlank() }
+        if (!answerCallId.isNullOrBlank()) {
+            pendingAnswerCallId.value = answerCallId
         }
         val dataUri = intent.data
         val isUserQr = dataUri != null &&
@@ -191,8 +199,10 @@ class MainActivity : ComponentActivity() {
 private fun AdiOsRoot(
     pendingOpenRoomId: String?,
     pendingInviteCode: String?,
+    pendingAnswerCallId: String?,
     onConsumeOpenRoom: () -> Unit,
-    onConsumeInviteCode: () -> Unit
+    onConsumeInviteCode: () -> Unit,
+    onConsumeAnswerCall: () -> Unit
 ) {
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -264,8 +274,10 @@ private fun AdiOsRoot(
                         },
                         pendingOpenRoomId = pendingOpenRoomId,
                         pendingInviteCode = pendingInviteCode,
+                        pendingAnswerCallId = pendingAnswerCallId,
                         onConsumeOpenRoom = onConsumeOpenRoom,
                         onConsumeInviteCode = onConsumeInviteCode,
+                        onConsumeAnswerCall = onConsumeAnswerCall,
                         checkingUpdates = checkingUpdates,
                         onCheckUpdatesManually = { onStatus ->
                             updateManager.checkManually(updateScope, onStatus)
@@ -308,8 +320,10 @@ private fun AdiAuthenticatedShell(
     onAccentChanged: (ThemeAccent) -> Unit,
     pendingOpenRoomId: String?,
     pendingInviteCode: String?,
+    pendingAnswerCallId: String?,
     onConsumeOpenRoom: () -> Unit,
     onConsumeInviteCode: () -> Unit,
+    onConsumeAnswerCall: () -> Unit,
     checkingUpdates: Boolean,
     onCheckUpdatesManually: ((String) -> Unit) -> Unit
 ) {
@@ -514,6 +528,13 @@ private fun AdiAuthenticatedShell(
             currentModule = AdiModule.CONNECT
             connectVm.openRoom(pendingOpenRoomId)
             onConsumeOpenRoom()
+        }
+    }
+
+    LaunchedEffect(pendingAnswerCallId) {
+        if (!pendingAnswerCallId.isNullOrBlank()) {
+            connectVm.answerCallById(pendingAnswerCallId)
+            onConsumeAnswerCall()
         }
     }
 
@@ -875,8 +896,9 @@ private fun AdiAuthenticatedShell(
                                             connectVm.openChatWithFriend(friend)
                                         },
                                         onRemoveFriend = connectVm::removeFriend,
-                                        onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom ->
-                                            vm.updateProfileDetails(name, codename, bio, pUrl, bUrl, bOff, bZoom)
+                                        onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom, badges ->
+                                            vm.updateProfileDetails(name, codename, bio, pUrl, bUrl, bOff, bZoom, badges)
+                                            connectVm.updateBadges(badges)
                                         },
                                         onSwitchAccount = performSignOut,
                                         onBack = {
@@ -1124,7 +1146,7 @@ private fun AdiAuthenticatedShell(
                                 it.toUid == userId &&
                                 FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
                         }
-                        UserPublicProfileSheet(
+                        UserProfilePage(
                             profileState = viewedState,
                             currentUserId = userId,
                             isFriend = targetUid in friendSet,

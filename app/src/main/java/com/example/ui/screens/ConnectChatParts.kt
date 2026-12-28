@@ -62,7 +62,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -345,14 +344,6 @@ internal fun ConnectChatHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (!isSelfChat) {
-                            Icon(
-                                imageVector = Icons.Default.Verified,
-                                contentDescription = "محادثة موثقة",
-                                tint = primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
                         if (isMuted) {
                             Icon(
                                 imageVector = Icons.Default.NotificationsOff,

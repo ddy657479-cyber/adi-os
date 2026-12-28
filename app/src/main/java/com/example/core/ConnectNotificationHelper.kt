@@ -21,11 +21,20 @@ import com.example.R
 
 object ConnectNotificationHelper {
     const val CHANNEL_ID = "adi_connect_messages"
-    const val CALL_CHANNEL_ID = "adi_connect_calls"
+    const val CALL_CHANNEL_ID = "calls"
     const val EXTRA_OPEN_CONNECT_ROOM_ID = "extra_open_connect_room_id"
     const val EXTRA_INVITE_CODE = "extra_invite_code"
+    const val EXTRA_CALL_ID = "extra_call_id"
+    const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"
+    const val EXTRA_CALL_CALLER_UID = "extra_call_caller_uid"
+    const val EXTRA_CALL_CALLER_NAME = "extra_call_caller_name"
+    const val EXTRA_CALL_CALLER_PHOTO = "extra_call_caller_photo"
+    const val EXTRA_CALL_ROOM_TITLE = "extra_call_room_title"
+    const val EXTRA_CALL_IS_VIDEO = "extra_call_is_video"
+    const val EXTRA_CALL_IS_GROUP = "extra_call_is_group"
     private const val INVITE_ALLOWED_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private const val CALL_NOTIF_BASE_ID = 420_000
+    private const val MISSED_CALL_NOTIF_BASE_ID = 430_000
 
     @Volatile
     var activeOpenRoomId: String? = null
@@ -106,9 +115,10 @@ object ConnectNotificationHelper {
             ).apply {
                 description = "إشعارات عالية الأولوية للمكالمات الصوتية والمرئية الواردة"
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 600L, 400L, 600L, 400L)
+                vibrationPattern = longArrayOf(0L, 800L, 500L, 800L, 500L)
                 setSound(ringtoneUri, audioAttrs)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
             }
             manager.createNotificationChannel(callsChannel)
         }
@@ -197,6 +207,106 @@ object ConnectNotificationHelper {
         context: Context,
         callId: String,
         roomId: String,
+        callerUid: String = "",
+        callerName: String,
+        callerPhotoUrl: String = "",
+        roomTitle: String = "",
+        isVideo: Boolean,
+        isGroup: Boolean = false,
+        launchFullScreenDirectly: Boolean = false
+    ) {
+        ensureChannel(context)
+        // Always start looping ringtone & vibration immediately (even before shade draws)
+        AdiCallRingtoneManager.start(context, callId)
+
+        val fullScreenIntent = com.example.ui.screens.IncomingCallActivity.buildIntent(
+            context = context,
+            callId = callId,
+            roomId = roomId,
+            callerUid = callerUid,
+            callerName = callerName,
+            callerPhotoUrl = callerPhotoUrl,
+            roomTitle = roomTitle,
+            isVideo = isVideo,
+            isGroup = isGroup
+        )
+
+        if (launchFullScreenDirectly) {
+            runCatching { context.startActivity(fullScreenIntent) }
+        }
+
+        if (!hasNotificationPermission(context)) return
+
+        val reqCodeBase = (callId.hashCode() and 0x7FFF)
+        val fullScreenPi = PendingIntent.getActivity(
+            context,
+            CALL_NOTIF_BASE_ID + reqCodeBase,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val answerIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
+            putExtra(EXTRA_ANSWER_CALL_ID, callId)
+            putExtra(EXTRA_CALL_IS_VIDEO, isVideo)
+        }
+        val answerPi = PendingIntent.getActivity(
+            context,
+            CALL_NOTIF_BASE_ID + reqCodeBase + 1,
+            answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(context, CallActionReceiver::class.java).apply {
+            action = CallActionReceiver.ACTION_DECLINE_CALL
+            putExtra(EXTRA_CALL_ID, callId)
+        }
+        val declinePi = PendingIntent.getBroadcast(
+            context,
+            CALL_NOTIF_BASE_ID + reqCodeBase + 2,
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val avatarBmp = rememberCallerBitmap(callerPhotoUrl)
+        val displayTitle = if (isGroup && roomTitle.isNotBlank()) roomTitle else callerName.ifBlank { "مكالمة واردة" }
+        val callTypeLabel = when {
+            isGroup && isVideo -> "مكالمة فيديو جماعية واردة"
+            isGroup -> "مكالمة صوتية جماعية واردة"
+            isVideo -> "مكالمة فيديو واردة"
+            else -> "مكالمة صوتية واردة"
+        }
+
+        val builder = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(displayTitle.take(60))
+            .setContentText(callTypeLabel)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setVibrate(longArrayOf(0L, 800L, 500L, 800L, 500L))
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            .setContentIntent(fullScreenPi)
+            .setFullScreenIntent(fullScreenPi, true)
+            .addAction(0, "رفض", declinePi)
+            .addAction(0, if (isVideo) "رد فيديو" else "رد", answerPi)
+
+        if (avatarBmp != null) {
+            builder.setLargeIcon(avatarBmp)
+        }
+
+        runCatching {
+            NotificationManagerCompat.from(context)
+                .notify(CALL_NOTIF_BASE_ID + (callId.hashCode() and 0xFFFF), builder.build())
+        }
+    }
+
+    fun showMissedCallNotification(
+        context: Context,
+        roomId: String,
         callerName: String,
         isVideo: Boolean
     ) {
@@ -207,37 +317,45 @@ object ConnectNotificationHelper {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_CONNECT_ROOM_ID, roomId)
         }
+        val reqId = MISSED_CALL_NOTIF_BASE_ID + ((roomId + callerName + System.currentTimeMillis()).hashCode() and 0xFFFF)
         val pendingIntent = PendingIntent.getActivity(
             context,
-            CALL_NOTIF_BASE_ID + callId.hashCode(),
+            reqId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val callTypeLabel = if (isVideo) "مكالمة فيديو واردة" else "مكالمة صوتية واردة"
+        val typeLabel = if (isVideo) "مكالمة فيديو فائتة" else "مكالمة صوتية فائتة"
         val notification = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(callerName.ifBlank { "مكالمة واردة" }.take(60))
-            .setContentText(callTypeLabel)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentTitle("مكالمة فائتة")
+            .setContentText("$typeLabel من ${callerName.ifBlank { "مستخدم ADI" }}")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
             .setAutoCancel(true)
-            .setVibrate(longArrayOf(0L, 600L, 400L, 600L, 400L))
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setContentIntent(pendingIntent)
-            .setFullScreenIntent(pendingIntent, true)
-            .addAction(0, "فتح المكالمة", pendingIntent)
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(CALL_NOTIF_BASE_ID + (callId.hashCode() and 0xFFFF), notification)
+            NotificationManagerCompat.from(context).notify(reqId, notification)
         }
     }
 
     fun cancelCallNotification(context: Context, callId: String) {
+        AdiCallRingtoneManager.stop(callId)
         runCatching {
             NotificationManagerCompat.from(context).cancel(CALL_NOTIF_BASE_ID + (callId.hashCode() and 0xFFFF))
         }
+    }
+
+    private fun rememberCallerBitmap(photoUrl: String): android.graphics.Bitmap? {
+        if (photoUrl.isBlank()) return null
+        return runCatching {
+            if (photoUrl.startsWith("data:image/")) {
+                ConnectMediaHelper.decodeDataUriBitmap(photoUrl)
+            } else null
+        }.getOrNull()
     }
 }

@@ -54,6 +54,21 @@ service cloud.firestore {
              !exists(/databases/$(database)/documents/connect_blocks/$(uidB + '__' + uidA));
     }
 
+    function isValidBadgeConfig(b) {
+      return b is map &&
+             b.keys().hasOnly(['text', 'color']) &&
+             (!('text' in b) || (b.text is string && b.text.size() <= 11)) &&
+             (!('color' in b) || b.color in ['BLUE', 'PURPLE', 'RED', 'NONE']);
+    }
+
+    function isValidProfileBadges(badges) {
+      return badges is map &&
+             badges.keys().hasOnly(['leader', 'social', 'explorer']) &&
+             (!('leader' in badges) || isValidBadgeConfig(badges.leader)) &&
+             (!('social' in badges) || isValidBadgeConfig(badges.social)) &&
+             (!('explorer' in badges) || isValidBadgeConfig(badges.explorer));
+    }
+
     // --- Existing ADI OS Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
@@ -67,7 +82,8 @@ service cloud.firestore {
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 45000)) &&
              (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65000)) &&
              (!('bannerOffsetY' in data) || (data.bannerOffsetY is number && data.bannerOffsetY >= -1 && data.bannerOffsetY <= 1)) &&
-             (!('bannerZoom' in data) || (data.bannerZoom is number && data.bannerZoom >= 1 && data.bannerZoom <= 3));
+             (!('bannerZoom' in data) || (data.bannerZoom is number && data.bannerZoom >= 1 && data.bannerZoom <= 3)) &&
+             (!('badges' in data) || isValidProfileBadges(data.badges));
     }
 
     function isValidPersonalTask(data, userId) {
@@ -158,7 +174,10 @@ service cloud.firestore {
              (!('notifyFriendRequests' in data) || data.notifyFriendRequests is bool) &&
              (!('notifyGroups' in data) || data.notifyGroups is bool) &&
              (!('hideFriends' in data) || data.hideFriends is bool) &&
-             (!('friendsCount' in data) || (data.friendsCount is int && data.friendsCount >= 0 && data.friendsCount <= 10000));
+             (!('friendsCount' in data) || (data.friendsCount is int && data.friendsCount >= 0 && data.friendsCount <= 10000)) &&
+             (!('messagesCount' in data) || (data.messagesCount is int && data.messagesCount >= 0 && data.messagesCount <= 1000000)) &&
+             (!('groupsCount' in data) || (data.groupsCount is int && data.groupsCount >= 0 && data.groupsCount <= 10000)) &&
+             (!('badges' in data) || isValidProfileBadges(data.badges));
     }
 
     function isValidUsernameDoc(data, username) {
@@ -322,7 +341,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidUserProfile(incoming(), userId);
 
@@ -331,7 +350,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -640,7 +659,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'messagesCount', 'groupsCount', 'badges', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectProfile(incoming(), userId);
 
@@ -649,7 +668,7 @@ service cloud.firestore {
                        isValidConnectProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'messagesCount', 'groupsCount', 'badges', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }

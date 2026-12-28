@@ -7,6 +7,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,16 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,8 +77,14 @@ import com.example.core.attemptAutoSignIn
 import com.example.core.getAppSigningSha1
 import com.example.core.onGoogleSignInClicked
 import com.example.ui.components.AdiGlassCard
-import com.example.ui.components.AdiGlowButton
 import com.example.ui.components.AdiHexLogo
+import com.example.ui.theme.AdiEmeraldGlow
+import com.example.ui.theme.AdiEmeraldPrimary
+import com.example.ui.theme.AdiEmeraldSoft
+import com.example.ui.theme.AdiThemePurple
+import com.example.ui.theme.AdiVioletGlow
+import com.example.ui.theme.AdiVioletPrimary
+import com.example.ui.theme.AdiVioletSoft
 
 @Composable
 fun AuthScreen(
@@ -285,7 +301,7 @@ fun AuthScreen(
                 }
 
                 Spacer(modifier = Modifier.height(22.dp))
-                AdiGlowButton(
+                AdiGlossyLoginButton(
                     text = "تسجيل الدخول عبر Google",
                     icon = Icons.Default.Login,
                     loading = isLoading,
@@ -320,3 +336,154 @@ fun AuthScreen(
         }
     }
 }
+
+@Composable
+private fun AdiGlossyLoginButton(
+    text: String,
+    icon: ImageVector,
+    loading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val transition = rememberInfiniteTransition(label = "login_btn_glow")
+    val shimmerProgress by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "login_btn_shimmer"
+    )
+    val glowPulse by transition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "login_btn_pulse"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val baseGradient = Brush.linearGradient(
+        colors = listOf(
+            AdiEmeraldSoft,
+            AdiEmeraldPrimary,
+            AdiVioletPrimary,
+            AdiThemePurple,
+            AdiVioletSoft
+        ),
+        start = Offset(0f, 0f),
+        end = Offset(1000f, 220f)
+    )
+    val borderGradient = Brush.linearGradient(
+        colors = listOf(
+            AdiEmeraldGlow.copy(alpha = 0.9f * glowPulse),
+            Color.White.copy(alpha = 0.72f),
+            AdiVioletGlow.copy(alpha = 0.92f * glowPulse)
+        )
+    )
+    val topSheen = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.30f),
+            Color.White.copy(alpha = 0.08f),
+            Color.Transparent
+        )
+    )
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.Transparent,
+            AdiEmeraldGlow.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.36f),
+            AdiVioletGlow.copy(alpha = 0.22f),
+            Color.Transparent
+        ),
+        start = Offset(x = shimmerProgress * 900f - 180f, y = 0f),
+        end = Offset(x = shimmerProgress * 900f + 180f, y = 180f)
+    )
+
+    // Soft layered emerald-violet neon halo behind the button
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = (14 + 6 * glowPulse).dp,
+                shape = shape,
+                ambientColor = AdiVioletGlow.copy(alpha = 0.65f),
+                spotColor = AdiEmeraldGlow.copy(alpha = 0.72f)
+            )
+            .clip(shape)
+            .background(baseGradient)
+            .border(width = 1.5.dp, brush = borderGradient, shape = shape)
+            .clickable(
+                enabled = !loading,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = Color.White),
+                onClick = onClick
+            )
+            .height(54.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Glossy top specular sheen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(topSheen)
+        )
+        // Animated sweeping gloss sheen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(shimmerBrush)
+        )
+        // Subtle dark center contrast backing so white label stays crisp over sheen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.14f))
+        )
+
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+                color = Color.White
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White.copy(alpha = 0.18f),
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.2.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+

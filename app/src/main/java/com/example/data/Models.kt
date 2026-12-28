@@ -122,6 +122,7 @@ data class UserProfile(
     val bannerUrl: String = "",
     val bannerOffsetY: Double = 0.0,
     val bannerZoom: Double = 1.0,
+    val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
