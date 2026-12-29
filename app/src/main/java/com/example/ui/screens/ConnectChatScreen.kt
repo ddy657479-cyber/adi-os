@@ -52,9 +52,18 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1125,182 +1134,280 @@ fun ConnectChatScreen(
         }
     }
 
-    // Message Long-Press Actions Dialog
+    // Instagram-Style Long-Press Message Menu
     selectedMessageForActions?.let { msg ->
         val isMine = msg.senderId == currentUserId
         val msgType = ConnectMessageType.fromRaw(msg.messageType)
         val canEdit = isMine && msgType == ConnectMessageType.TEXT && msg.id.isNotBlank() && !msg.deletedForEveryone
         val canDeleteForEveryone = (isMine || (isGroupLike && isAdmin)) && !msg.deletedForEveryone
         val isPinned = pinnedItems.any { it.id == msg.id } && msg.id.isNotBlank()
-        val quickReactionEmojis = listOf("❤️", "😂", "👍", "🔥")
-        AlertDialog(
+        var showMoreEmojis by remember(msg.id) { mutableStateOf(false) }
+        val quickReactionEmojis = listOf("❤️", "😂", "👍", "🔥", "😮", "😢")
+        val extraReactionEmojis = listOf("😍", "👏", "🙏", "🎉", "💯", "🤝", "😎", "🥺", "✨", "⚡")
+
+        Dialog(
             onDismissRequest = { selectedMessageForActions = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("إجراءات الرسالة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!msg.deletedForEveryone && msg.id.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .clickable(onClick = { selectedMessageForActions = null })
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = false, onClick = {})
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // 1) Quick Reaction Pill Bar
+                        if (!msg.deletedForEveryone && msg.id.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(32.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = 10.dp,
+                                tonalElevation = 6.dp,
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                                    RoundedCornerShape(32.dp)
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Row(
+                                        modifier = Modifier
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        quickReactionEmojis.forEach { emoji ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        onToggleReaction(msg, emoji)
+                                                        selectedMessageForActions = null
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(emoji, style = MaterialTheme.typography.titleLarge)
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { showMoreEmojis = !showMoreEmojis },
+                                            modifier = Modifier.testTag("message_action_more_emojis")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showMoreEmojis) Icons.Default.Close else Icons.Default.Add,
+                                                contentDescription = "المزيد من التفاعلات",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (showMoreEmojis) {
+                                        Row(
+                                            modifier = Modifier
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            extraReactionEmojis.forEach { emoji ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            onToggleReaction(msg, emoji)
+                                                            selectedMessageForActions = null
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(emoji, style = MaterialTheme.typography.titleLarge)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2) Compact Message Preview Bubble
+                        if (msg.text.isNotBlank() && !msg.deletedForEveryone) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isMine) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shadowElevation = 6.dp
+                            ) {
+                                Text(
+                                    text = msg.text.take(120),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        // 3) Clean Instagram-Style Action List Card
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = 12.dp,
+                            tonalElevation = 8.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                    RoundedCornerShape(22.dp)
+                                )
                         ) {
-                            quickReactionEmojis.forEach { emoji ->
-                                TextButton(
-                                    onClick = {
-                                        onToggleReaction(msg, emoji)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (!msg.deletedForEveryone) {
+                                    InstagramActionRow(
+                                        icon = Icons.AutoMirrored.Filled.Reply,
+                                        label = "رد",
+                                        testTag = "message_action_reply"
+                                    ) {
+                                        replyTarget = msg
+                                        editTarget = null
                                         selectedMessageForActions = null
                                     }
-                                ) {
-                                    Text(emoji, style = MaterialTheme.typography.headlineSmall)
+                                    HorizontalDivider(color = dividerColor)
+                                }
+                                if (canEdit) {
+                                    InstagramActionRow(
+                                        icon = Icons.Default.Edit,
+                                        label = "تعديل"
+                                    ) {
+                                        editTarget = msg
+                                        replyTarget = null
+                                        draft = msg.text
+                                        selectedMessageForActions = null
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                }
+                                if (!msg.deletedForEveryone) {
+                                    InstagramActionRow(
+                                        icon = Icons.Default.PushPin,
+                                        label = if (isPinned) "إلغاء التثبيت" else "تثبيت الرسالة"
+                                    ) {
+                                        if (isPinned) onUnpinMessage(msg.id) else onPinMessage(msg)
+                                        selectedMessageForActions = null
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.AutoMirrored.Filled.Forward,
+                                        label = "إعادة توجيه",
+                                        testTag = "message_action_forward"
+                                    ) {
+                                        forwardTargetMessages = listOf(msg)
+                                        showForwardSheet = true
+                                        selectedMessageForActions = null
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.Default.ContentCopy,
+                                        label = "نسخ"
+                                    ) {
+                                        clipboard.setText(AnnotatedString(msg.text))
+                                        selectedMessageForActions = null
+                                    }
+                                    if (msgType == ConnectMessageType.TEXT && msg.text.isNotBlank()) {
+                                        HorizontalDivider(color = dividerColor)
+                                        InstagramActionRow(
+                                            icon = Icons.Default.Translate,
+                                            label = "ترجمة"
+                                        ) {
+                                            val encoded = Uri.encode(msg.text.take(600))
+                                            val intent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://translate.google.com/?sl=auto&tl=ar&text=$encoded&op=translate")
+                                            )
+                                            runCatching { context.startActivity(intent) }
+                                                .onFailure { AdiTopBanner.show("تعذر فتح خدمة الترجمة", isError = true, force = true) }
+                                            selectedMessageForActions = null
+                                        }
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.Default.SentimentSatisfiedAlt,
+                                        label = "إضافة ملصق"
+                                    ) {
+                                        selectedMessageForActions = null
+                                        showEmojiPicker = true
+                                    }
+                                    if (msg.id.isNotBlank()) {
+                                        HorizontalDivider(color = dividerColor)
+                                        InstagramActionRow(
+                                            icon = Icons.Default.CheckBox,
+                                            label = "تحديد متعدد"
+                                        ) {
+                                            selectedMessageIds = selectedMessageIds + msg.id
+                                            selectedMessageForActions = null
+                                        }
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.Default.Share,
+                                        label = "مشاركة خارجية"
+                                    ) {
+                                        val shareText = msg.mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: msg.text
+                                        ConnectDownloadHelper.shareExternal(context, shareText)
+                                        selectedMessageForActions = null
+                                    }
+                                }
+                                if (!isMine && !msg.deletedForEveryone) {
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.Default.Flag,
+                                        label = "إبلاغ",
+                                        tint = MaterialTheme.colorScheme.error
+                                    ) {
+                                        reportingMessage = msg
+                                        selectedMessageForActions = null
+                                    }
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = Icons.Default.Block,
+                                        label = "حظر ${msg.senderName}",
+                                        tint = MaterialTheme.colorScheme.error
+                                    ) {
+                                        onBlockUser(msg.senderId, msg.senderName, msg.senderPhotoUrl, "حظر من رسالة مسيئة")
+                                        selectedMessageForActions = null
+                                    }
+                                }
+                                if (msg.id.isNotBlank()) {
+                                    HorizontalDivider(color = dividerColor)
+                                    InstagramActionRow(
+                                        icon = if (canDeleteForEveryone) Icons.Default.Undo else Icons.Default.Delete,
+                                        label = if (canDeleteForEveryone) "إلغاء الإرسال / حذف" else "حذف لدي",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        testTag = "message_action_delete"
+                                    ) {
+                                        deletingMessage = msg
+                                        selectedMessageForActions = null
+                                    }
                                 }
                             }
                         }
                     }
-                    Text(msg.text.take(140), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    if (!msg.deletedForEveryone) {
-                        OutlinedButton(
-                            onClick = {
-                                replyTarget = msg
-                                editTarget = null
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("message_action_reply")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("رد")
-                        }
-                    }
-                    if (canEdit) {
-                        OutlinedButton(
-                            onClick = {
-                                editTarget = msg
-                                replyTarget = null
-                                draft = msg.text
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("تعديل الرسالة")
-                        }
-                    }
-                    if (!msg.deletedForEveryone) {
-                        OutlinedButton(
-                            onClick = {
-                                if (isPinned) onUnpinMessage(msg.id) else onPinMessage(msg)
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.PushPin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isPinned) "إلغاء التثبيت" else "تثبيت الرسالة للجميع")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(msg.text))
-                                AdiTopBanner.show("تم نسخ الرسالة")
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("نسخ النص")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                forwardTargetMessages = listOf(msg)
-                                showForwardSheet = true
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("message_action_forward")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Forward, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("مشاركة (إعادة توجيه)")
-                        }
-                        if (msg.id.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    selectedMessageIds = selectedMessageIds + msg.id
-                                    selectedMessageForActions = null
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.CheckBox, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("تحديد متعدد")
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val shareText = msg.mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: msg.text
-                                ConnectDownloadHelper.shareExternal(context, shareText)
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("مشاركة خارجية")
-                        }
-                    }
-                    if (!isMine && !msg.deletedForEveryone) {
-                        OutlinedButton(
-                            onClick = {
-                                reportingMessage = msg
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Flag, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("الإبلاغ عن هذه الرسالة", color = MaterialTheme.colorScheme.error)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onBlockUser(msg.senderId, msg.senderName, msg.senderPhotoUrl, "حظر من رسالة مسيئة")
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("حظر المرسل (${msg.senderName})", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    if (msg.id.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                deletingMessage = msg
-                                selectedMessageForActions = null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("message_action_delete")
-                        ) {
-                            Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("حذف", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { selectedMessageForActions = null },
-                    modifier = Modifier.testTag("message_action_cancel")
-                ) { Text("إلغاء") }
             }
-        )
+        }
     }
 
     deletingMessage?.let { msg ->
@@ -1689,3 +1796,40 @@ fun ConnectChatScreen(
         )
     }
 }
+
+@Composable
+private fun InstagramActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(onClick = onClick)
+            .let { base -> if (testTag != null) base.testTag(testTag) else base }
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+

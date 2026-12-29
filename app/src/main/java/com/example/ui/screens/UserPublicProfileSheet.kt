@@ -484,7 +484,7 @@ fun UserProfilePage(
                                                         Text(
                                                             text = buildString {
                                                                 if (profile.username.isNotBlank()) {
-                                                                    append("@${profile.username}")
+                                                                    append("\u200E@${profile.username.trim().trim('@')}")
                                                                     append(" · ")
                                                                 }
                                                                 append(profile.codename.ifBlank { "ADI-USER" })
@@ -702,9 +702,13 @@ fun UserProfilePage(
                                                     }
                                                 }
                                                 !isBlocked -> {
-                                                    OutlinedButton(
+                                                    Button(
                                                         onClick = { onSendFriendRequest(profile) },
                                                         shape = RoundedCornerShape(14.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        ),
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .height(48.dp)
@@ -712,7 +716,7 @@ fun UserProfilePage(
                                                     ) {
                                                         Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("إضافة صديق")
+                                                        Text("إضافة صديق", fontWeight = FontWeight.Bold)
                                                     }
                                                 }
                                             }

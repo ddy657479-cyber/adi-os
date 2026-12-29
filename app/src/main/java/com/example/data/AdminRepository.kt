@@ -200,11 +200,13 @@ class AdminRepository(
             db.collection("app_config").document("features")
                 .set(payload, SetOptions.merge())
                 .await()
+            Log.d(TAG, "updateGlobalFeatures SUCCESS by $uid")
             writeAuditLog("update_features", "", "تحديث حالة الميزات العالمية")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "updateGlobalFeatures FAILED: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -219,11 +221,13 @@ class AdminRepository(
             db.collection("app_config").document("limits")
                 .set(payload, SetOptions.merge())
                 .await()
+            Log.d(TAG, "updateLimitsConfig SUCCESS by $uid")
             writeAuditLog("update_limits", "", "تحديث الحدود اليومية")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "updateLimitsConfig FAILED: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -239,11 +243,13 @@ class AdminRepository(
                     ),
                     SetOptions.merge()
                 ).await()
+            Log.d(TAG, "updateMaxUsers SUCCESS: $safeMax")
             writeAuditLog("update_max_users", "", "تعديل الحد الأقصى للمستخدمين إلى $safeMax")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "updateMaxUsers FAILED: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -257,11 +263,13 @@ class AdminRepository(
             db.collection("app_config").document("themes")
                 .set(payload, SetOptions.merge())
                 .await()
+            Log.d(TAG, "updateRemoteTheme SUCCESS: ${config.defaultTheme}")
             writeAuditLog("update_theme", "", "تغيير الثيم الافتراضي إلى ${config.defaultTheme}")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "updateRemoteTheme FAILED: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -391,10 +399,12 @@ class AdminRepository(
                 targetUid = targetUid.orEmpty(),
                 details = "إرسال إشعار '$cleanTitle' إلى $sentCount مستخدم"
             )
+            Log.d(TAG, "sendAdminNotification SUCCESS: sentCount=$sentCount target=${targetUid ?: "ALL"}")
             Result.success(sentCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "sendAdminNotification FAILED: ${e.message}", e)
             Result.failure(e)
         }
     }

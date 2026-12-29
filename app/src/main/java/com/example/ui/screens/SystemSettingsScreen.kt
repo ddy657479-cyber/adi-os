@@ -470,7 +470,7 @@ fun SystemSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("دفع OneSignal (عند الإغلاق الكامل)", style = MaterialTheme.typography.titleSmall)
+                            Text("حالة إشعارات الخلفية والمكالمات", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = oneSignalDiag,
                                 style = MaterialTheme.typography.bodySmall,
@@ -478,8 +478,15 @@ fun SystemSettingsScreen(
                             )
                         }
                         AdiBadgePill(
-                            text = if (oneSignalRestReady) "جاهز" else "غير مكتمل",
-                            color = if (oneSignalRestReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                            text = when {
+                                oneSignalRestReady -> "دفع مباشر"
+                                bgServiceActive -> "يعمل في الخلفية"
+                                else -> "متوقف"
+                            },
+                            color = when {
+                                oneSignalRestReady || bgServiceActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.tertiary
+                            }
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))

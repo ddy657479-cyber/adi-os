@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -159,11 +160,15 @@ class MainActivity : ComponentActivity() {
         ConnectNotificationHelper.ensureChannel(this)
         handleIncomingIntent(intent)
 
+        // Load persisted theme mode synchronously before first Compose frame
+        val initialThemeAccent = ConnectLocalStore(applicationContext).getSavedThemeAccent()
+
         enableEdgeToEdge()
 
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 AdiOsRoot(
+                    initialThemeAccent = initialThemeAccent,
                     pendingOpenRoomId = pendingOpenRoomId.value,
                     pendingInviteCode = pendingInviteCode.value,
                     pendingAnswerCallId = pendingAnswerCallId.value,
@@ -216,6 +221,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AdiOsRoot(
+    initialThemeAccent: ThemeAccent,
     pendingOpenRoomId: String?,
     pendingInviteCode: String?,
     pendingAnswerCallId: String?,
@@ -229,7 +235,7 @@ private fun AdiOsRoot(
     val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
     val guestStore = remember(rootContext) { GuestPreviewStore(rootContext.applicationContext) }
     var guestMode by remember { mutableStateOf(guestStore.isGuestMode()) }
-    var savedThemeAccent by remember { mutableStateOf(rootStore.getSavedThemeAccent()) }
+    var savedThemeAccent by remember { mutableStateOf(initialThemeAccent) }
     val updateScope = rememberCoroutineScope()
     val updateManager = remember(rootContext) { UpdateManager(rootContext) }
     val updateUiState by updateManager.uiState.collectAsStateWithLifecycle()
@@ -584,8 +590,18 @@ private fun AdiAuthenticatedShell(
         }
     }
 
+    var usageBannerPulse by remember { mutableIntStateOf(0) }
+    var showUsageTemporarily by remember { mutableStateOf(false) }
+    LaunchedEffect(usageBannerPulse) {
+        if (usageBannerPulse > 0) {
+            showUsageTemporarily = true
+            kotlinx.coroutines.delay(3500L)
+            showUsageTemporarily = false
+        }
+    }
+
     LaunchedEffect(remoteThemeConfig.defaultTheme) {
-        if (remoteThemeConfig.defaultTheme.isNotBlank() && profile == null) {
+        if (!localStore.hasSavedThemeAccent() && remoteThemeConfig.defaultTheme.isNotBlank() && profile == null) {
             onAccentChanged(remoteThemeConfig.resolvedAccent())
         }
     }
@@ -1181,6 +1197,7 @@ private fun AdiAuthenticatedShell(
                                                 UsageKind.GROUP_MESSAGES
                                             }
                                             if (checkSendAllowed(kind)) {
+                                                usageBannerPulse++
                                                 connectVm.sendMessage(room, text, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, kind) }
                                                     onDone()
@@ -1189,6 +1206,7 @@ private fun AdiAuthenticatedShell(
                                         },
                                         onSendSticker = { room, sticker, replyTo ->
                                             if (checkSendAllowed(UsageKind.MESSAGES)) {
+                                                usageBannerPulse++
                                                 connectVm.sendSticker(room, sticker, replyTo)
                                                 scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
                                             }
@@ -1196,6 +1214,7 @@ private fun AdiAuthenticatedShell(
                                         onSendVoiceClip = { room, clip, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.VOICE_NOTES)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.AUDIO)) {
+                                                usageBannerPulse++
                                                 connectVm.sendVoiceClip(room, clip, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.AUDIO) }
                                                     onDone()
@@ -1205,6 +1224,7 @@ private fun AdiAuthenticatedShell(
                                         onSendImage = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.IMAGES)) {
+                                                usageBannerPulse++
                                                 connectVm.sendImageMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.IMAGES) }
                                                     onDone()
@@ -1214,6 +1234,7 @@ private fun AdiAuthenticatedShell(
                                         onSendVideo = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.VIDEO)) {
+                                                usageBannerPulse++
                                                 connectVm.sendVideoMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.VIDEO) }
                                                     onDone()
@@ -1223,6 +1244,7 @@ private fun AdiAuthenticatedShell(
                                         onSendFile = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.MESSAGES)) {
+                                                usageBannerPulse++
                                                 connectVm.sendFileMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
                                                     onDone()
@@ -1442,7 +1464,7 @@ private fun AdiAuthenticatedShell(
                 if (currentModule == AdiModule.CONNECT && !isCurrentUserBanned) {
                     val remainingMsgs = todayUsage.remainingFor(UsageKind.MESSAGES, limitsConfig, isCurrentUserVip)
                     val capMsgs = limitsConfig.limitFor(UsageKind.MESSAGES, isCurrentUserVip)
-                    if (remainingMsgs <= 30 || todayUsage.messages > 0) {
+                    if (remainingMsgs < 10 || showUsageTemporarily) {
                         DailyUsagePill(
                             label = "الرسائل المتبقية اليوم",
                             remaining = remainingMsgs,

@@ -414,7 +414,7 @@ fun AdminVaultViewerTab(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = if (user.username.isNotBlank()) "@${user.username}" else user.uid.take(12),
+                                text = if (user.username.isNotBlank()) "\u200E@${user.username.trim().trim('@')}" else user.uid.take(12),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )

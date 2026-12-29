@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -87,20 +88,29 @@ class AdminModerationRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         )
         db.collection("users").document(targetUid).set(updates, SetOptions.merge()).await()
+        Log.d(TAG, "setUserFlag users/$targetUid.$field=$value SUCCESS")
         runCatching {
             db.collection("connect_profiles").document(targetUid).set(updates, SetOptions.merge()).await()
+            Log.d(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value SUCCESS")
+        }.onFailure { err ->
+            Log.w(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value FAILED: ${err.message}", err)
         }
         adminRepo.writeAuditLog(actionLabel, targetUid, "$field = $value")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "setUserFlag users/$targetUid.$field=$value FAILED: ${e.message}", e)
         Result.failure(e)
     }
 
     suspend fun setUserRole(targetUid: String, role: UserRole): Result<Unit> = try {
         if (role == UserRole.USER) {
-            runCatching { db.collection("admins").document(targetUid).delete().await() }
+            runCatching {
+                db.collection("admins").document(targetUid).delete().await()
+            }.onFailure { err ->
+                Log.w(TAG, "setUserRole delete admins/$targetUid failed: ${err.message}", err)
+            }
         } else {
             db.collection("admins").document(targetUid).set(
                 mapOf(
@@ -114,11 +124,13 @@ class AdminModerationRepository(
             mapOf("role" to role.rawValue, "updatedAt" to FieldValue.serverTimestamp()),
             SetOptions.merge()
         ).await()
+        Log.d(TAG, "setUserRole $targetUid -> ${role.rawValue} SUCCESS")
         adminRepo.writeAuditLog("assign_role", targetUid, "تعيين الدور إلى ${role.labelAr}")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "setUserRole $targetUid -> ${role.rawValue} FAILED: ${e.message}", e)
         Result.failure(e)
     }
 
@@ -126,7 +138,8 @@ class AdminModerationRepository(
         val snap = db.collection("users").document(targetUid)
             .collection("restrictions").document("features").get().await()
         if (snap.exists()) snap.toObject(UserRestrictions::class.java) ?: UserRestrictions() else UserRestrictions()
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        Log.w(TAG, "fetchUserRestrictions $targetUid failed: ${e.message}")
         UserRestrictions()
     }
 
@@ -137,29 +150,35 @@ class AdminModerationRepository(
         db.collection("users").document(targetUid)
             .collection("restrictions").document("features")
             .set(payload, SetOptions.merge()).await()
+        Log.d(TAG, "setUserRestrictions $targetUid SUCCESS")
         adminRepo.writeAuditLog("update_user_restrictions", targetUid, "تحديث تقييدات المستخدم")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "setUserRestrictions $targetUid FAILED: ${e.message}", e)
         Result.failure(e)
     }
 
     suspend fun deleteUserAccount(targetUid: String): Result<Unit> = try {
         db.collection("users").document(targetUid).delete().await()
         runCatching { db.collection("connect_profiles").document(targetUid).delete().await() }
+            .onFailure { Log.w(TAG, "delete connect_profiles/$targetUid failed: ${it.message}") }
         runCatching { db.collection("admins").document(targetUid).delete().await() }
+            .onFailure { Log.w(TAG, "delete admins/$targetUid failed: ${it.message}") }
         runCatching {
             db.collection("system_stats").document("config").update(
                 "totalUsers", FieldValue.increment(-1L),
                 "updatedAt", FieldValue.serverTimestamp()
             ).await()
         }
+        Log.d(TAG, "deleteUserAccount $targetUid SUCCESS")
         adminRepo.writeAuditLog("delete_user", targetUid, "حذف بيانات المستخدم")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "deleteUserAccount $targetUid FAILED: ${e.message}", e)
         Result.failure(e)
     }
 
@@ -199,11 +218,13 @@ class AdminModerationRepository(
         db.collection("reports").document(reportId).update(
             mapOf("status" to status, "updatedAt" to FieldValue.serverTimestamp())
         ).await()
+        Log.d(TAG, "resolveReport $reportId -> $status SUCCESS")
         adminRepo.writeAuditLog("resolve_report", reportId, "تحديث حالة البلاغ إلى $status")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "resolveReport $reportId FAILED: ${e.message}", e)
         Result.failure(e)
     }
 
@@ -328,11 +349,17 @@ class AdminModerationRepository(
     suspend fun deleteVaultItemAsAdmin(targetUid: String, itemId: String): Result<Unit> = try {
         db.collection("users").document(targetUid)
             .collection("vault_items").document(itemId).delete().await()
+        Log.d(TAG, "deleteVaultItemAsAdmin $targetUid/$itemId SUCCESS")
         adminRepo.writeAuditLog("delete_vault_item", targetUid, "حذف عنصر خزنة مخالف $itemId")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        Log.e(TAG, "deleteVaultItemAsAdmin $targetUid/$itemId FAILED: ${e.message}", e)
         Result.failure(e)
+    }
+
+    companion object {
+        private const val TAG = "AdminModerationRepo"
     }
 }

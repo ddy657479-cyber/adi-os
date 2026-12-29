@@ -82,7 +82,7 @@ object AdiOneSignalManager {
     fun refreshDiagnostics() {
         _pushDiagnostics.value = when {
             !isConfigured() -> "ONESIGNAL_APP_ID غير مضبوط"
-            !isRestApiConfigured() -> "يحتاج ONESIGNAL_REST_API_KEY في Secrets للإشعارات عند إغلاق التطبيق تماماً"
+            !isRestApiConfigured() -> "الاستقبال في الخلفية يعمل عبر الخدمة المحلية — وللوصول بعد إغلاق كامل اضبط المفتاح في Cloud Functions أو Secrets"
             else -> "جاهز لإرسال إشعارات الخلفية عبر OneSignal"
         }
     }

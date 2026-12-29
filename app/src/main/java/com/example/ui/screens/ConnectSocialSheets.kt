@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -283,10 +284,10 @@ fun ConnectProfileSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        AdiBadgePill("@${profile.username}", MaterialTheme.colorScheme.primary)
+                        AdiBadgePill("\u200E@${profile.username.trim().trim('@')}", MaterialTheme.colorScheme.primary)
                     }
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString("@${profile.username}"))
+                        clipboard.setText(AnnotatedString("@${profile.username.trim().trim('@')}"))
                         AdiTopBanner.show("تم نسخ اسم المستخدم")
                     }) {
                         Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
@@ -686,7 +687,7 @@ fun ConnectFriendsSheet(
                                             if (friend.username.isNotBlank()) {
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                     Text(
-                                                        "@${friend.username}",
+                                                        "\u200E@${friend.username.trim().trim('@')}",
                                                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
@@ -739,7 +740,13 @@ fun ConnectFriendsSheet(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(req.fromName, style = MaterialTheme.typography.titleSmall)
                                                 if (req.fromUsername.isNotBlank()) {
-                                                    Text("@${req.fromUsername}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                        Text(
+                                                            "\u200E@${req.fromUsername.trim().trim('@')}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
                                                 }
                                             }
                                             IconButton(onClick = { onAcceptRequest(req) }) {
@@ -862,6 +869,8 @@ fun ConnectFriendsSheet(
                         if (searchResult != null) {
                             val isSelf = searchResult.userId == currentUserId
                             val alreadyFriend = searchResult.userId in friendUids
+                            val outgoingReq = outgoingPending.firstOrNull { it.toUid == searchResult.userId }
+                            val incomingReq = incomingPending.firstOrNull { it.fromUid == searchResult.userId }
                             AdiGlassCard(
                                 accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                                 contentPadding = 12.dp,
@@ -875,7 +884,9 @@ fun ConnectFriendsSheet(
                                     ConnectAvatar(searchResult.displayName, searchResult.photoUrl, size = 46.dp)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(searchResult.displayName, style = MaterialTheme.typography.titleMedium)
-                                        Text(searchResult.handleDisplay, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Text(searchResult.handleDisplay, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                        }
                                         if (searchResult.bio.isNotBlank()) {
                                             Text(searchResult.bio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                                         }
@@ -883,7 +894,17 @@ fun ConnectFriendsSheet(
                                     when {
                                         isSelf -> AdiBadgePill("أنت", MaterialTheme.colorScheme.secondary)
                                         alreadyFriend -> AdiBadgePill("صديق", MaterialTheme.colorScheme.primary)
-                                        else -> Button(onClick = { onSendRequest(searchResult) }) {
+                                        incomingReq != null -> Button(
+                                            onClick = { onAcceptRequest(incomingReq) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("قبول")
+                                        }
+                                        outgoingReq != null -> AdiBadgePill("طلب مرسل", MaterialTheme.colorScheme.secondary)
+                                        else -> Button(
+                                            onClick = { onSendRequest(searchResult) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
                                             Text("إضافة")
                                         }
                                     }

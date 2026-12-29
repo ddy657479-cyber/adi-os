@@ -719,7 +719,7 @@ private fun ProfileAddFriendSheet(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     OutlinedTextField(
                         value = query,
-                        onValueChange = { query = it.trim().take(24) },
+                        onValueChange = { query = com.example.core.ConnectQrHelper.sanitizeUsernameInput(it) },
                         label = { Text("Username") },
                         prefix = { Text("@") },
                         singleLine = true,
@@ -918,7 +918,7 @@ private fun ProfileFriendsSheet(
                                     if (friend.username.isNotBlank()) {
                                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                             Text(
-                                                text = "@${friend.username}",
+                                                text = "\u200E@${friend.username.trim().trim('@')}",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                                 color = MaterialTheme.colorScheme.primary
                                             )

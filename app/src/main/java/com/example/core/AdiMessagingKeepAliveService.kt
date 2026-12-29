@@ -1,5 +1,6 @@
 package com.example.core
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -253,11 +256,13 @@ class AdiMessagingKeepAliveService : Service() {
                     calls.forEach { call ->
                         val status = CallStatus.fromRaw(call.status)
                         val ageMs = nowMs - (call.updatedAt?.toDate()?.time ?: call.createdAt?.toDate()?.time ?: nowMs)
-                        if (status == CallStatus.RINGING && call.callerUid != uid && ageMs < 60_000L) {
+                        if (status == CallStatus.RINGING && call.callerUid != uid && ageMs < 90_000L) {
                             currentlyRingingIds.add(call.id)
                             if (call.id !in activeRingingCalls) {
                                 activeRingingCalls[call.id] = call
                                 if (ConnectNotificationHelper.claimNotificationEvent("call:${call.id}")) {
+                                    wakeScreenBriefly()
+                                    Log.d(TAG, "Background incoming call received: callId=${call.id}, isVideo=${call.isVideoCall}")
                                     ConnectNotificationHelper.showIncomingCallNotification(
                                         context = applicationContext,
                                         callId = call.id,
@@ -312,6 +317,50 @@ class AdiMessagingKeepAliveService : Service() {
         listeningDbId = ""
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val localStore = ConnectLocalStore(applicationContext)
+        val savedUid = AdiOneSignalManager.getLastUserId(applicationContext)
+        val savedDb = listeningDbId.ifBlank { AdiOneSignalManager.getLastDatabaseId(applicationContext) }
+        if (localStore.getKeepAliveServiceEnabled() && savedUid.isNotBlank() && savedDb.isNotBlank()) {
+            runCatching {
+                val restartIntent = Intent(applicationContext, AdiMessagingKeepAliveService::class.java).apply {
+                    putExtra(EXTRA_DATABASE_ID, savedDb)
+                }
+                val pi = PendingIntent.getForegroundService(
+                    applicationContext,
+                    SERVICE_NOTIFICATION_ID + 1,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val am = getSystemService(AlarmManager::class.java)
+                am?.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 1_500L,
+                    pi
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to schedule keep-alive restart: ${err.message}")
+            }
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wakeScreenBriefly() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            if (!pm.isInteractive) {
+                val wl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                    "AdiOs:IncomingCallWake"
+                )
+                wl.acquire(5_000L)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "WakeLock skipped: ${err.message}")
+        }
+    }
+
     override fun onDestroy() {
         detachBackgroundListeners()
         _isRunning.value = false
@@ -346,7 +395,7 @@ class AdiMessagingKeepAliveService : Service() {
         return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("ADI OS")
-            .setContentText("متصل في الخلفية لاستقبال الرسائل والتنبيهات")
+            .setContentText("متصل في الخلفية لاستقبال الرسائل والمكالمات")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)
@@ -381,7 +430,8 @@ class AdiMessagingKeepAliveService : Service() {
 
 class AdiBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             ConnectNotificationHelper.ensureChannel(context)
             AdiOneSignalManager.init(context)
             val savedUid = AdiOneSignalManager.getLastUserId(context)

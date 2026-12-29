@@ -100,6 +100,15 @@ fun AdminPanelScreen(
 
     var auditLogs by remember { mutableStateOf<List<AuditLogEntry>>(emptyList()) }
 
+    val formatAdminError: (Throwable, String) -> String = { err, fallback ->
+        val raw = err.localizedMessage.orEmpty()
+        if (raw.contains("PERMISSION_DENIED", ignoreCase = true)) {
+            "تم رفض الصلاحية في Firestore. تأكد من نشر firestore.rules وصلاحية حساب الأدمن."
+        } else {
+            raw.ifBlank { fallback }
+        }
+    }
+
     val loadUsers: (Boolean) -> Unit = { reset ->
         scope.launch {
             usersLoading = true
@@ -110,7 +119,10 @@ fun AdminPanelScreen(
                     lastUserCursor = page.lastCursor
                     hasMoreUsers = page.hasMore
                 }
-                .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر جلب المستخدمين", isError = true) }
+                .onFailure {
+                    android.util.Log.e("AdminPanel", "loadUsers failed: ${it.message}", it)
+                    AdiTopBanner.show(formatAdminError(it, "تعذر جلب المستخدمين"), isError = true, force = true)
+                }
             usersLoading = false
         }
     }
@@ -120,7 +132,10 @@ fun AdminPanelScreen(
             reportsLoading = true
             moderationRepo.fetchReports()
                 .onSuccess { reports = it }
-                .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر جلب البلاغات", isError = true) }
+                .onFailure {
+                    android.util.Log.e("AdminPanel", "loadReports failed: ${it.message}", it)
+                    AdiTopBanner.show(formatAdminError(it, "تعذر جلب البلاغات"), isError = true, force = true)
+                }
             reportsLoading = false
         }
     }
@@ -130,7 +145,10 @@ fun AdminPanelScreen(
             chatsLoading = true
             moderationRepo.fetchAllRooms()
                 .onSuccess { roomsWithCounts = it }
-                .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر جلب المحادثات", isError = true) }
+                .onFailure {
+                    android.util.Log.e("AdminPanel", "loadChats failed: ${it.message}", it)
+                    AdiTopBanner.show(formatAdminError(it, "تعذر جلب المحادثات"), isError = true, force = true)
+                }
             moderationRepo.fetchRecentStatuses().onSuccess { statuses = it }
             chatsLoading = false
         }
@@ -138,7 +156,12 @@ fun AdminPanelScreen(
 
     val loadAudit: () -> Unit = {
         scope.launch {
-            moderationRepo.fetchAuditLogs().onSuccess { auditLogs = it }
+            moderationRepo.fetchAuditLogs()
+                .onSuccess { auditLogs = it }
+                .onFailure {
+                    android.util.Log.e("AdminPanel", "loadAudit failed: ${it.message}", it)
+                    AdiTopBanner.show(formatAdminError(it, "تعذر جلب سجل النشاطات"), isError = true, force = true)
+                }
         }
     }
 
@@ -197,38 +220,81 @@ fun AdminPanelScreen(
                 onRefresh = { loadUsers(true) },
                 onLoadMore = { loadUsers(false) },
                 onToggleVerify = { u ->
+                    val next = !u.isVerified
                     scope.launch {
-                        moderationRepo.setUserFlag(u.uid, "isVerified", !u.isVerified, "toggle_verified")
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل التحديث", isError = true) }
+                        moderationRepo.setUserFlag(u.uid, "isVerified", next, "toggle_verified")
+                            .onSuccess {
+                                users = users.map { if (it.uid == u.uid) it.copy(isVerified = next) else it }
+                                val msg = if (next) "تم توثيق الحساب بنجاح" else "تم إلغاء التوثيق"
+                                android.util.Log.d("AdminPanel", "$msg: ${u.uid}")
+                                AdiTopBanner.show(msg, isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "toggleVerify failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل تحديث التوثيق"), isError = true, force = true)
+                            }
                     }
                 },
                 onToggleVip = { u ->
+                    val next = !u.isVip
                     scope.launch {
-                        moderationRepo.setUserFlag(u.uid, "isVip", !u.isVip, "toggle_vip")
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل التحديث", isError = true) }
+                        moderationRepo.setUserFlag(u.uid, "isVip", next, "toggle_vip")
+                            .onSuccess {
+                                users = users.map { if (it.uid == u.uid) it.copy(isVip = next) else it }
+                                val msg = if (next) "تم تفعيل VIP بنجاح" else "تم إلغاء VIP"
+                                android.util.Log.d("AdminPanel", "$msg: ${u.uid}")
+                                AdiTopBanner.show(msg, isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "toggleVip failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل تحديث VIP"), isError = true, force = true)
+                            }
                     }
                 },
                 onToggleBan = { u ->
+                    val next = !u.isBanned
                     scope.launch {
-                        moderationRepo.setUserFlag(u.uid, "isBanned", !u.isBanned, "toggle_ban")
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل التحديث", isError = true) }
+                        moderationRepo.setUserFlag(u.uid, "isBanned", next, "toggle_ban")
+                            .onSuccess {
+                                users = users.map { if (it.uid == u.uid) it.copy(isBanned = next) else it }
+                                val msg = if (next) "تم حظر المستخدم" else "تم فك الحظر عن المستخدم"
+                                android.util.Log.d("AdminPanel", "$msg: ${u.uid}")
+                                AdiTopBanner.show(msg, isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "toggleBan failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل تحديث الحظر"), isError = true, force = true)
+                            }
                     }
                 },
                 onToggleMute = { u ->
+                    val next = !u.isMuted
                     scope.launch {
-                        moderationRepo.setUserFlag(u.uid, "isMuted", !u.isMuted, "toggle_mute")
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل التحديث", isError = true) }
+                        moderationRepo.setUserFlag(u.uid, "isMuted", next, "toggle_mute")
+                            .onSuccess {
+                                users = users.map { if (it.uid == u.uid) it.copy(isMuted = next) else it }
+                                val msg = if (next) "تم كتم المستخدم" else "تم فك كتم المستخدم"
+                                android.util.Log.d("AdminPanel", "$msg: ${u.uid}")
+                                AdiTopBanner.show(msg, isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "toggleMute failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل تحديث الكتم"), isError = true, force = true)
+                            }
                     }
                 },
                 onSetRole = { u, nextRole ->
                     scope.launch {
                         moderationRepo.setUserRole(u.uid, nextRole)
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل تعيين الدور", isError = true) }
+                            .onSuccess {
+                                users = users.map { if (it.uid == u.uid) it.copy(role = nextRole) else it }
+                                android.util.Log.d("AdminPanel", "setRole ${u.uid} -> ${nextRole.rawValue}")
+                                AdiTopBanner.show("تم تعيين الدور إلى ${nextRole.labelAr}", isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "setRole failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل تعيين الدور"), isError = true, force = true)
+                            }
                     }
                 },
                 onLoadUserRestrictions = { targetUid, callback ->
@@ -237,7 +303,14 @@ fun AdminPanelScreen(
                 onSaveUserRestrictions = { targetUid, r ->
                     scope.launch {
                         moderationRepo.setUserRestrictions(targetUid, r)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حفظ التقييدات", isError = true) }
+                            .onSuccess {
+                                android.util.Log.d("AdminPanel", "saveUserRestrictions SUCCESS: $targetUid")
+                                AdiTopBanner.show("تم حفظ تقييدات المستخدم", isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "saveUserRestrictions failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "فشل حفظ التقييدات"), isError = true, force = true)
+                            }
                     }
                 },
                 onExportJson = { u ->
@@ -251,14 +324,24 @@ fun AdminPanelScreen(
                                 }
                                 context.startActivity(Intent.createChooser(share, "تصدير بيانات المستخدم JSON"))
                             }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر تصدير البيانات", isError = true) }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "exportJson failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "تعذر تصدير البيانات"), isError = true, force = true)
+                            }
                     }
                 },
                 onDeleteUser = { u ->
                     scope.launch {
                         moderationRepo.deleteUserAccount(u.uid)
-                            .onSuccess { loadUsers(true) }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر حذف المستخدم", isError = true) }
+                            .onSuccess {
+                                users = users.filterNot { it.uid == u.uid }
+                                android.util.Log.d("AdminPanel", "deleteUser SUCCESS: ${u.uid}")
+                                AdiTopBanner.show("تم حذف بيانات المستخدم", isError = false, force = true)
+                            }
+                            .onFailure {
+                                android.util.Log.e("AdminPanel", "deleteUser failed: ${it.message}", it)
+                                AdiTopBanner.show(formatAdminError(it, "تعذر حذف المستخدم"), isError = true, force = true)
+                            }
                     }
                 }
             )
@@ -270,34 +353,53 @@ fun AdminPanelScreen(
                 onBanTarget = { r ->
                     scope.launch {
                         moderationRepo.setUserFlag(r.against, "isBanned", true, "ban_from_report")
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل الحظر", isError = true) }
+                            .onSuccess {
+                                users = users.map { if (it.uid == r.against) it.copy(isBanned = true) else it }
+                                AdiTopBanner.show("تم حظر المُبلّغ ضده", isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل الحظر"), isError = true, force = true) }
                     }
                 },
                 onUnbanReporter = { r ->
                     scope.launch {
                         moderationRepo.setUserFlag(r.from, "isBanned", false, "unban_from_report")
-                            .onSuccess { loadReports() }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل فك الحظر", isError = true) }
+                            .onSuccess {
+                                users = users.map { if (it.uid == r.from) it.copy(isBanned = false) else it }
+                                AdiTopBanner.show("تم فك الحظر عن المُبلّغ", isError = false, force = true)
+                                loadReports()
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل فك الحظر"), isError = true, force = true) }
                     }
                 },
                 onMuteTarget = { r ->
                     scope.launch {
                         moderationRepo.setUserFlag(r.against, "isMuted", true, "mute_from_report")
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل الكتم", isError = true) }
+                            .onSuccess {
+                                users = users.map { if (it.uid == r.against) it.copy(isMuted = true) else it }
+                                AdiTopBanner.show("تم كتم المُبلّغ ضده", isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل الكتم"), isError = true, force = true) }
                     }
                 },
                 onDeleteTarget = { r ->
                     scope.launch {
                         moderationRepo.deleteUserAccount(r.against)
-                            .onSuccess { loadReports() }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل الحذف", isError = true) }
+                            .onSuccess {
+                                users = users.filterNot { it.uid == r.against }
+                                AdiTopBanner.show("تم حذف الحساب", isError = false, force = true)
+                                loadReports()
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل الحذف"), isError = true, force = true) }
                     }
                 },
                 onResolve = { r ->
                     scope.launch {
                         moderationRepo.resolveReport(r.id, "resolved")
-                            .onSuccess { loadReports() }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل تحديث البلاغ", isError = true) }
+                            .onSuccess {
+                                reports = reports.map { if (it.id == r.id) it.copy(status = "resolved") else it }
+                                AdiTopBanner.show("تم إغلاق البلاغ", isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل تحديث البلاغ"), isError = true, force = true) }
                     }
                 }
             )
@@ -315,7 +417,7 @@ fun AdminPanelScreen(
                         chatsLoading = true
                         moderationRepo.fetchRoomMessagesReadOnly(room.id)
                             .onSuccess { selectedRoomMessages = it }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الرسائل", isError = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "تعذر قراءة الرسائل"), isError = true, force = true) }
                         chatsLoading = false
                     }
                 },
@@ -328,14 +430,16 @@ fun AdminPanelScreen(
                         moderationRepo.deleteMessageAsAdmin(roomId, msgId)
                             .onSuccess {
                                 selectedRoomMessages = selectedRoomMessages.filterNot { it.id == msgId }
+                                AdiTopBanner.show("تم حذف الرسالة", isError = false, force = true)
                             }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حذف الرسالة", isError = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حذف الرسالة"), isError = true, force = true) }
                     }
                 },
                 onPinMessage = { roomId, msg ->
                     scope.launch {
                         moderationRepo.pinMessageAsAdmin(roomId, msg.id, msg.text)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل تثبيت الرسالة", isError = true) }
+                            .onSuccess { AdiTopBanner.show("تم تثبيت الرسالة", isError = false, force = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل تثبيت الرسالة"), isError = true, force = true) }
                     }
                 },
                 onDeleteRoom = { roomId ->
@@ -343,16 +447,20 @@ fun AdminPanelScreen(
                         moderationRepo.deleteRoomAsAdmin(roomId)
                             .onSuccess {
                                 selectedRoom = null
-                                loadChatsAndStatuses()
+                                roomsWithCounts = roomsWithCounts.filterNot { it.first.id == roomId }
+                                AdiTopBanner.show("تم حذف المحادثة", isError = false, force = true)
                             }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حذف المحادثة", isError = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حذف المحادثة"), isError = true, force = true) }
                     }
                 },
                 onDeleteStatus = { statusId ->
                     scope.launch {
                         moderationRepo.deleteStatusAsAdmin(statusId)
-                            .onSuccess { statuses = statuses.filterNot { it.id == statusId } }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حذف الحالة", isError = true) }
+                            .onSuccess {
+                                statuses = statuses.filterNot { it.id == statusId }
+                                AdiTopBanner.show("تم حذف الحالة", isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حذف الحالة"), isError = true, force = true) }
                     }
                 }
             )
@@ -368,7 +476,7 @@ fun AdminPanelScreen(
                         vaultLoading = true
                         moderationRepo.fetchUserVaultItemsAsAdmin(user.uid)
                             .onSuccess { selectedVaultItems = it }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر قراءة الخزنة", isError = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "تعذر قراءة الخزنة"), isError = true, force = true) }
                         vaultLoading = false
                     }
                 },
@@ -379,8 +487,11 @@ fun AdminPanelScreen(
                 onDeleteItem = { targetUid, itemId ->
                     scope.launch {
                         moderationRepo.deleteVaultItemAsAdmin(targetUid, itemId)
-                            .onSuccess { selectedVaultItems = selectedVaultItems.filterNot { it.id == itemId } }
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حذف العنصر", isError = true) }
+                            .onSuccess {
+                                selectedVaultItems = selectedVaultItems.filterNot { it.id == itemId }
+                                AdiTopBanner.show("تم حذف العنصر", isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حذف العنصر"), isError = true, force = true) }
                     }
                 }
             )
@@ -390,7 +501,11 @@ fun AdminPanelScreen(
                 onToggleFeature = { feature: AppFeature, enabled: Boolean ->
                     scope.launch {
                         adminRepo.updateGlobalFeatures(featuresConfig.withFeature(feature, enabled))
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل تحديث الميزة", isError = true) }
+                            .onSuccess {
+                                val msg = if (enabled) "تم تفعيل ${feature.labelAr}" else "تم إيقاف ${feature.labelAr} مؤقتاً"
+                                AdiTopBanner.show(msg, isError = false, force = true)
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل تحديث الميزة"), isError = true, force = true) }
                     }
                 }
             )
@@ -401,22 +516,28 @@ fun AdminPanelScreen(
                 onSaveMaxUsers = { max ->
                     scope.launch {
                         adminRepo.updateMaxUsers(max)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حفظ الحد", isError = true) }
+                            .onSuccess { AdiTopBanner.show("تم حفظ الحد الأقصى ($max)", isError = false, force = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حفظ الحد"), isError = true, force = true) }
                     }
                 },
                 onSaveLimits = { updated ->
                     scope.launch {
                         adminRepo.updateLimitsConfig(updated)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل حفظ الحدود", isError = true) }
+                            .onSuccess { AdiTopBanner.show("تم حفظ الحدود اليومية بنجاح", isError = false, force = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل حفظ الحدود"), isError = true, force = true) }
                     }
                 }
             )
 
             AdminTab.NOTIFICATIONS -> AdminBroadcastTab(
-                onSendNotification = { target, title, body, link ->
+                onSendNotification = { target, title, body, link, onSent ->
                     scope.launch {
                         adminRepo.sendAdminNotification(target, title, body, link)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل إرسال الإشعار", isError = true) }
+                            .onSuccess { count ->
+                                AdiTopBanner.show("تم إرسال الإشعار إلى $count مستخدم", isError = false, force = true)
+                                onSent()
+                            }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل إرسال الإشعار"), isError = true, force = true) }
                     }
                 }
             )
@@ -428,7 +549,8 @@ fun AdminPanelScreen(
                 onSaveRemoteTheme = { nextTheme ->
                     scope.launch {
                         adminRepo.updateRemoteTheme(nextTheme)
-                            .onFailure { AdiTopBanner.show(it.localizedMessage ?: "فشل تحديث الثيم", isError = true) }
+                            .onSuccess { AdiTopBanner.show("تم تطبيق الثيم الافتراضي عن بُعد", isError = false, force = true) }
+                            .onFailure { AdiTopBanner.show(formatAdminError(it, "فشل تحديث الثيم"), isError = true, force = true) }
                     }
                 },
                 onOpenUpdatesPanel = onOpenUpdatesPanel

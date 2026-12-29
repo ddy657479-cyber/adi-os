@@ -234,7 +234,7 @@ private fun NumericField(label: String, value: String, onChange: (String) -> Uni
 
 @Composable
 fun AdminBroadcastTab(
-    onSendNotification: (targetUid: String?, title: String, body: String, link: String) -> Unit
+    onSendNotification: (targetUid: String?, title: String, body: String, link: String, onSuccess: () -> Unit) -> Unit
 ) {
     var targetUid by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -286,10 +286,11 @@ fun AdminBroadcastTab(
                     text = "إرسال الإشعار",
                     icon = Icons.Rounded.Campaign,
                     onClick = {
-                        onSendNotification(targetUid.trim().ifBlank { null }, title, body, link)
-                        title = ""
-                        body = ""
-                        link = ""
+                        onSendNotification(targetUid.trim().ifBlank { null }, title, body, link) {
+                            title = ""
+                            body = ""
+                            link = ""
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()

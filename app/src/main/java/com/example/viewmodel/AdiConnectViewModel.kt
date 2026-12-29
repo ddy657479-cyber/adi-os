@@ -1022,10 +1022,13 @@ class AdiConnectViewModel(
 
     fun sendFriendRequest(target: ConnectProfile) {
         viewModelScope.launch {
+            android.util.Log.d("AdiConnectVM", "sendFriendRequest -> to=${target.userId} (${target.username})")
             socialRepo.sendFriendRequest(currentUserId, _myProfile.value, target)
                 .onSuccess {
                     soundEngine.playSuccess()
-                    emitFeedback("تم إرسال طلب الصداقة إلى ${target.displayName}.")
+                    val msg = "تم إرسال طلب الصداقة إلى ${target.displayName.ifBlank { target.username }}."
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                    emitFeedback(msg)
                     val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
                     viewModelScope.launch {
                         AdiOneSignalManager.sendDirectPush(
@@ -1037,7 +1040,12 @@ class AdiConnectViewModel(
                         )
                     }
                 }
-                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر إرسال طلب الصداقة.") }
+                .onFailure {
+                    android.util.Log.e("AdiConnectVM", "sendFriendRequest failed: ${it.message}", it)
+                    val msg = it.localizedMessage ?: "تعذر إرسال طلب الصداقة."
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                    emitFeedback(msg)
+                }
         }
     }
 
@@ -1046,17 +1054,31 @@ class AdiConnectViewModel(
             socialRepo.acceptFriendRequest(currentUserId, req, _myProfile.value)
                 .onSuccess {
                     soundEngine.playSuccess()
-                    emitFeedback("أصبح ${req.fromName} ضمن أصدقائك!")
+                    val msg = "أصبح ${req.fromName} ضمن أصدقائك!"
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                    emitFeedback(msg)
                 }
-                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر قبول الطلب.") }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "تعذر قبول الطلب."
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                    emitFeedback(msg)
+                }
         }
     }
 
     fun declineOrCancelFriendRequest(req: ConnectFriendRequest) {
         viewModelScope.launch {
             socialRepo.declineOrCancelFriendRequest(currentUserId, req)
-                .onSuccess { emitFeedback("تم تحديث الطلب.") }
-                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر تنفيذ العملية.") }
+                .onSuccess {
+                    val msg = "تم تحديث الطلب."
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                    emitFeedback(msg)
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "تعذر تنفيذ العملية."
+                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                    emitFeedback(msg)
+                }
         }
     }
 

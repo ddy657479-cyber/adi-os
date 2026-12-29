@@ -140,13 +140,20 @@ class ConnectLocalStore(context: Context) {
         out
     }.getOrDefault(emptyMap())
 
+    fun hasSavedThemeAccent(): Boolean =
+        prefs.contains(KEY_THEME_MODE) || prefs.contains(KEY_THEME_ACCENT)
+
     fun getSavedThemeAccent(): com.example.data.ThemeAccent {
-        val raw = prefs.getString(KEY_THEME_ACCENT, null)
+        val raw = prefs.getString(KEY_THEME_MODE, null)
+            ?: prefs.getString(KEY_THEME_ACCENT, null)
         return com.example.data.ThemeAccent.fromRaw(raw)
     }
 
     fun setSavedThemeAccent(accent: com.example.data.ThemeAccent) {
-        prefs.edit().putString(KEY_THEME_ACCENT, accent.name).apply()
+        prefs.edit()
+            .putString(KEY_THEME_MODE, accent.name)
+            .putString(KEY_THEME_ACCENT, accent.name)
+            .commit()
     }
 
     fun getLastUsedEmail(): String = prefs.getString(KEY_LAST_EMAIL, "").orEmpty()
@@ -226,6 +233,7 @@ class ConnectLocalStore(context: Context) {
         const val KEY_DEVICE_ID = "device_session_id"
         const val KEY_CONTACT_ALIASES = "local_contact_aliases_json"
         const val KEY_VIDEO_POSITIONS = "video_playback_positions_json"
+        const val KEY_THEME_MODE = "theme_mode"
         const val KEY_THEME_ACCENT = "selected_theme_accent"
         const val KEY_LAST_EMAIL = "last_used_email"
         const val KEY_IN_APP_NOTIFICATIONS = "in_app_notifications"

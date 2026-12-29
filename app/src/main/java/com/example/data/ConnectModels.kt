@@ -179,7 +179,10 @@ data class ConnectProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val handleDisplay: String
-        get() = if (username.isNotBlank()) "@$username" else codename
+        get() {
+            val clean = username.trim().trim('@')
+            return if (clean.isNotBlank()) "\u200E@$clean" else codename
+        }
 }
 
 @Keep

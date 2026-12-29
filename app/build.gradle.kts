@@ -40,6 +40,7 @@ android {
         ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() }
         ?: envValues[key]
         ?: "")
+        .trim()
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
       return "\"$raw\""

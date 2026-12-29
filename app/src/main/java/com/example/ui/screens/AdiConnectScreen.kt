@@ -735,7 +735,7 @@ fun AdiConnectScreen(
                                             if (req.fromUsername.isNotBlank()) {
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                     Text(
-                                                        text = "@${req.fromUsername}",
+                                                        text = "\u200E@${req.fromUsername.trim().trim('@')}",
                                                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                                         color = primary
                                                     )
@@ -1071,21 +1071,11 @@ fun AdiConnectScreen(
                 .padding(18.dp)
                 .testTag("connect_fab_quick_actions")
         ) {
-            BadgedBox(
-                badge = {
-                    if (pendingIncomingCount > 0) {
-                        Badge(containerColor = MaterialTheme.colorScheme.error) {
-                            Text("$pendingIncomingCount", color = Color.White)
-                        }
-                    }
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "إضافات سريعة",
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "إضافات سريعة",
+                modifier = Modifier.size(26.dp)
+            )
         }
     }
 

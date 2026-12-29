@@ -513,12 +513,13 @@ class ConnectSocialRepository(
                         reqRef.update(
                             mapOf(
                                 "status" to FriendRequestStatus.PENDING.name,
-                                "fromName" to myProfile.displayName.take(60),
-                                "fromUsername" to myProfile.username.take(24),
+                                "fromName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
+                                "fromUsername" to myProfile.username.trim().trim('@').take(24),
                                 "fromPhotoUrl" to myProfile.photoUrl.take(45_000),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
+                        android.util.Log.d("ConnectSocialRepo", "Friend request re-sent successfully: $reqId")
                         return Result.success(Unit)
                     }
                 }
@@ -529,22 +530,29 @@ class ConnectSocialRepository(
                     "fromUid" to uid,
                     "toUid" to target.userId,
                     "fromName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
-                    "fromUsername" to myProfile.username.take(24),
+                    "fromUsername" to myProfile.username.trim().trim('@').take(24),
                     "fromPhotoUrl" to myProfile.photoUrl.take(45_000),
                     "toName" to target.displayName.take(60).ifBlank { "مستخدم ADI" },
-                    "toUsername" to target.username.take(24),
+                    "toUsername" to target.username.trim().trim('@').take(24),
                     "toPhotoUrl" to target.photoUrl.take(45_000),
                     "status" to FriendRequestStatus.PENDING.name,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            android.util.Log.d("ConnectSocialRepo", "Friend request created successfully: $reqId")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            android.util.Log.e("ConnectSocialRepo", "sendFriendRequest failed ($path): ${e.message}", e)
             handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+            val msg = if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                "تم رفض إرسال طلب الصداقة بسبب صلاحيات Firestore."
+            } else {
+                e.localizedMessage ?: "تعذر إرسال طلب الصداقة."
+            }
+            Result.failure(IllegalStateException(msg, e))
         }
     }
 

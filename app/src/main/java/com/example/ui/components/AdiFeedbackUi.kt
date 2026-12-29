@@ -108,15 +108,20 @@ object AdiTopBanner {
             msg.contains("تم إرسال البلاغ")
     }
 
-    fun shouldDisplay(msg: String, isError: Boolean? = null): Boolean {
+    fun shouldDisplay(msg: String, isError: Boolean? = null, force: Boolean = false): Boolean {
         val clean = msg.trim()
         if (clean.isEmpty()) return false
-        return isError == true || isImportantFeedback(clean)
+        return force || isError == true || isImportantFeedback(clean)
     }
 
-    fun show(message: String, isError: Boolean? = null, durationMs: Long = 2000L) {
+    fun show(
+        message: String,
+        isError: Boolean? = null,
+        durationMs: Long = 2200L,
+        force: Boolean = false
+    ) {
         val clean = message.trim()
-        if (!shouldDisplay(clean, isError)) return
+        if (!shouldDisplay(clean, isError, force)) return
         _current.value = AdiBannerMessage(
             id = idGen.incrementAndGet(),
             text = clean,

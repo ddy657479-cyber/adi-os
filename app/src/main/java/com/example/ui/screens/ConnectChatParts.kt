@@ -694,7 +694,7 @@ internal fun ConnectMessageBubble(
                                 } else if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
                                     onOpenMedia()
                                 } else {
-                                    onLongClick()
+                                    // Single tap intentionally does nothing; long press opens the action menu.
                                 }
                             },
                             onLongClick = {
