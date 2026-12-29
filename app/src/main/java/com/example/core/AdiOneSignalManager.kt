@@ -357,6 +357,32 @@ object AdiOneSignalManager {
         body = body
     )
 
+    fun enqueueCallPush(
+        recipientUids: List<String>,
+        callId: String,
+        roomId: String,
+        callerUid: String,
+        callerName: String,
+        roomTitle: String,
+        isVideo: Boolean,
+        isGroup: Boolean,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        scope.launch {
+            val ok = sendCallPush(
+                recipientUids = recipientUids,
+                callId = callId,
+                roomId = roomId,
+                callerUid = callerUid,
+                callerName = callerName,
+                roomTitle = roomTitle,
+                isVideo = isVideo,
+                isGroup = isGroup
+            )
+            onResult(ok)
+        }
+    }
+
     suspend fun sendCallPush(
         recipientUids: List<String>,
         callId: String,
@@ -373,10 +399,11 @@ object AdiOneSignalManager {
             isVideo -> "مكالمة فيديو واردة"
             else -> "مكالمة صوتية واردة"
         }
-        return sendDirectPush(
+        Log.d(TAG, "Sending CALL push: callId=$callId, roomId=$roomId, targets=$recipientUids, isVideo=$isVideo, isGroup=$isGroup")
+        val ok = sendDirectPush(
             recipientUids = recipientUids,
             roomId = roomId,
-            type = "CALL",
+            type = "call",
             title = if (isGroup && roomTitle.isNotBlank()) roomTitle else callerName.ifBlank { "مكالمة واردة" },
             body = label,
             channelId = ConnectNotificationHelper.CALL_CHANNEL_ID,
@@ -388,8 +415,33 @@ object AdiOneSignalManager {
                 "roomTitle" to roomTitle.take(80),
                 "isVideo" to isVideo,
                 "isGroup" to isGroup
-            )
+            ),
+            isCallAlert = true
         )
+        if (!ok) {
+            Log.e(TAG, "CALL push FAILED for callId=$callId, roomId=$roomId, targets=$recipientUids, diag=${_pushDiagnostics.value}")
+        }
+        return ok
+    }
+
+    fun enqueueCallCancelPush(
+        recipientUids: List<String>,
+        callId: String,
+        roomId: String,
+        callerName: String,
+        isVideo: Boolean,
+        missed: Boolean
+    ) {
+        scope.launch {
+            sendCallCancelPush(
+                recipientUids = recipientUids,
+                callId = callId,
+                roomId = roomId,
+                callerName = callerName,
+                isVideo = isVideo,
+                missed = missed
+            )
+        }
     }
 
     suspend fun sendCallCancelPush(
@@ -412,7 +464,8 @@ object AdiOneSignalManager {
             "callerName" to callerName.take(60),
             "isVideo" to isVideo,
             "missed" to missed
-        )
+        ),
+        isCallAlert = true
     )
 
     suspend fun sendMissedCallPush(
@@ -447,13 +500,18 @@ object AdiOneSignalManager {
         body: String,
         channelId: String = ConnectNotificationHelper.CHANNEL_ID,
         ttlSeconds: Int = 86400,
-        extraData: Map<String, Any> = emptyMap()
+        extraData: Map<String, Any> = emptyMap(),
+        isCallAlert: Boolean = false,
+        includeChannelId: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         val targets = recipientUids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (targets.isEmpty()) return@withContext false
+        if (targets.isEmpty()) {
+            Log.w(TAG, "OneSignal push skipped: empty targets [type=$type, roomId=$roomId]")
+            return@withContext false
+        }
         if (!isRestApiConfigured()) {
             _pushDiagnostics.value = "يحتاج ONESIGNAL_REST_API_KEY في Secrets للإشعارات عند إغلاق التطبيق تماماً"
-            Log.w(TAG, "ONESIGNAL_REST_API_KEY not configured; skipping OneSignal REST push.")
+            Log.w(TAG, "ONESIGNAL_REST_API_KEY not configured; skipping OneSignal REST push [type=$type].")
             return@withContext false
         }
 
@@ -482,7 +540,12 @@ object AdiOneSignalManager {
                 }
                 extraData.forEach { (k, v) -> put(k, v) }
             })
-            put("existing_android_channel_id", channelId)
+            if (includeChannelId && channelId.isNotBlank()) {
+                put("existing_android_channel_id", channelId)
+            }
+            if (isCallAlert) {
+                put("android_sound", "default")
+            }
             put("android_visibility", 1)
             put("priority", 10)
             put("ttl", ttlSeconds)
@@ -495,14 +558,23 @@ object AdiOneSignalManager {
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        runCatching {
+        var shouldRetryWithoutChannel = false
+        val result = runCatching {
             httpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val reason = "HTTP ${response.code}: ${rawBody.take(180)}"
-                    _pushDiagnostics.value = "فشل إرسال OneSignal ($type): HTTP ${response.code}"
-                    Log.e(TAG, "OneSignal push FAILED [type=$type, roomId=$roomId, targets=$targets] -> $reason")
-                    false
+                    val reason = "HTTP ${response.code}: ${rawBody.take(240)}"
+                    if (includeChannelId && response.code == 400 &&
+                        rawBody.contains("channel", ignoreCase = true)
+                    ) {
+                        shouldRetryWithoutChannel = true
+                        Log.w(TAG, "OneSignal rejected channelId=$channelId for type=$type; retrying without existing_android_channel_id -> $reason")
+                        false
+                    } else {
+                        _pushDiagnostics.value = "فشل إرسال OneSignal ($type): HTTP ${response.code}"
+                        Log.e(TAG, "OneSignal push FAILED [type=$type, roomId=$roomId, targets=$targets] -> $reason")
+                        false
+                    }
                 } else {
                     val json = runCatching { JSONObject(rawBody) }.getOrNull()
                     val notifId = json?.optString("id").orEmpty()
@@ -552,5 +624,21 @@ object AdiOneSignalManager {
             _pushDiagnostics.value = "خطأ اتصال بـ OneSignal: ${err.localizedMessage ?: "غير معروف"}"
             Log.e(TAG, "OneSignal push EXCEPTION [type=$type, roomId=$roomId, targets=$targets]: ${err.message}", err)
         }.getOrDefault(false)
+
+        if (!result && shouldRetryWithoutChannel) {
+            return@withContext sendDirectPush(
+                recipientUids = targets,
+                roomId = roomId,
+                type = type,
+                title = title,
+                body = body,
+                channelId = "",
+                ttlSeconds = ttlSeconds,
+                extraData = extraData,
+                isCallAlert = isCallAlert,
+                includeChannelId = false
+            )
+        }
+        result
     }
 }

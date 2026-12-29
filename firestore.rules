@@ -16,6 +16,26 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isBootstrapAdminEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email == 'ddy657479@gmail.com';
+    }
+
+    function isAppAdmin() {
+      return isBootstrapAdminEmail() ||
+             (isSignedIn() &&
+               exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'ADMIN']);
+    }
+
+    function isAppModerator() {
+      return isAppAdmin() ||
+             (isSignedIn() &&
+               exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+               get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['moderator', 'MODERATOR']);
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -335,8 +355,8 @@ service cloud.firestore {
     // STRICT PER-USER ISOLATION ROOT (EXISTING ADI OS MODULES)
     // =========================================================================
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAppAdmin()) && isValidId(userId);
+      allow list: if isAppAdmin();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -345,19 +365,22 @@ service cloud.firestore {
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidUserProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       isValidUserProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'updatedAt']);
+      allow update: if isValidId(userId) && (
+                       (isOwner(userId) &&
+                         isValidUserProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'updatedAt'])) ||
+                       (isAppAdmin() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'isVip', 'isBanned', 'isMuted', 'role', 'updatedAt']))
+                     );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) || isAppAdmin()) && isValidId(userId);
 
       // 1. PERSONAL SPACE
       match /personal_tasks/{taskId} {
-        allow get: if isOwner(userId) && isValidId(taskId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAppAdmin()) && isValidId(taskId);
+        allow list: if isOwner(userId) || isAppAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(taskId) &&
@@ -378,8 +401,8 @@ service cloud.firestore {
 
       // 2. DIGITAL VAULT
       match /vault_items/{itemId} {
-        allow get: if isOwner(userId) && isValidId(itemId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAppAdmin()) && isValidId(itemId);
+        allow list: if isOwner(userId) || isAppAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(itemId) &&
@@ -395,7 +418,7 @@ service cloud.firestore {
                          hasValidUpdateTimestamp(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'tag', 'pinned', 'updatedAt']);
 
-        allow delete: if isOwner(userId) && isValidId(itemId);
+        allow delete: if (isOwner(userId) || isAppAdmin()) && isValidId(itemId);
       }
 
       // 3. CREATIVE LAB
@@ -463,7 +486,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(notifId);
         allow list: if isOwner(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if (isOwner(userId) || isAppAdmin()) &&
                          isValidId(notifId) &&
                          incoming().keys().hasAll(['userId', 'title', 'message', 'category', 'read', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'message', 'category', 'read', 'createdAt', 'updatedAt']) &&
@@ -645,6 +668,21 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(subId);
       }
+
+      // 9. DAILY USAGE QUOTAS
+      match /usage/{dayKey} {
+        allow get, list: if isOwner(userId) || isAppAdmin();
+        allow create, update: if isOwner(userId) &&
+                                 dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+                                 incoming().keys().hasOnly(['messages', 'images', 'audio', 'video', 'groupMessages', 'updatedAt']);
+        allow delete: if isAppAdmin();
+      }
+
+      // 10. PER-USER FEATURE RESTRICTIONS
+      match /restrictions/{docId} {
+        allow get, list: if isOwner(userId) || isAppModerator();
+        allow create, update, delete: if isAppModerator();
+      }
     }
 
     // =========================================================================
@@ -654,7 +692,7 @@ service cloud.firestore {
     // Non-PII public chat identity (no email/phone). Lookup strictly by exact UID (no list scraping).
     match /connect_profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if false;
+      allow list: if isAppAdmin();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -663,14 +701,17 @@ service cloud.firestore {
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
-                       isValidConnectProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       hasValidUpdateTimestamp(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'messagesCount', 'groupsCount', 'badges', 'updatedAt']);
+      allow update: if isValidId(userId) && (
+                       (isOwner(userId) &&
+                         isValidConnectProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'photoUrl', 'inviteCode', 'username', 'bio', 'statusText', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'online', 'lastSeenAt', 'showOnlineStatus', 'showLastSeen', 'messagePrivacy', 'photoPrivacy', 'bioPrivacy', 'notifyMessages', 'notifyFriendRequests', 'notifyGroups', 'hideFriends', 'friendsCount', 'messagesCount', 'groupsCount', 'badges', 'updatedAt'])) ||
+                       (isAppAdmin() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'isVip', 'isBanned', 'isMuted', 'updatedAt']))
+                     );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) || isAppAdmin()) && isValidId(userId);
     }
 
     // Unique @username reservation documents (prevents duplicates atomically; zero list scraping)
@@ -778,9 +819,9 @@ service cloud.firestore {
     // Private 1:1 chats, private groups, and discoverable public rooms
     match /connect_rooms/{roomId} {
       allow get: if isSignedIn() && isValidRoomId(roomId) &&
-                    (request.auth.uid in existing().memberUids || existing().roomType == 'PUBLIC');
+                    (request.auth.uid in existing().memberUids || existing().roomType == 'PUBLIC' || isAppAdmin());
       allow list: if isSignedIn() &&
-                     (request.auth.uid in resource.data.memberUids || resource.data.roomType == 'PUBLIC');
+                     (request.auth.uid in resource.data.memberUids || resource.data.roomType == 'PUBLIC' || isAppAdmin());
 
       allow create: if isSignedIn() &&
                        isValidRoomId(roomId) &&
@@ -824,9 +865,10 @@ service cloud.firestore {
                          // Action 2: Member refreshes memberProfiles cache or read receipts
                          (request.auth.uid in existing().memberUids &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['memberProfiles', 'lastReadAt', 'updatedAt'])) ||
-                         // Action 2b: Pin / unpin messages list (DM participants or group/public admins)
-                         ((existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids ||
-                             existing().roomType in ['GROUP', 'PUBLIC'] && request.auth.uid in existing().adminUids) &&
+                         // Action 2b: Pin / unpin messages list (DM participants, group/public admins, or app admin)
+                         ((isAppAdmin() ||
+                             (existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids) ||
+                             (existing().roomType in ['GROUP', 'PUBLIC'] && request.auth.uid in existing().adminUids)) &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'pinnedMessages', 'updatedAt'])) ||
                          // Action 3: Group/Public Admin manages title, photo, inviteCode, members, admins
                          (existing().roomType in ['GROUP', 'PUBLIC'] &&
@@ -867,6 +909,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidRoomId(roomId) &&
                        (
+                         isAppAdmin() ||
                          (existing().roomType == 'DIRECT' && request.auth.uid in existing().memberUids) ||
                          (existing().roomType in ['GROUP', 'PUBLIC'] && (request.auth.uid == existing().ownerId || request.auth.uid in existing().adminUids))
                        );
@@ -874,8 +917,8 @@ service cloud.firestore {
       // Real-time messages (denormalized memberUids for fast zero-get() list queries)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId) &&
-                      request.auth.uid in existing().memberUids;
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+                      (request.auth.uid in existing().memberUids || isAppAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAppAdmin());
 
         allow create: if isSignedIn() &&
                          isValidRoomId(roomId) &&
@@ -936,6 +979,7 @@ service cloud.firestore {
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
                          (
+                           isAppAdmin() ||
                            existing().senderId == request.auth.uid ||
                            (exists(/databases/$(database)/documents/connect_rooms/$(roomId)) &&
                              get(/databases/$(database)/documents/connect_rooms/$(roomId)).data.roomType in ['GROUP', 'PUBLIC'] &&
@@ -1124,7 +1168,7 @@ service cloud.firestore {
                        incoming().viewers is map && incoming().viewers.size() <= 200 &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'viewers', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(statusId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(statusId) && (existing().userId == request.auth.uid || isAppAdmin());
     }
 
     // Real-time WebRTC voice call signaling (1:1 and small group calls)
@@ -1220,13 +1264,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Hidden Admin Role & Remote Update Configuration ---
-    function isAppAdmin() {
-      return isSignedIn() &&
-             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'ADMIN';
-    }
-
+    // --- Admin Registry, Remote Config, Reports, System Stats & Audit Logs ---
     function isValidAppUpdateConfig(data) {
       return data.keys().hasAll(['versionCode', 'versionName', 'message', 'downloadUrl', 'forceUpdate', 'maintenance', 'updatedBy', 'updatedAt']) &&
              data.keys().hasOnly(['versionCode', 'versionName', 'message', 'downloadUrl', 'forceUpdate', 'maintenance', 'updatedBy', 'updatedAt']) &&
@@ -1241,18 +1279,82 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // Admin registry: managed strictly from Firebase Console (no client writes)
+    // Admin registry: normal users CANNOT write or escalate roles
     match /admins/{adminUid} {
-      allow get: if isOwner(adminUid);
-      allow list, create, update, delete: if false;
+      allow get: if isOwner(adminUid) || isAppAdmin();
+      allow list: if isAppAdmin();
+      allow create, update: if isAppAdmin() ||
+                               (isOwner(adminUid) &&
+                                 isBootstrapAdminEmail() &&
+                                 incoming().role == 'admin');
+      allow delete: if isAppAdmin();
     }
 
-    // Remote app update & maintenance config: readable by app users, writable strictly by verified admins
+    // Remote app update & maintenance config
     match /app_config/update {
       allow get: if isSignedIn();
       allow list: if false;
       allow create, update: if isAppAdmin() && isValidAppUpdateConfig(incoming());
       allow delete: if false;
+    }
+
+    // Remote daily usage limits
+    match /app_config/limits {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAppAdmin();
+      allow delete: if false;
+    }
+
+    // Remote default themes
+    match /app_config/themes {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAppAdmin();
+      allow delete: if false;
+    }
+
+    // Remote feature locks (Admin or Moderator)
+    match /app_config/features {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAppModerator();
+      allow delete: if false;
+    }
+
+    // System user limit stats (maxUsers = 100 default)
+    match /system_stats/config {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isAppAdmin() ||
+                       (isSignedIn() && incoming().totalUsers == 1 && incoming().maxUsers == 100);
+      allow update: if isAppAdmin() ||
+                       (isSignedIn() &&
+                         incoming().maxUsers == existing().maxUsers &&
+                         incoming().totalUsers == existing().totalUsers + 1 &&
+                         incoming().totalUsers <= existing().maxUsers);
+      allow delete: if false;
+    }
+
+    // Abuse reports (even banned users may create a report; only admins manage all reports)
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && (isAppAdmin() || existing().from == request.auth.uid);
+      allow list: if isAppAdmin() || (isSignedIn() && resource.data.from == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().from == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().reason is string && incoming().reason.size() <= 80 &&
+                       incoming().details is string && incoming().details.size() <= 600 &&
+                       (!('imageUrl' in incoming()) || (incoming().imageUrl is string && incoming().imageUrl.size() <= 1000));
+      allow update, delete: if isAppAdmin();
+    }
+
+    // Append-only Audit Logs for Admin/Moderator actions & views
+    match /audit_logs/{logId} {
+      allow get, list: if isAppAdmin();
+      allow create: if isAppModerator() && incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
     }
   }
 }

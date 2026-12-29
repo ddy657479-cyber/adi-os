@@ -102,7 +102,7 @@ fun SystemSettingsScreen(
     currentDeviceId: String,
     blockedUsers: List<BlockedUser> = emptyList(),
     inAppNotificationsEnabled: Boolean = true,
-    keepAliveEnabled: Boolean = false,
+    keepAliveEnabled: Boolean = true,
     appLockEnabled: Boolean = false,
     initialSection: String? = null,
     onConsumeInitialSection: () -> Unit = {},
@@ -453,11 +453,11 @@ fun SystemSettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     SettingSwitchRow(
                         icon = Icons.Default.NotificationsActive,
-                        title = "خدمة الاستقبال المستمر في الخلفية",
+                        title = "تشغيل الإشعارات خارج التطبيق",
                         subtitle = if (bgServiceActive) {
-                            "نشطة حالياً — إشعارات OneSignal والمكالمات تعمل حتى بدونها"
+                            "مفعّلة — ضرورية لوصول الرسائل والمكالمات والتطبيق مغلق"
                         } else {
-                            "مطفأة افتراضياً — إشعارات OneSignal والمكالمات تعمل بدونها"
+                            "ضرورية لوصول الرسائل والمكالمات عند إغلاق التطبيق"
                         },
                         checked = keepAliveEnabled,
                         onCheckedChange = onToggleKeepAlive,

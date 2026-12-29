@@ -2106,7 +2106,21 @@ class AdiConnectViewModel(
             emitFeedback("لديك مكالمة نشطة بالفعل.")
             return
         }
-        val recipients = room.memberUids.filter { it != currentUserId }
+        val stateRoom = (roomsState.value as? UiState.Success)?.data?.firstOrNull { it.id == room.id }
+        val resolvedMembers = room.memberUids
+            .ifEmpty { stateRoom?.memberUids.orEmpty() }
+            .filter { it.isNotBlank() && it != currentUserId }
+            .distinct()
+        val recipients = if (resolvedMembers.isNotEmpty()) {
+            resolvedMembers
+        } else if (room.id.contains("__")) {
+            room.id.split("__")
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != currentUserId }
+                .distinct()
+        } else {
+            emptyList()
+        }
         viewModelScope.launch {
             soundEngine.playPulse()
             callRepo.createCall(currentUserId, room, _myProfile.value, isVideo = isVideo)
@@ -2116,23 +2130,28 @@ class AdiConnectViewModel(
                     callManager.attachToCall(call, enableCamera = isVideo) {
                         outgoingRingTimeoutJob?.cancel()
                         outgoingRingTimeoutJob = null
-                        emitFeedback("انتهت المكالمة.")
                     }
 
-                    // Wake callee devices via OneSignal push on channel "calls"
+                    // Wake callee devices via OneSignal push on channel "calls" (app-level scope so navigation never cancels)
                     if (recipients.isNotEmpty()) {
-                        launch {
-                            AdiOneSignalManager.sendCallPush(
-                                recipientUids = recipients,
-                                callId = call.id,
-                                roomId = room.id,
-                                callerUid = currentUserId,
-                                callerName = _myProfile.value.displayName.ifBlank { "مستخدم ADI" },
-                                roomTitle = call.roomTitle,
-                                isVideo = isVideo,
-                                isGroup = call.isGroupCall
-                            )
-                        }
+                        AdiOneSignalManager.enqueueCallPush(
+                            recipientUids = recipients,
+                            callId = call.id,
+                            roomId = room.id,
+                            callerUid = currentUserId,
+                            callerName = _myProfile.value.displayName.ifBlank { "مستخدم ADI" },
+                            roomTitle = call.roomTitle,
+                            isVideo = isVideo,
+                            isGroup = call.isGroupCall,
+                            onResult = { ok ->
+                                if (!ok) {
+                                    Log.e(TAG, "Failed to deliver call push for callId=${call.id}, targets=$recipients")
+                                    emitFeedback("تعذر إرسال إشعار المكالمة للطرف الآخر — تحقق من اتصاله.")
+                                }
+                            }
+                        )
+                    } else {
+                        Log.w(TAG, "Skipping call push: no recipients resolved for room=${room.id}")
                     }
 
                     // Auto-timeout after 35s if nobody answers -> missed call notification + chat log
@@ -2399,7 +2418,9 @@ class AdiConnectViewModel(
     }
 
     private fun emitFeedback(text: String) {
-        _feedback.tryEmit(text)
+        if (com.example.ui.components.AdiTopBanner.shouldDisplay(text)) {
+            _feedback.tryEmit(text)
+        }
     }
 
     override fun onCleared() {

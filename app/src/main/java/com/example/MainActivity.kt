@@ -123,6 +123,25 @@ import com.example.ui.screens.UserProfilePage
 import com.example.ui.theme.AdiOsTheme
 import com.example.viewmodel.AdiConnectViewModel
 import com.example.viewmodel.AdiOsViewModel
+import com.example.core.GuestPreviewStore
+import com.example.data.AdminModerationRepository
+import com.example.data.AdminRepository
+import com.example.data.AppFeature
+import com.example.data.AppFeaturesConfig
+import com.example.data.AppLimitsConfig
+import com.example.data.DailyUsage
+import com.example.data.RemoteThemeConfig
+import com.example.data.SystemStatsConfig
+import com.example.data.UsageKind
+import com.example.data.UserRestrictions
+import com.example.data.UserRole
+import com.example.data.isFeatureEnabledForUser
+import com.example.ui.components.AdiTopBanner
+import com.example.ui.components.DailyUsagePill
+import com.example.ui.components.FeatureDisabledScreen
+import com.example.ui.screens.GuestPreviewShell
+import com.example.ui.screens.admin.AdminPanelScreen
+import com.example.ui.screens.admin.ReportSubmissionDialog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -208,6 +227,8 @@ private fun AdiOsRoot(
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     val rootContext = LocalContext.current
     val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
+    val guestStore = remember(rootContext) { GuestPreviewStore(rootContext.applicationContext) }
+    var guestMode by remember { mutableStateOf(guestStore.isGuestMode()) }
     var savedThemeAccent by remember { mutableStateOf(rootStore.getSavedThemeAccent()) }
     val updateScope = rememberCoroutineScope()
     val updateManager = remember(rootContext) { UpdateManager(rootContext) }
@@ -255,9 +276,32 @@ private fun AdiOsRoot(
             }
         } else {
             val user = currentUser
-            if (user == null) {
+            if (user == null && guestMode) {
+                GuestPreviewShell(
+                    guestStore = guestStore,
+                    activeAccent = guestStore.getGuestAccent(),
+                    onAccentChanged = { next ->
+                        savedThemeAccent = next
+                        guestStore.setGuestAccent(next)
+                    },
+                    onExitGuestMode = {
+                        guestStore.setGuestMode(false)
+                        guestMode = false
+                    }
+                )
+            } else if (user == null) {
                 AdiOsTheme(accent = savedThemeAccent) {
-                    AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+                    AuthScreen(
+                        onAuthSuccess = {
+                            guestStore.setGuestMode(false)
+                            guestMode = false
+                            currentUser = Firebase.auth.currentUser
+                        },
+                        onEnterGuestMode = {
+                            guestStore.setGuestMode(true)
+                            guestMode = true
+                        }
+                    )
                 }
             } else {
                 key(user.uid) {
@@ -467,6 +511,50 @@ private fun AdiAuthenticatedShell(
         }
     }
 
+    val adminDb = remember(vm.databaseId) { AdiFirebaseProvider.getFirestore(vm.databaseId) }
+    val adminRepo = remember(adminDb) { AdminRepository(adminDb) }
+    val moderationRepo = remember(adminDb, adminRepo) { AdminModerationRepository(adminDb, adminRepo) }
+    var userRole by remember { mutableStateOf(UserRole.resolve(email, null)) }
+    val featuresConfig by adminRepo.observeFeaturesConfig().collectAsStateWithLifecycle(initialValue = AppFeaturesConfig())
+    val userRestrictions by adminRepo.observeUserRestrictions(userId).collectAsStateWithLifecycle(initialValue = UserRestrictions())
+    val limitsConfig by adminRepo.observeLimitsConfig().collectAsStateWithLifecycle(initialValue = AppLimitsConfig())
+    val statsConfig by adminRepo.observeSystemStats().collectAsStateWithLifecycle(initialValue = SystemStatsConfig())
+    val remoteThemeConfig by adminRepo.observeRemoteThemeConfig().collectAsStateWithLifecycle(initialValue = RemoteThemeConfig())
+    val todayUsage by adminRepo.observeTodayUsage(userId).collectAsStateWithLifecycle(initialValue = DailyUsage())
+
+    var pendingReportTarget by remember {
+        mutableStateOf<Triple<String, String, Pair<String, Pair<String, String>>>?>(null)
+    } // againstUid, againstName, roomId to (msgId to msgPreview)
+    var submittingReport by remember { mutableStateOf(false) }
+
+    val isCurrentUserBanned = profile?.isBanned == true || connectProfile.isBanned
+    val isCurrentUserMuted = profile?.isMuted == true || connectProfile.isMuted
+    val isCurrentUserVip = profile?.isVip == true || connectProfile.isVip
+    val canUseFeature: (AppFeature) -> Boolean = { f ->
+        isFeatureEnabledForUser(f, featuresConfig, userRestrictions, userRole)
+    }
+    val notifyFeatureDisabled: () -> Unit = {
+        AdiTopBanner.show("هذه الميزة معطلة مؤقتاً", isError = true)
+    }
+    val checkSendAllowed: (UsageKind) -> Boolean = { kind ->
+        when {
+            isCurrentUserBanned -> {
+                AdiTopBanner.show("حسابك محظور من إرسال الرسائل. يمكنك إرسال بلاغ للإدارة فقط.", isError = true)
+                false
+            }
+            isCurrentUserMuted -> {
+                AdiTopBanner.show("حسابك مكتوم مؤقتاً من الإرسال.", isError = true)
+                false
+            }
+            !todayUsage.canConsume(kind, limitsConfig, isCurrentUserVip) -> {
+                val cap = limitsConfig.limitFor(kind, isCurrentUserVip)
+                AdiTopBanner.show("وصلت إلى الحد اليومي لـ${kind.labelAr} ($cap).", isError = true)
+                false
+            }
+            else -> true
+        }
+    }
+
     val remoteUpdateRepo = remember(vm.databaseId) { RemoteUpdateRepository(vm.databaseId) }
     var remoteUpdateConfig by remember { mutableStateOf<RemoteUpdateConfig?>(null) }
     var remoteUpdateDismissed by remember { mutableStateOf(false) }
@@ -486,12 +574,19 @@ private fun AdiAuthenticatedShell(
         if (!email.isNullOrBlank()) {
             localStore.setLastUsedEmail(email)
         }
+        userRole = adminRepo.resolveAndSyncUserRole()
         remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !ConnectNotificationHelper.hasNotificationPermission(context)
         ) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(remoteThemeConfig.defaultTheme) {
+        if (remoteThemeConfig.defaultTheme.isNotBlank() && profile == null) {
+            onAccentChanged(remoteThemeConfig.resolvedAccent())
         }
     }
 
@@ -665,6 +760,11 @@ private fun AdiAuthenticatedShell(
                             photoUrl = profile?.photoUrl?.takeIf { it.isNotBlank() } ?: photoUrl.orEmpty(),
                             activeTheme = activeAccent,
                             appLockEnabled = appLockEnabled,
+                            userRole = userRole,
+                            isVerified = profile?.isVerified == true || connectProfile.isVerified,
+                            onOpenAdminPanel = {
+                                closeDrawerThen { selectModule(AdiModule.ADMIN_PANEL) }
+                            },
                             onEditProfile = {
                                 closeDrawerThen {
                                     profileStartInEdit = true
@@ -827,31 +927,39 @@ private fun AdiAuthenticatedShell(
                                         onDeleteTask = vm::deleteTask,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
-                                    AdiModule.DIGITAL_VAULT -> DigitalVaultScreen(
-                                        items = vaultItems,
-                                        onSaveItem = vm::saveVaultItem,
-                                        onTogglePin = vm::toggleVaultPin,
-                                        onDeleteItem = vm::deleteVaultItem,
-                                        onBack = { selectModule(AdiModule.DASHBOARD) }
-                                    )
-                                    AdiModule.CREATIVE_LAB -> CreativeLabScreen(
-                                        aiState = creativeAiState,
-                                        savedEntries = creativeEntries,
-                                        onGenerate = vm::generateCreative,
-                                        onSaveEntry = vm::saveCreativeEntry,
-                                        onSaveToVault = { promptText, outputText ->
-                                            vm.saveVaultItem(
-                                                existingId = null,
-                                                title = promptText.take(60).ifBlank { "فكرة إبداعية" },
-                                                category = VaultCategory.NOTE,
-                                                content = outputText,
-                                                tag = "إبداع",
-                                                pinned = false
-                                            )
-                                        },
-                                        onDeleteEntry = vm::deleteCreativeEntry,
-                                        onBack = { selectModule(AdiModule.DASHBOARD) }
-                                    )
+                                    AdiModule.DIGITAL_VAULT -> if (canUseFeature(AppFeature.VAULT)) {
+                                        DigitalVaultScreen(
+                                            items = vaultItems,
+                                            onSaveItem = vm::saveVaultItem,
+                                            onTogglePin = vm::toggleVaultPin,
+                                            onDeleteItem = vm::deleteVaultItem,
+                                            onBack = { selectModule(AdiModule.DASHBOARD) }
+                                        )
+                                    } else {
+                                        FeatureDisabledScreen("الخزنة الرقمية", onBack = { selectModule(AdiModule.DASHBOARD) })
+                                    }
+                                    AdiModule.CREATIVE_LAB -> if (canUseFeature(AppFeature.CREATIVE)) {
+                                        CreativeLabScreen(
+                                            aiState = creativeAiState,
+                                            savedEntries = creativeEntries,
+                                            onGenerate = vm::generateCreative,
+                                            onSaveEntry = vm::saveCreativeEntry,
+                                            onSaveToVault = { promptText, outputText ->
+                                                vm.saveVaultItem(
+                                                    existingId = null,
+                                                    title = promptText.take(60).ifBlank { "فكرة إبداعية" },
+                                                    category = VaultCategory.NOTE,
+                                                    content = outputText,
+                                                    tag = "إبداع",
+                                                    pinned = false
+                                                )
+                                            },
+                                            onDeleteEntry = vm::deleteCreativeEntry,
+                                            onBack = { selectModule(AdiModule.DASHBOARD) }
+                                        )
+                                    } else {
+                                        FeatureDisabledScreen("مختبر الإبداع", onBack = { selectModule(AdiModule.DASHBOARD) })
+                                    }
                                     AdiModule.MEDIA_CENTER -> MediaCenterScreen(
                                         mediaItems = mediaItems,
                                         activeAmbient = activeAmbient,
@@ -861,15 +969,19 @@ private fun AdiAuthenticatedShell(
                                         onDeleteMedia = vm::deleteMediaItem,
                                         onBack = { selectModule(AdiModule.DASHBOARD) }
                                     )
-                                    AdiModule.SECRET_LAB -> SecretLabScreen(
-                                        oracleState = oracleAiState,
-                                        logs = secretLogs,
-                                        motionReduced = motionReduced,
-                                        onAskOracle = vm::askOracle,
-                                        onRecordExperiment = vm::recordSecretExperiment,
-                                        onDeleteLog = vm::deleteSecretLog,
-                                        onBack = { selectModule(AdiModule.DASHBOARD) }
-                                    )
+                                    AdiModule.SECRET_LAB -> if (canUseFeature(AppFeature.LAB)) {
+                                        SecretLabScreen(
+                                            oracleState = oracleAiState,
+                                            logs = secretLogs,
+                                            motionReduced = motionReduced,
+                                            onAskOracle = vm::askOracle,
+                                            onRecordExperiment = vm::recordSecretExperiment,
+                                            onDeleteLog = vm::deleteSecretLog,
+                                            onBack = { selectModule(AdiModule.DASHBOARD) }
+                                        )
+                                    } else {
+                                        FeatureDisabledScreen("المختبر السري", onBack = { selectModule(AdiModule.DASHBOARD) })
+                                    }
                                     AdiModule.USER_PROFILE -> UserProfileScreen(
                                         profile = profile,
                                         publicUsername = connectProfile.username,
@@ -1008,14 +1120,24 @@ private fun AdiAuthenticatedShell(
                                         onConsumePendingInvite = onConsumeInviteCode,
                                         onOpenRoom = connectVm::openRoom,
                                         onCloseRoom = connectVm::closeRoom,
-                                        onStartCall = { room -> connectVm.startCall(room, isVideo = false) },
-                                        onStartVideoCall = { room -> connectVm.startCall(room, isVideo = true) },
-                                        onJoinGroupCall = connectVm::joinGroupCall,
+                                        onStartCall = { room ->
+                                            if (!canUseFeature(AppFeature.CALLS)) notifyFeatureDisabled()
+                                            else connectVm.startCall(room, isVideo = false)
+                                        },
+                                        onStartVideoCall = { room ->
+                                            if (!canUseFeature(AppFeature.CALLS)) notifyFeatureDisabled()
+                                            else connectVm.startCall(room, isVideo = true)
+                                        },
+                                        onJoinGroupCall = { call ->
+                                            if (!canUseFeature(AppFeature.CALLS)) notifyFeatureDisabled()
+                                            else connectVm.joinGroupCall(call)
+                                        },
                                         onRedeemInvite = { code, onDone ->
                                             connectVm.redeemInvite(code) { onDone() }
                                         },
                                         onCreateGroupOrPublic = { title, photo, isPublic, onDone ->
-                                            connectVm.createGroupOrPublicRoom(title, photo, isPublic) { onDone() }
+                                            if (!canUseFeature(AppFeature.GROUPS)) notifyFeatureDisabled()
+                                            else connectVm.createGroupOrPublicRoom(title, photo, isPublic) { onDone() }
                                         },
                                         onJoinPublicRoom = connectVm::joinPublicRoom,
                                         onAddFriendToGroup = connectVm::addFriendToGroup,
@@ -1024,8 +1146,14 @@ private fun AdiAuthenticatedShell(
                                             connectVm.updateProfileDetails(name, username, bio, status, photo, banner, offsetY, zoom, onDone)
                                         },
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
-                                        onCreateStatus = connectVm::createStatus,
-                                        onCreateMediaStatus = connectVm::createMediaStatus,
+                                        onCreateStatus = { text, bg, img, vis, onDone ->
+                                            if (!canUseFeature(AppFeature.STORIES)) notifyFeatureDisabled()
+                                            else connectVm.createStatus(text, bg, img, vis, onDone)
+                                        },
+                                        onCreateMediaStatus = { text, uri, isVid, bg, vis, onProg, onDone, onErr ->
+                                            if (!canUseFeature(AppFeature.STORIES)) notifyFeatureDisabled()
+                                            else connectVm.createMediaStatus(text, uri, isVid, bg, vis, onProg, onDone, onErr)
+                                        },
                                         onReplyToStatus = connectVm::replyToStatus,
                                         onMarkStatusViewed = connectVm::markStatusViewed,
                                         onDeleteStatus = connectVm::deleteStatus,
@@ -1038,17 +1166,69 @@ private fun AdiAuthenticatedShell(
                                         onCloseUserProfile = connectVm::closeUserProfile,
                                         onOpenChatWithProfile = connectVm::openChatWithProfile,
                                         onOpenSavedMessages = connectVm::openSavedMessages,
-                                        onSendFriendRequest = connectVm::sendFriendRequest,
+                                        onSendFriendRequest = { p ->
+                                            if (!canUseFeature(AppFeature.FRIENDS)) notifyFeatureDisabled()
+                                            else connectVm.sendFriendRequest(p)
+                                        },
                                         onAcceptFriendRequest = connectVm::acceptFriendRequest,
                                         onDeclineOrCancelRequest = connectVm::declineOrCancelFriendRequest,
                                         onRemoveFriend = connectVm::removeFriend,
                                         onOpenChatWithFriend = connectVm::openChatWithFriend,
-                                        onSendMessage = connectVm::sendMessage,
-                                        onSendSticker = connectVm::sendSticker,
-                                        onSendVoiceClip = connectVm::sendVoiceClip,
-                                        onSendImage = connectVm::sendImageMessage,
-                                        onSendVideo = connectVm::sendVideoMessage,
-                                        onSendFile = connectVm::sendFileMessage,
+                                        onSendMessage = { room, text, replyTo, onDone ->
+                                            val kind = if (ConnectRoomType.fromRaw(room.roomType) == ConnectRoomType.DIRECT) {
+                                                UsageKind.MESSAGES
+                                            } else {
+                                                UsageKind.GROUP_MESSAGES
+                                            }
+                                            if (checkSendAllowed(kind)) {
+                                                connectVm.sendMessage(room, text, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, kind) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
+                                        onSendSticker = { room, sticker, replyTo ->
+                                            if (checkSendAllowed(UsageKind.MESSAGES)) {
+                                                connectVm.sendSticker(room, sticker, replyTo)
+                                                scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
+                                            }
+                                        },
+                                        onSendVoiceClip = { room, clip, replyTo, onDone ->
+                                            if (!canUseFeature(AppFeature.VOICE_NOTES)) notifyFeatureDisabled()
+                                            else if (checkSendAllowed(UsageKind.AUDIO)) {
+                                                connectVm.sendVoiceClip(room, clip, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.AUDIO) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
+                                        onSendImage = { room, uri, replyTo, onDone ->
+                                            if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
+                                            else if (checkSendAllowed(UsageKind.IMAGES)) {
+                                                connectVm.sendImageMessage(room, uri, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.IMAGES) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
+                                        onSendVideo = { room, uri, replyTo, onDone ->
+                                            if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
+                                            else if (checkSendAllowed(UsageKind.VIDEO)) {
+                                                connectVm.sendVideoMessage(room, uri, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.VIDEO) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
+                                        onSendFile = { room, uri, replyTo, onDone ->
+                                            if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
+                                            else if (checkSendAllowed(UsageKind.MESSAGES)) {
+                                                connectVm.sendFileMessage(room, uri, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
                                         onSendDirectLinkCard = connectVm::sendDirectLinkCard,
                                         onLoadMediaFile = connectVm::loadMediaFile,
                                         onForwardMessages = connectVm::forwardMessages,
@@ -1069,7 +1249,13 @@ private fun AdiAuthenticatedShell(
                                         onSaveWallpaper = connectVm::saveRoomWallpaper,
                                         onUpdateWallpaperDim = connectVm::updateRoomDimOnly,
                                         onResetWallpaper = connectVm::clearRoomWallpaper,
-                                        onReportMessage = connectVm::reportMessage,
+                                        onReportMessage = { roomId, msgId, reportedUid, preview, reason, details ->
+                                            connectVm.reportMessage(roomId, msgId, reportedUid, preview, reason, details)
+                                            pendingReportTarget = Triple(reportedUid, reportedUid.take(10), roomId to (msgId to preview))
+                                        },
+                                        onReportUserProfile = { p ->
+                                            pendingReportTarget = Triple(p.userId, p.displayName.ifBlank { p.username }, "" to ("" to ""))
+                                        },
                                         onBlockUser = connectVm::blockUser,
                                         onUnblockUser = connectVm::unblockUser,
                                         onUpdateGroupTitle = connectVm::updateGroupTitle,
@@ -1083,6 +1269,30 @@ private fun AdiAuthenticatedShell(
                                             selectModule(AdiModule.DASHBOARD)
                                         }
                                     )
+                                    AdiModule.ADMIN_PANEL -> if (userRole.canManageFeatures) {
+                                        AdminPanelScreen(
+                                            role = userRole,
+                                            adminRepo = adminRepo,
+                                            moderationRepo = moderationRepo,
+                                            featuresConfig = featuresConfig,
+                                            limitsConfig = limitsConfig,
+                                            statsConfig = statsConfig,
+                                            remoteThemeConfig = remoteThemeConfig,
+                                            maintenanceEnabled = remoteUpdateConfig?.maintenance == true,
+                                            onToggleMaintenance = { enabled ->
+                                                val base = remoteUpdateConfig ?: RemoteUpdateConfig()
+                                                scope.launch {
+                                                    remoteUpdateRepo.publishUpdateConfig(base.copy(maintenance = enabled))
+                                                        .onSuccess { remoteUpdateConfig = it }
+                                                        .onFailure { AdiTopBanner.show(it.localizedMessage ?: "تعذر تغيير وضع الصيانة", isError = true) }
+                                                }
+                                            },
+                                            onOpenUpdatesPanel = { showAdminUpdatePanel = true },
+                                            onBack = { selectModule(AdiModule.DASHBOARD) }
+                                        )
+                                    } else {
+                                        selectModule(AdiModule.DASHBOARD)
+                                    }
                                 }
                             }
                         }
@@ -1186,7 +1396,60 @@ private fun AdiAuthenticatedShell(
                             onUnblockUser = { p ->
                                 connectVm.unblockUser(p.userId)
                             },
+                            onReportUser = { p ->
+                                pendingReportTarget = Triple(p.userId, p.displayName.ifBlank { p.username }, "" to ("" to ""))
+                            },
                             onDismiss = connectVm::closeUserProfile
+                        )
+                    }
+                }
+
+                pendingReportTarget?.let { (againstUid, againstName, meta) ->
+                    val (rRoomId, msgPair) = meta
+                    val (rMsgId, rPreview) = msgPair
+                    ReportSubmissionDialog(
+                        targetName = againstName,
+                        messagePreview = rPreview,
+                        submitting = submittingReport,
+                        onSubmit = { reason, details, screenshotUri ->
+                            scope.launch {
+                                submittingReport = true
+                                adminRepo.submitReport(
+                                    context = context,
+                                    againstUid = againstUid,
+                                    againstName = againstName,
+                                    reason = reason,
+                                    details = details,
+                                    screenshotUri = screenshotUri,
+                                    roomId = rRoomId,
+                                    messageId = rMsgId,
+                                    messagePreview = rPreview,
+                                    reporterName = profile?.displayName?.ifBlank { displayName } ?: displayName,
+                                    reporterBanned = isCurrentUserBanned
+                                ).onSuccess {
+                                    pendingReportTarget = null
+                                    AdiTopBanner.show("تم إرسال البلاغ للإدارة")
+                                }.onFailure {
+                                    AdiTopBanner.show(it.localizedMessage ?: "تعذر إرسال البلاغ", isError = true)
+                                }
+                                submittingReport = false
+                            }
+                        },
+                        onDismiss = { if (!submittingReport) pendingReportTarget = null }
+                    )
+                }
+
+                if (currentModule == AdiModule.CONNECT && !isCurrentUserBanned) {
+                    val remainingMsgs = todayUsage.remainingFor(UsageKind.MESSAGES, limitsConfig, isCurrentUserVip)
+                    val capMsgs = limitsConfig.limitFor(UsageKind.MESSAGES, isCurrentUserVip)
+                    if (remainingMsgs <= 30 || todayUsage.messages > 0) {
+                        DailyUsagePill(
+                            label = "الرسائل المتبقية اليوم",
+                            remaining = remainingMsgs,
+                            limit = capMsgs,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 12.dp, bottom = 4.dp)
                         )
                     }
                 }

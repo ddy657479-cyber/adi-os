@@ -98,7 +98,8 @@ enum class AdiModule(val titleAr: String, val codeEn: String) {
     MEDIA_CENTER("مركز الوسائط", "MEDIA CENTER"),
     SECRET_LAB("المختبر السري", "SECRET LAB"),
     USER_PROFILE("الملف الشخصي", "USER PROFILE"),
-    SYSTEM_SETTINGS("إعدادات النظام", "SYSTEM SETTINGS")
+    SYSTEM_SETTINGS("إعدادات النظام", "SYSTEM SETTINGS"),
+    ADMIN_PANEL("لوحة التحكم (الإدارة)", "ADMIN PANEL")
 }
 
 sealed interface UiState<out T> {
@@ -123,6 +124,11 @@ data class UserProfile(
     val bannerOffsetY: Double = 0.0,
     val bannerZoom: Double = 1.0,
     val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
+    val isVerified: Boolean = false,
+    val isVip: Boolean = false,
+    val isBanned: Boolean = false,
+    val isMuted: Boolean = false,
+    val role: String = "user",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

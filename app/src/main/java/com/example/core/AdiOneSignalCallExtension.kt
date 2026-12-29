@@ -1,13 +1,14 @@
 package com.example.core
 
+import android.util.Log
 import androidx.annotation.Keep
 import com.onesignal.notifications.INotificationReceivedEvent
 import com.onesignal.notifications.INotificationServiceExtension
 
 /**
  * OneSignal v5 background extension executed even when the app process is killed.
- * Wakes up AdiMessagingKeepAliveService and presents the full-screen incoming call UI,
- * looping ringtone, and vibration immediately for incoming CALL pushes.
+ * Ensures the "calls" NotificationChannel exists, wakes up the optional KeepAliveService,
+ * and presents the full-screen incoming call UI, looping ringtone, and vibration immediately.
  */
 @Keep
 class AdiOneSignalCallExtension : INotificationServiceExtension {
@@ -15,6 +16,7 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
         val context = event.context.applicationContext
         val data = event.notification.additionalData ?: return
         val type = data.optString("type").trim().uppercase()
+        ConnectNotificationHelper.ensureChannel(context)
 
         when (type) {
             "CALL" -> {
@@ -28,15 +30,23 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 val isVideo = data.optBoolean("isVideo", false)
                 val isGroup = data.optBoolean("isGroup", false)
 
-                if (callId.isBlank()) return
+                Log.d(TAG, "Received CALL push: callId=$callId, roomId=$roomId, caller=$callerName, isVideo=$isVideo")
+                if (callId.isBlank()) {
+                    Log.w(TAG, "CALL push missing callId; allowing default notification display.")
+                    return
+                }
 
-                // Prevent OneSignal's default plain notification from duplicating our full-screen call alert
-                event.preventDefault()
+                // Prevent OneSignal's plain notification only when our native full-screen call alert can post
+                if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+                    event.preventDefault()
+                }
 
-                // Wake up optional foreground listener service only if the user opted in
+                // Wake up foreground listener service when enabled (default ON)
                 if (ConnectLocalStore(context).getKeepAliveServiceEnabled()) {
                     val dbId = AdiOneSignalManager.getLastDatabaseId(context)
-                    AdiMessagingKeepAliveService.start(context, dbId)
+                    if (dbId.isNotBlank()) {
+                        AdiMessagingKeepAliveService.start(context, dbId)
+                    }
                 }
 
                 if (ConnectNotificationHelper.claimNotificationEvent("call:$callId")) {
@@ -62,7 +72,10 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 val isVideo = data.optBoolean("isVideo", false)
                 val isMissed = data.optBoolean("missed", false)
 
-                event.preventDefault()
+                Log.d(TAG, "Received CALL_CANCEL push: callId=$callId, missed=$isMissed")
+                if (ConnectNotificationHelper.hasNotificationPermission(context) || !isMissed) {
+                    event.preventDefault()
+                }
                 AdiCallRingtoneManager.stop(callId.ifBlank { null })
                 if (callId.isNotBlank()) {
                     ConnectNotificationHelper.cancelCallNotification(context, callId)
@@ -82,7 +95,10 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 val roomId = data.optString("roomId").trim()
                 val callerName = data.optString("callerName").trim()
                 val isVideo = data.optBoolean("isVideo", false)
-                event.preventDefault()
+                Log.d(TAG, "Received MISSED_CALL push: callId=$callId, roomId=$roomId")
+                if (ConnectNotificationHelper.hasNotificationPermission(context)) {
+                    event.preventDefault()
+                }
                 AdiCallRingtoneManager.stop(callId.ifBlank { null })
                 if (callId.isNotBlank()) {
                     ConnectNotificationHelper.cancelCallNotification(context, callId)
@@ -97,5 +113,9 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "AdiOneSignalCallExt"
     }
 }

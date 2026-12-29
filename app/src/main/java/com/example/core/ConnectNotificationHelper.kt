@@ -298,9 +298,18 @@ object ConnectNotificationHelper {
             builder.setLargeIcon(avatarBmp)
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm != null && !nm.canUseFullScreenIntent()) {
+                android.util.Log.w("ConnectNotifHelper", "USE_FULL_SCREEN_INTENT not granted by user; call will show as heads-up banner.")
+            }
+        }
+
         runCatching {
             NotificationManagerCompat.from(context)
                 .notify(CALL_NOTIF_BASE_ID + (callId.hashCode() and 0xFFFF), builder.build())
+        }.onFailure { err ->
+            android.util.Log.e("ConnectNotifHelper", "Failed to post incoming call notification: ${err.message}", err)
         }
     }
 

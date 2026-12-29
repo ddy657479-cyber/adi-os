@@ -97,9 +97,16 @@ class AdiRepository(
         return try {
             val uid = requireUserId(userId)
             val docRef = db.collection("users").document(uid)
+            val statsRef = db.collection("system_stats").document("config")
             val created = db.runTransaction { tx ->
                 val snap = tx.get(docRef)
                 if (!snap.exists()) {
+                    val statsSnap = tx.get(statsRef)
+                    val currentTotal = (statsSnap.getLong("totalUsers") ?: 0L).toInt()
+                    val maxUsers = (statsSnap.getLong("maxUsers") ?: DEFAULT_MAX_USERS.toLong()).toInt()
+                    if (currentTotal >= maxUsers) {
+                        throw IllegalStateException("تم الوصول للحد الأقصى")
+                    }
                     val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
                     val codename = "ADI-${uid.take(5).uppercase()}"
                     val payload = mapOf(
@@ -114,6 +121,24 @@ class AdiRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     tx.set(docRef, payload)
+                    if (statsSnap.exists()) {
+                        tx.update(
+                            statsRef,
+                            mapOf(
+                                "totalUsers" to FieldValue.increment(1),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.set(
+                            statsRef,
+                            mapOf(
+                                "totalUsers" to 1L,
+                                "maxUsers" to DEFAULT_MAX_USERS.toLong(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                     true
                 } else {
                     false
@@ -122,9 +147,9 @@ class AdiRepository(
             if (created) {
                 addNotification(
                     userId = uid,
-                    title = "مرحباً بك في ADI OS",
-                    message = "تم تفعيل مساحتك السحابية المعزولة وحمايتها بقواعد أمان Firestore.",
-                    category = NotificationCategory.SECURITY
+                    title = "مرحبا بك في ADI OS",
+                    message = "مرحبا بك في ADI OS — تم تفعيل حسابك السحابي بنجاح وحماية بياناتك.",
+                    category = NotificationCategory.SYSTEM
                 )
             }
             Result.success(Unit)

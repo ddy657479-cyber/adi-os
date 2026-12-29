@@ -171,6 +171,10 @@ data class ConnectProfile(
     val messagesCount: Int = 0,
     val groupsCount: Int = 0,
     val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
+    val isVerified: Boolean = false,
+    val isVip: Boolean = false,
+    val isBanned: Boolean = false,
+    val isMuted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

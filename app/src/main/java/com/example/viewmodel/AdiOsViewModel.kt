@@ -159,7 +159,9 @@ class AdiOsViewModel(
     }
 
     private fun emitMessage(text: String) {
-        _messages.tryEmit(text)
+        if (com.example.ui.components.AdiTopBanner.shouldDisplay(text)) {
+            _messages.tryEmit(text)
+        }
     }
 
     fun playTap() = soundEngine.playTap()

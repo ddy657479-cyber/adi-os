@@ -705,20 +705,20 @@ internal fun ConnectMessageBubble(
                             horizontal = when {
                                 msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
                                 isStandaloneVoice -> 10.dp
-                                hasReplyQuote -> 10.dp
+                                hasReplyQuote -> 8.dp
                                 else -> 12.dp
                             },
                             vertical = when {
                                 msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
                                 isStandaloneVoice -> 2.dp
-                                hasReplyQuote -> 9.dp
+                                hasReplyQuote -> 5.dp
                                 else -> 7.dp
                             }
                         )
                 ) {
                     // Restore proper Arabic RTL reading direction inside each bubble
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        Column(verticalArrangement = Arrangement.spacedBy(if (hasReplyQuote) 6.dp else 3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(if (hasReplyQuote) 3.dp else 3.dp)) {
                             if (msg.forwarded && !msg.deletedForEveryone) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -752,39 +752,40 @@ internal fun ConnectMessageBubble(
                                 )
                             }
 
-                            // Quoted Reply Box: right = avatar + violet sender + light quote, left = violet vertical bar
+                            // Quoted Reply Box (compact): right = avatar + violet sender + light quote, left = violet vertical bar
                             if (hasReplyQuote) {
-                                val quotedShape = RoundedCornerShape(12.dp)
+                                val quotedShape = RoundedCornerShape(10.dp)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(IntrinsicSize.Min)
                                         .clip(quotedShape)
                                         .background(Color(0xFF0A0812).copy(alpha = 0.88f))
-                                        .border(1.dp, violetAccent.copy(alpha = 0.6f), quotedShape)
+                                        .border(1.dp, violetAccent.copy(alpha = 0.58f), quotedShape)
                                         .clickable(enabled = msg.replyToId.isNotBlank()) {
                                             onJumpToReply(msg.replyToId)
                                         }
-                                        .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                        .padding(start = 6.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    // Right side (start in RTL): Circular avatar + sender name (violet) + quoted text (light)
+                                    // Right side (start in RTL): Compact circular avatar + sender name (violet) + quoted text (light)
                                     GlowingConnectAvatar(
                                         displayName = msg.replyToSenderName.ifBlank { "مستخدم" },
                                         photoUrl = replySenderPhotoUrl,
-                                        size = 30.dp,
+                                        size = 24.dp,
                                         ringColor = violetAccent
                                     )
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Text(
                                             text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 12.sp
                                             ),
                                             color = violetGlow,
                                             maxLines = 1,
@@ -793,8 +794,8 @@ internal fun ConnectMessageBubble(
                                         Text(
                                             text = msg.replyToText,
                                             style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 16.sp
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 13.5.sp
                                             ),
                                             color = Color(0xFFE9E6F7),
                                             maxLines = 2,
@@ -804,9 +805,8 @@ internal fun ConnectMessageBubble(
                                     // Left side (end in RTL): Vertical violet accent bar
                                     Box(
                                         modifier = Modifier
-                                            .width(3.5.dp)
+                                            .width(3.dp)
                                             .fillMaxHeight()
-                                            .padding(vertical = 1.dp)
                                             .clip(RoundedCornerShape(50.dp))
                                             .background(
                                                 Brush.verticalGradient(
@@ -1181,8 +1181,8 @@ internal fun ConnectMessageBubble(
                         Text(
                             text = msg.text,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
+                                fontSize = if (hasReplyQuote) 12.5.sp else 13.sp,
+                                lineHeight = if (hasReplyQuote) 16.5.sp else 18.sp
                             ),
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -1235,42 +1235,43 @@ internal fun ConnectMessageBubble(
                 if (!isStandaloneVoice) {
                     if (hasReplyQuote) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = !isSelectionMode, onClick = onSwipeReply)
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .padding(horizontal = 3.dp, vertical = 1.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Reply,
                                     contentDescription = "رد",
                                     tint = violetGlow,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
                                     text = "رد",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
+                                        fontSize = 10.sp
                                     ),
                                     color = violetGlow
                                 )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 if (msg.edited) {
                                     Text(
                                         text = "معدّلة",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
                                         color = Color(0xFFB8B2CC)
                                     )
                                 }
@@ -1279,7 +1280,7 @@ internal fun ConnectMessageBubble(
                                         text = timestampText,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 10.sp
+                                            fontSize = 9.5.sp
                                         ),
                                         color = Color(0xFFD0CBE3)
                                     )
@@ -1293,7 +1294,7 @@ internal fun ConnectMessageBubble(
                                             else -> "جاري الإرسال"
                                         },
                                         tint = if (isRead) emeraldGlow else Color(0xFFB8B2CC),
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                             }

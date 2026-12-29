@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -224,6 +225,7 @@ fun UserProfilePage(
     onDeclineRequest: (ConnectFriendRequest) -> Unit = {},
     onBlockUser: (ConnectProfile) -> Unit,
     onUnblockUser: (ConnectProfile) -> Unit = {},
+    onReportUser: (ConnectProfile) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -448,14 +450,24 @@ fun UserProfilePage(
                                                     horizontalAlignment = Alignment.Start,
                                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    Text(
-                                                        text = effectiveName,
-                                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = MaterialTheme.colorScheme.onBackground,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        textAlign = TextAlign.Start
-                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = effectiveName,
+                                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.onBackground,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textAlign = TextAlign.Start,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        com.example.ui.components.VerifiedBadge(
+                                                            isVerified = profile.isVerified,
+                                                            size = 20.dp
+                                                        )
+                                                    }
 
                                                     if (!isSelf && localAlias.isNotBlank() && localAlias != realName) {
                                                         Text(
@@ -769,6 +781,20 @@ fun UserProfilePage(
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("إلغاء الحظر")
                                             }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { onReportUser(profile) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("public_profile_report_button")
+                                        ) {
+                                            Icon(Icons.Default.Report, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("إبلاغ")
                                         }
                                     }
                                 }

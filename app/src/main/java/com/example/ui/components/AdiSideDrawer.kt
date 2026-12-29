@@ -66,6 +66,9 @@ fun AdiSideDrawerContent(
     photoUrl: String,
     activeTheme: ThemeAccent,
     appLockEnabled: Boolean,
+    userRole: com.example.data.UserRole = com.example.data.UserRole.USER,
+    isVerified: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     onEditProfile: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenPrivacySettings: () -> Unit,
@@ -128,12 +131,19 @@ fun AdiSideDrawerContent(
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = displayName.ifBlank { "مستكشف ADI" },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = displayName.ifBlank { "مستكشف ADI" },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedBadge(isVerified = isVerified, size = 16.dp)
+                    }
                     if (username.isNotBlank()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
@@ -170,6 +180,15 @@ fun AdiSideDrawerContent(
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
             DrawerSectionLabel("الإعدادات والمظهر")
             DrawerActionItem(Icons.Default.Settings, "الإعدادات الكاملة", "drawer_settings", onOpenSettings, highlight = true)
+            if (userRole.canManageFeatures) {
+                DrawerActionItem(
+                    icon = Icons.Default.Lock,
+                    label = if (userRole.isAdmin) "لوحة تحكم الأدمن" else "تقييد الميزات (مشرف)",
+                    testTag = "drawer_admin_panel",
+                    onClick = onOpenAdminPanel,
+                    highlight = true
+                )
+            }
 
             Row(
                 modifier = Modifier

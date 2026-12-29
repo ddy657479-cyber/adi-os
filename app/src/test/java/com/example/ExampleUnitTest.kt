@@ -269,4 +269,101 @@ class ExampleUnitTest {
         assertEquals(CallStatus.ACTIVE, CallStatus.fromRaw("ACTIVE"))
         assertEquals(CallStatus.ENDED, CallStatus.fromRaw("UNKNOWN"))
     }
+
+    @Test
+    fun adminModels_roleResolution_enforcesBootstrapAdminAndStoredRoles() {
+        assertEquals(
+            com.example.data.UserRole.ADMIN,
+            com.example.data.UserRole.resolve("ddy657479@gmail.com", null)
+        )
+        assertEquals(
+            com.example.data.UserRole.ADMIN,
+            com.example.data.UserRole.resolve("  DDY657479@GMAIL.COM ", "user")
+        )
+        assertEquals(
+            com.example.data.UserRole.ADMIN,
+            com.example.data.UserRole.resolve("other@example.com", "admin")
+        )
+        assertEquals(
+            com.example.data.UserRole.MODERATOR,
+            com.example.data.UserRole.resolve("mod@example.com", "moderator")
+        )
+        assertEquals(
+            com.example.data.UserRole.USER,
+            com.example.data.UserRole.resolve("user@example.com", null)
+        )
+        assertEquals(
+            com.example.data.UserRole.USER,
+            com.example.data.UserRole.resolve("user@example.com", "superadmin")
+        )
+        assertTrue(com.example.data.UserRole.MODERATOR.canManageFeatures)
+        assertFalse(com.example.data.UserRole.MODERATOR.isAdmin)
+        assertTrue(com.example.data.UserRole.ADMIN.isAdmin)
+    }
+
+    @Test
+    fun adminModels_featureLockAndDailyLimits_workCorrectly() {
+        val globalDisabledCalls = com.example.data.AppFeaturesConfig(calls = false)
+        val noRestrictions = com.example.data.UserRestrictions()
+        val vaultRestricted = com.example.data.UserRestrictions(vault = true)
+
+        assertFalse(
+            com.example.data.isFeatureEnabledForUser(
+                com.example.data.AppFeature.CALLS,
+                globalDisabledCalls,
+                noRestrictions,
+                com.example.data.UserRole.USER
+            )
+        )
+        assertFalse(
+            com.example.data.isFeatureEnabledForUser(
+                com.example.data.AppFeature.CALLS,
+                globalDisabledCalls,
+                noRestrictions,
+                com.example.data.UserRole.MODERATOR
+            )
+        )
+        assertTrue(
+            com.example.data.isFeatureEnabledForUser(
+                com.example.data.AppFeature.CALLS,
+                globalDisabledCalls,
+                noRestrictions,
+                com.example.data.UserRole.ADMIN
+            )
+        )
+        assertFalse(
+            com.example.data.isFeatureEnabledForUser(
+                com.example.data.AppFeature.VAULT,
+                com.example.data.AppFeaturesConfig(),
+                vaultRestricted,
+                com.example.data.UserRole.USER
+            )
+        )
+        assertTrue(
+            com.example.data.isFeatureEnabledForUser(
+                com.example.data.AppFeature.CREATIVE,
+                com.example.data.AppFeaturesConfig(),
+                vaultRestricted,
+                com.example.data.UserRole.USER
+            )
+        )
+
+        val limits = com.example.data.AppLimitsConfig(
+            messages = 200,
+            images = 50,
+            audio = 30,
+            video = 10,
+            groupMessages = 100,
+            vipDailyLimit = 1000
+        )
+        val usage = com.example.data.DailyUsage(messages = 199, video = 10)
+        assertTrue(usage.canConsume(com.example.data.UsageKind.MESSAGES, limits, isVip = false))
+        assertEquals(1, usage.remainingFor(com.example.data.UsageKind.MESSAGES, limits, isVip = false))
+        assertFalse(usage.canConsume(com.example.data.UsageKind.VIDEO, limits, isVip = false))
+        assertEquals(0, usage.remainingFor(com.example.data.UsageKind.VIDEO, limits, isVip = false))
+        assertTrue(usage.canConsume(com.example.data.UsageKind.VIDEO, limits, isVip = true))
+        assertEquals(990, usage.remainingFor(com.example.data.UsageKind.VIDEO, limits, isVip = true))
+        assertEquals(1000, limits.limitFor(com.example.data.UsageKind.AUDIO, isVip = true))
+    }
 }
+

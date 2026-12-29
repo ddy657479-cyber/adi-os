@@ -234,6 +234,8 @@ fun AdiConnectScreen(
     onRemoveMember: (ConnectRoom, String) -> Unit,
     onLeaveGroup: (ConnectRoom) -> Unit,
     onDeleteRoom: (ConnectRoom) -> Unit,
+    onReportUserProfile: (ConnectProfile) -> Unit = {},
+    verifiedPeerUids: Set<String> = emptySet(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -318,6 +320,7 @@ fun AdiConnectScreen(
                 onUnblockUser = { profile ->
                     onUnblockUser(profile.userId)
                 },
+                onReportUser = onReportUserProfile,
                 onDismiss = onCloseUserProfile
             )
         }
@@ -977,6 +980,12 @@ fun AdiConnectScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false)
                                                     )
+                                                    if (!isGroup && peerUid != null && peerUid in verifiedPeerUids) {
+                                                        com.example.ui.components.VerifiedBadge(
+                                                            isVerified = true,
+                                                            size = 15.dp
+                                                        )
+                                                    }
                                                     if (isMuted) {
                                                         Icon(
                                                             Icons.Default.NotificationsOff,

@@ -67,14 +67,56 @@ object AdiTopBanner {
             msg.contains("تم رفض") ||
             msg.contains("مستخدم بالفعل") ||
             msg.contains("لا يوجد") ||
+            msg.contains("لا يمكنك") ||
             msg.contains("يرجى السماح") ||
             msg.contains("قصير جداً") ||
             msg.contains("غير موجودة") ||
-            msg.contains("أدخل رابط")
+            msg.contains("أدخل رابط") ||
+            msg.contains("أدخل ") ||
+            msg.contains("انقطع") ||
+            msg.contains("انقطاع") ||
+            msg.contains("مقطوع") ||
+            msg.contains("فقدان") ||
+            msg.contains("لا يوجد اتصال") ||
+            msg.contains("تحقق من اتصال") ||
+            msg.contains("تحقق من اتصاله") ||
+            msg.contains("خطأ اتصال") ||
+            msg.contains("غير مشترك") ||
+            msg.contains("لم يتم الرد") ||
+            msg.contains("انتهت المكالمة قبل الرد") ||
+            msg.contains("لديك مكالمة نشطة") ||
+            msg.contains("أنهِ المكالمة") ||
+            msg.contains("الحد الأقصى") ||
+            msg.contains("أعد تسجيل") ||
+            msg.contains("موقوفة") ||
+            msg.contains("متوقفة")
 
-    fun show(message: String, isError: Boolean? = null, durationMs: Long = 2600L) {
+    /**
+     * Keep in-app banners/snackbars quiet for routine actions (copy, save, update, friend added, etc.).
+     * Only allow errors, failures, connection issues, and critical account/security confirmations.
+     */
+    fun isImportantFeedback(msg: String): Boolean {
+        if (isLikelyError(msg)) return true
+        return msg.contains("حذف الحساب") ||
+            msg.contains("كلمة المرور") ||
+            msg.contains("تسجيل خروج الجهاز") ||
+            msg.contains("إنهاء الجلسات") ||
+            msg.contains("إنهاء جميع الجلسات") ||
+            msg.contains("تم حظر") ||
+            msg.contains("قفل التطبيق") ||
+            msg.contains("تم نشر التحديث") ||
+            msg.contains("تم إرسال البلاغ")
+    }
+
+    fun shouldDisplay(msg: String, isError: Boolean? = null): Boolean {
+        val clean = msg.trim()
+        if (clean.isEmpty()) return false
+        return isError == true || isImportantFeedback(clean)
+    }
+
+    fun show(message: String, isError: Boolean? = null, durationMs: Long = 2000L) {
         val clean = message.trim()
-        if (clean.isEmpty()) return
+        if (!shouldDisplay(clean, isError)) return
         _current.value = AdiBannerMessage(
             id = idGen.incrementAndGet(),
             text = clean,

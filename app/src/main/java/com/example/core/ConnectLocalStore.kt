@@ -165,9 +165,9 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply()
     }
 
-    /** Optional foreground KeepAliveService — OFF by default; OneSignal handles pushes & calls without it. */
+    /** Background notifications listener service — ON by default; user can toggle it off manually in settings. */
     fun getKeepAliveServiceEnabled(): Boolean =
-        prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, false)
+        prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, true)
 
     fun setKeepAliveServiceEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_KEEP_ALIVE_ENABLED, enabled).apply()

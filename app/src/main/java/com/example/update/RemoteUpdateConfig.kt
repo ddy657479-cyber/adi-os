@@ -94,10 +94,14 @@ class RemoteUpdateRepository(
      * Users can only read their own document and cannot modify it from the client.
      */
     suspend fun isCurrentUserAdmin(): Boolean {
-        val uid = Firebase.auth.currentUser?.uid ?: return false
+        val user = Firebase.auth.currentUser ?: return false
+        if (user.email?.trim().equals(com.example.data.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)) {
+            return true
+        }
         return try {
-            val snap = db.collection(COLLECTION_ADMINS).document(uid).get().await()
-            snap.exists() && snap.getString("role") == ROLE_ADMIN
+            val snap = db.collection(COLLECTION_ADMINS).document(user.uid).get().await()
+            val role = snap.getString("role")?.trim()?.lowercase()
+            snap.exists() && role == "admin"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
