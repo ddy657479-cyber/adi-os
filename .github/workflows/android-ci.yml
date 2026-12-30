@@ -161,6 +161,7 @@ jobs:
           echo "Using build command: $BUILD_CMD"
           echo "BUILD_CMD=$BUILD_CMD" >> "$GITHUB_ENV"
 
+          rm -f app/src/main/res/drawable/adi_icon_fg.jpg app/src/main/res/drawable/adi_icon_fg.png
           if ! KEYSTORE_PATH="$RELEASE_KS" STORE_PASSWORD=android KEY_PASSWORD=android \
             $BUILD_CMD :app:assembleRelease --no-daemon --no-configuration-cache 2>&1 | tee /tmp/apk-build.log; then
             REASON=$(grep -m 1 -E "e: file:|What went wrong:|FAILURE:|Caused by:" /tmp/apk-build.log || tail -n 5 /tmp/apk-build.log | tr '\n' ' ')
