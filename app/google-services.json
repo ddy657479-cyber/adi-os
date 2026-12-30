@@ -134,6 +134,14 @@
           }
         },
         {
+          "client_id": "45015217381-gi1k8p2evqku21vft26pf764519oeg47.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.adios.vxkrqm",
+            "certificate_hash": "123869d66688ef21fe84b66c15e370c5484c55ae"
+          }
+        },
+        {
           "client_id": "45015217381-gv7gg30tljit35mnmbgquies3491o3ft.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
