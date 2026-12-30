@@ -66,6 +66,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AdiFirebaseProvider
+import com.example.core.AdiMessagingKeepAliveService
 import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
@@ -460,6 +461,8 @@ private fun AdiAuthenticatedShell(
     val connectUnreadRoomIds by connectVm.unreadRoomIds.collectAsStateWithLifecycle()
     val connectMutedRoomIds by connectVm.mutedRoomIds.collectAsStateWithLifecycle()
     val connectInAppNotificationsEnabled by connectVm.inAppNotificationsEnabled.collectAsStateWithLifecycle()
+    val connectKeepAliveServiceEnabled by connectVm.keepAliveServiceEnabled.collectAsStateWithLifecycle()
+    val connectFriendActionBusyUids by connectVm.friendActionBusyUids.collectAsStateWithLifecycle()
     val connectContactAliases by connectVm.contactAliases.collectAsStateWithLifecycle()
     val connectActivePeerProfile by connectVm.activePeerProfile.collectAsStateWithLifecycle()
     val connectVerifiedPeerUids by connectVm.verifiedPeerUids.collectAsStateWithLifecycle()
@@ -586,6 +589,9 @@ private fun AdiAuthenticatedShell(
         userRole = adminRepo.resolveAndSyncUserRole()
         remoteUpdateConfig = remoteUpdateRepo.fetchUpdateConfig()
         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
+        if (localStore.getKeepAliveServiceEnabled()) {
+            AdiMessagingKeepAliveService.start(context)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !ConnectNotificationHelper.hasNotificationPermission(context)
         ) {
@@ -652,6 +658,9 @@ private fun AdiAuthenticatedShell(
                 Lifecycle.Event.ON_START -> {
                     ConnectNotificationHelper.isAppInForeground = true
                     connectVm.setPresence(true)
+                    if (localStore.getKeepAliveServiceEnabled()) {
+                        AdiMessagingKeepAliveService.start(context)
+                    }
                     scope.launch {
                         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
                     }
@@ -697,6 +706,7 @@ private fun AdiAuthenticatedShell(
     LaunchedEffect(sessionRevoked) {
         if (sessionRevoked) {
             vm.soundEngine.stopAmbient()
+            AdiMessagingKeepAliveService.stop(context)
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
                     AdiOneSignalManager.logoutAndRemove(context, userId, vm.databaseId)
@@ -731,6 +741,7 @@ private fun AdiAuthenticatedShell(
 
     val performSignOut: () -> Unit = {
         vm.soundEngine.stopAmbient()
+        AdiMessagingKeepAliveService.stop(context)
         scope.launch {
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
@@ -1055,6 +1066,7 @@ private fun AdiAuthenticatedShell(
                                         currentDeviceId = vm.currentDeviceId,
                                         blockedUsers = connectBlockedUsers,
                                         inAppNotificationsEnabled = connectInAppNotificationsEnabled,
+                                        keepAliveServiceEnabled = connectKeepAliveServiceEnabled,
                                         appLockEnabled = appLockEnabled,
                                         initialSection = settingsInitialSection,
                                         onConsumeInitialSection = { settingsInitialSection = null },
@@ -1062,6 +1074,7 @@ private fun AdiAuthenticatedShell(
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onToggleInAppNotifications = connectVm::setInAppNotificationsEnabled,
+                                        onToggleKeepAliveService = connectVm::setKeepAliveServiceEnabled,
                                         onToggleHideFriends = connectVm::setHideFriends,
                                         onUnblockUser = connectVm::unblockUser,
                                         onTestSound = vm::playSuccess,
@@ -1111,6 +1124,7 @@ private fun AdiAuthenticatedShell(
                                         activePeerProfile = connectActivePeerProfile,
                                         verifiedPeerUids = connectVerifiedPeerUids,
                                         onlinePeerUids = connectOnlinePeerUids,
+                                        friendActionBusyUids = connectFriendActionBusyUids,
                                         onSetContactAlias = connectVm::setContactAlias,
                                         roomThemeVersion = connectThemeVersion,
                                         getRoomTheme = connectVm::getRoomTheme,
@@ -1387,6 +1401,11 @@ private fun AdiAuthenticatedShell(
                                 it.toUid == userId &&
                                 FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
                         }
+                        val outgoingReq = connectFriendRequests.firstOrNull {
+                            it.fromUid == userId &&
+                                it.toUid == targetUid &&
+                                FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                        }
                         UserProfilePage(
                             profileState = viewedState,
                             currentUserId = userId,
@@ -1394,6 +1413,8 @@ private fun AdiAuthenticatedShell(
                             hasPendingRequest = targetUid in pendingUids,
                             isBlocked = targetUid in blockedSet,
                             incomingRequest = incomingReq,
+                            outgoingRequest = outgoingReq,
+                            isFriendActionBusy = targetUid in connectFriendActionBusyUids,
                             localAlias = connectContactAliases[targetUid].orEmpty(),
                             viewedFriendsState = connectViewedFriendsState,
                             verifiedPeerUids = connectVerifiedPeerUids,

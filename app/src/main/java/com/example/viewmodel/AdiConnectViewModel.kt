@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ActiveCallUiState
 import com.example.core.AdiCallRingtoneManager
+import com.example.core.AdiMessagingKeepAliveService
 import com.example.core.AdiOneSignalManager
 import com.example.core.AdiSoundEngine
 import com.example.core.CloudinaryResourceType
@@ -205,6 +206,12 @@ class AdiConnectViewModel(
 
     private val _inAppNotificationsEnabled = MutableStateFlow(localStore.getInAppNotificationsEnabled())
     val inAppNotificationsEnabled: StateFlow<Boolean> = _inAppNotificationsEnabled.asStateFlow()
+
+    private val _keepAliveServiceEnabled = MutableStateFlow(localStore.getKeepAliveServiceEnabled())
+    val keepAliveServiceEnabled: StateFlow<Boolean> = _keepAliveServiceEnabled.asStateFlow()
+
+    private val _friendActionBusyUids = MutableStateFlow<Set<String>>(emptySet())
+    val friendActionBusyUids: StateFlow<Set<String>> = _friendActionBusyUids.asStateFlow()
 
     private val _contactAliases = MutableStateFlow(localStore.getAllContactAliases())
     val contactAliases: StateFlow<Map<String, String>> = _contactAliases.asStateFlow()
@@ -731,6 +738,18 @@ class AdiConnectViewModel(
         )
     }
 
+    fun setKeepAliveServiceEnabled(enabled: Boolean) {
+        localStore.setKeepAliveServiceEnabled(enabled)
+        _keepAliveServiceEnabled.value = enabled
+        if (enabled) {
+            AdiMessagingKeepAliveService.start(appContext)
+            emitFeedback("تم تفعيل الإشعارات خارج التطبيق.")
+        } else {
+            AdiMessagingKeepAliveService.stop(appContext)
+            emitFeedback("تم إيقاف خدمة الإشعارات في الخلفية.")
+        }
+    }
+
     fun setHideFriends(hidden: Boolean) {
         localStore.setHideFriendsList(hidden)
         _myProfile.value = _myProfile.value.copy(hideFriends = hidden)
@@ -1061,64 +1080,86 @@ class AdiConnectViewModel(
     }
 
     fun sendFriendRequest(target: ConnectProfile) {
+        val targetUid = target.userId
+        if (targetUid.isBlank() || targetUid in _friendActionBusyUids.value) return
         viewModelScope.launch {
-            android.util.Log.d("AdiConnectVM", "sendFriendRequest -> to=${target.userId} (${target.username})")
-            socialRepo.sendFriendRequest(currentUserId, _myProfile.value, target)
-                .onSuccess {
-                    soundEngine.playSuccess()
-                    val msg = "تم إرسال طلب الصداقة إلى ${target.displayName.ifBlank { target.username }}."
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
-                    emitFeedback(msg)
-                    val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
-                    viewModelScope.launch {
-                        AdiOneSignalManager.sendDirectPush(
-                            recipientUids = listOf(target.userId),
-                            roomId = "",
-                            type = "FRIEND_REQUEST",
-                            title = "طلب صداقة جديد",
-                            body = "أرسل لك $senderName طلب صداقة داخل ADI CONNECT"
-                        )
+            _friendActionBusyUids.value = _friendActionBusyUids.value + targetUid
+            try {
+                android.util.Log.d("AdiConnectVM", "sendFriendRequest -> to=$targetUid (${target.username})")
+                socialRepo.sendFriendRequest(currentUserId, _myProfile.value, target)
+                    .onSuccess {
+                        soundEngine.playSuccess()
+                        val msg = "تم إرسال طلب الصداقة إلى ${target.displayName.ifBlank { target.username }}."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                        emitFeedback(msg)
+                        val senderName = _myProfile.value.displayName.ifBlank { defaultDisplayName }.ifBlank { "مستخدم ADI" }
+                        viewModelScope.launch {
+                            AdiOneSignalManager.sendDirectPush(
+                                recipientUids = listOf(targetUid),
+                                roomId = "",
+                                type = "FRIEND_REQUEST",
+                                title = "طلب صداقة جديد",
+                                body = "أرسل لك $senderName طلب صداقة داخل ADI CONNECT"
+                            )
+                        }
                     }
-                }
-                .onFailure {
-                    android.util.Log.e("AdiConnectVM", "sendFriendRequest failed: ${it.message}", it)
-                    val msg = it.localizedMessage ?: "تعذر إرسال طلب الصداقة."
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
-                    emitFeedback(msg)
-                }
+                    .onFailure {
+                        android.util.Log.e("AdiConnectVM", "sendFriendRequest failed: ${it.message}", it)
+                        val msg = it.localizedMessage ?: "تعذر إرسال طلب الصداقة."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                        emitFeedback(msg)
+                    }
+            } finally {
+                _friendActionBusyUids.value = _friendActionBusyUids.value - targetUid
+            }
         }
     }
 
     fun acceptFriendRequest(req: ConnectFriendRequest) {
+        val peerUid = if (req.fromUid == currentUserId) req.toUid else req.fromUid
+        if (peerUid.isNotBlank() && peerUid in _friendActionBusyUids.value) return
         viewModelScope.launch {
-            socialRepo.acceptFriendRequest(currentUserId, req, _myProfile.value)
-                .onSuccess {
-                    soundEngine.playSuccess()
-                    val msg = "أصبح ${req.fromName} ضمن أصدقائك!"
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
-                    emitFeedback(msg)
-                }
-                .onFailure {
-                    val msg = it.localizedMessage ?: "تعذر قبول الطلب."
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
-                    emitFeedback(msg)
-                }
+            if (peerUid.isNotBlank()) _friendActionBusyUids.value = _friendActionBusyUids.value + peerUid
+            try {
+                socialRepo.acceptFriendRequest(currentUserId, req, _myProfile.value)
+                    .onSuccess {
+                        soundEngine.playSuccess()
+                        val msg = "أصبح ${req.fromName} ضمن أصدقائك!"
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                        emitFeedback(msg)
+                    }
+                    .onFailure {
+                        val msg = it.localizedMessage ?: "تعذر قبول الطلب."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                        emitFeedback(msg)
+                    }
+            } finally {
+                if (peerUid.isNotBlank()) _friendActionBusyUids.value = _friendActionBusyUids.value - peerUid
+            }
         }
     }
 
     fun declineOrCancelFriendRequest(req: ConnectFriendRequest) {
+        val peerUid = if (req.fromUid == currentUserId) req.toUid else req.fromUid
+        val isCancelBySender = req.fromUid == currentUserId
+        if (peerUid.isNotBlank() && peerUid in _friendActionBusyUids.value) return
         viewModelScope.launch {
-            socialRepo.declineOrCancelFriendRequest(currentUserId, req)
-                .onSuccess {
-                    val msg = "تم تحديث الطلب."
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
-                    emitFeedback(msg)
-                }
-                .onFailure {
-                    val msg = it.localizedMessage ?: "تعذر تنفيذ العملية."
-                    com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
-                    emitFeedback(msg)
-                }
+            if (peerUid.isNotBlank()) _friendActionBusyUids.value = _friendActionBusyUids.value + peerUid
+            try {
+                socialRepo.declineOrCancelFriendRequest(currentUserId, req)
+                    .onSuccess {
+                        val msg = if (isCancelBySender) "تم إلغاء طلب الصداقة." else "تم رفض طلب الصداقة."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                        emitFeedback(msg)
+                    }
+                    .onFailure {
+                        val msg = it.localizedMessage ?: "تعذر تنفيذ العملية."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                        emitFeedback(msg)
+                    }
+            } finally {
+                if (peerUid.isNotBlank()) _friendActionBusyUids.value = _friendActionBusyUids.value - peerUid
+            }
         }
     }
 

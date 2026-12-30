@@ -176,8 +176,13 @@ class ConnectLocalStore(context: Context) {
         runCatching { prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply() }
     }
 
-    /** Compatibility stub: foreground keep-alive service is permanently disabled in favor of OneSignal Push. */
-    fun getKeepAliveServiceEnabled(): Boolean = false
+    fun getKeepAliveServiceEnabled(): Boolean = runCatching {
+        prefs.getBoolean(KEY_KEEP_ALIVE_SERVICE, true)
+    }.getOrDefault(true)
+
+    fun setKeepAliveServiceEnabled(enabled: Boolean) {
+        runCatching { prefs.edit().putBoolean(KEY_KEEP_ALIVE_SERVICE, enabled).apply() }
+    }
 
     fun getHideFriendsList(): Boolean = runCatching {
         prefs.getBoolean(KEY_HIDE_FRIENDS, false)
@@ -238,6 +243,7 @@ class ConnectLocalStore(context: Context) {
         const val KEY_THEME_ACCENT = "selected_theme_accent"
         const val KEY_LAST_EMAIL = "last_used_email"
         const val KEY_IN_APP_NOTIFICATIONS = "in_app_notifications"
+        const val KEY_KEEP_ALIVE_SERVICE = "keep_alive_service_enabled"
         const val KEY_HIDE_FRIENDS = "hide_friends_list"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         const val KEY_APP_LOCK_SALT = "app_lock_salt"

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -238,6 +239,7 @@ fun AdiConnectScreen(
     onReportUserProfile: (ConnectProfile) -> Unit = {},
     verifiedPeerUids: Set<String> = emptySet(),
     onlinePeerUids: Set<String> = emptySet(),
+    friendActionBusyUids: Set<String> = emptySet(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -300,6 +302,11 @@ fun AdiConnectScreen(
                     it.toUid == currentUserId &&
                     FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
             }
+            val outgoingReq = friendRequests.firstOrNull {
+                it.fromUid == currentUserId &&
+                    it.toUid == targetUid &&
+                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+            }
             UserProfilePage(
                 profileState = state,
                 currentUserId = currentUserId,
@@ -307,6 +314,8 @@ fun AdiConnectScreen(
                 hasPendingRequest = targetUid in pendingRequestUids,
                 isBlocked = targetUid in blockedSet,
                 incomingRequest = incomingReq,
+                outgoingRequest = outgoingReq,
+                isFriendActionBusy = targetUid in friendActionBusyUids,
                 localAlias = contactAliases[targetUid].orEmpty(),
                 viewedFriendsState = viewedFriendsState,
                 verifiedPeerUids = verifiedPeerUids,
@@ -960,18 +969,18 @@ fun AdiConnectScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            // Avatar: tap opens person's profile directly
+                                            // Avatar: outer Box is unclipped so top-right online dot displays completely
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(CircleShape)
+                                                    .size(56.dp)
                                                     .clickable(enabled = !isGroup && peerUid != null) {
                                                         peerUid?.let(onOpenUserProfile)
-                                                    },
-                                                contentAlignment = Alignment.BottomStart
+                                                    }
                                             ) {
                                                 Box(
                                                     modifier = Modifier
                                                         .size(52.dp)
+                                                        .align(Alignment.Center)
                                                         .clip(CircleShape)
                                                         .border(
                                                             width = if (isUnread) 2.dp else 1.2.dp,
@@ -990,17 +999,13 @@ fun AdiConnectScreen(
                                                     )
                                                 }
                                                 val isPeerOnline = !isGroup && peerUid != null && peerUid in onlinePeerUids
-                                                if (hasLiveCall || isPeerOnline || isUnread) {
+                                                if (isPeerOnline) {
                                                     Box(
                                                         modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .offset(x = (-1).dp, y = 1.dp)
                                                             .size(13.dp)
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                when {
-                                                                    hasLiveCall || isPeerOnline -> Color(0xFF22C55E)
-                                                                    else -> primary
-                                                                }
-                                                            )
+                                                            .background(Color(0xFF22C55E), CircleShape)
                                                             .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
                                                     )
                                                 }

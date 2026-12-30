@@ -35,8 +35,8 @@ object ConnectNotificationHelper {
     private const val INVITE_ALLOWED_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private const val CALL_NOTIF_BASE_ID = 420_000
     private const val MISSED_CALL_NOTIF_BASE_ID = 430_000
-    private const val LEGACY_KEEP_ALIVE_CHANNEL_ID = "adi_keep_alive_service"
-    private const val LEGACY_KEEP_ALIVE_NOTIFICATION_ID = 9001
+    const val KEEP_ALIVE_CHANNEL_ID = "adi_keep_alive_service"
+    const val KEEP_ALIVE_NOTIFICATION_ID = 9001
 
     @Volatile
     var activeOpenRoomId: String? = null
@@ -90,9 +90,22 @@ object ConnectNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return
-                // Remove legacy foreground-service persistent notification & channel from older installs
-                runCatching { manager.cancel(LEGACY_KEEP_ALIVE_NOTIFICATION_ID) }
-                runCatching { manager.deleteNotificationChannel(LEGACY_KEEP_ALIVE_CHANNEL_ID) }
+                // Create silent low-importance channel for background messaging & call listener service
+                runCatching {
+                    val keepAliveChannel = NotificationChannel(
+                        KEEP_ALIVE_CHANNEL_ID,
+                        "خدمة إشعارات الخلفية",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "تبقِي التطبيق متصلاً بالخلفية لاستقبال الرسائل والمكالمات بدون صوت أو اهتزاز"
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        setShowBadge(false)
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                    }
+                    manager.createNotificationChannel(keepAliveChannel)
+                }
                 runCatching {
                     val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     val notifAudioAttrs = AudioAttributes.Builder()
@@ -172,6 +185,32 @@ object ConnectNotificationHelper {
         }
         runCatching { context.startActivity(direct) }
             .onFailure { runCatching { context.startActivity(fallback) } }
+    }
+
+    fun buildKeepAliveNotification(context: Context): android.app.Notification {
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            KEEP_ALIVE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, KEEP_ALIVE_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("ADI OS")
+            .setContentText("متصل بالخلفية لاستقبال الرسائل والمكالمات")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setContentIntent(pi)
+            .build()
     }
 
     fun showMessageNotification(

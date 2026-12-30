@@ -101,6 +101,7 @@ fun SystemSettingsScreen(
     currentDeviceId: String,
     blockedUsers: List<BlockedUser> = emptyList(),
     inAppNotificationsEnabled: Boolean = true,
+    keepAliveServiceEnabled: Boolean = true,
     appLockEnabled: Boolean = false,
     initialSection: String? = null,
     onConsumeInitialSection: () -> Unit = {},
@@ -108,6 +109,7 @@ fun SystemSettingsScreen(
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
     onToggleInAppNotifications: (Boolean) -> Unit = {},
+    onToggleKeepAliveService: (Boolean) -> Unit = {},
     onToggleHideFriends: (Boolean) -> Unit = {},
     onUnblockUser: (String) -> Unit = {},
     onTestSound: () -> Unit,
@@ -407,6 +409,15 @@ fun SystemSettingsScreen(
                         Text("الإشعارات", style = MaterialTheme.typography.titleLarge)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
+                    SettingSwitchRow(
+                        icon = Icons.Default.NotificationsActive,
+                        title = "تشغيل الإشعارات خارج التطبيق",
+                        subtitle = "إبقاء استقبال إشعارات الرسائل والمكالمات نشطاً في الخلفية",
+                        checked = keepAliveServiceEnabled,
+                        onCheckedChange = onToggleKeepAliveService,
+                        testTag = "settings_keep_alive_service_switch"
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     SettingSwitchRow(
                         icon = Icons.Default.NotificationsPaused,
                         title = "الإشعارات داخل التطبيق",

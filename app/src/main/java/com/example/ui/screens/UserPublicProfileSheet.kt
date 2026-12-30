@@ -83,6 +83,8 @@ import androidx.compose.foundation.lazy.items
 import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
 import com.example.core.ConnectQrHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.example.data.BadgeBorderColor
 import com.example.data.ConnectFriend
 import com.example.data.ConnectFriendRequest
@@ -227,6 +229,8 @@ fun UserProfilePage(
     hasPendingRequest: Boolean,
     isBlocked: Boolean,
     incomingRequest: ConnectFriendRequest? = null,
+    outgoingRequest: ConnectFriendRequest? = null,
+    isFriendActionBusy: Boolean = false,
     localAlias: String = "",
     viewedFriendsState: UiState<List<ConnectFriend>> = UiState.Success(emptyList()),
     verifiedPeerUids: Set<String> = emptySet(),
@@ -336,7 +340,8 @@ fun UserProfilePage(
 
                     is UiState.Success -> {
                         val profile = profileState.data
-                        val isSelf = profile.userId == currentUserId
+                        val authUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                        val isSelf = profile.userId == (authUid ?: currentUserId) || profile.userId == currentUserId
                         val realName = profile.displayName.ifBlank { "مستخدم ADI" }
                         val effectiveName = if (!isSelf && localAlias.isNotBlank()) localAlias else realName
                         val bioPrivacy = PrivacyLevel.fromRaw(profile.bioPrivacy)
@@ -569,8 +574,44 @@ fun UserProfilePage(
                                 }
                             }
 
-                            // Theme-matched Action Row: Add Friend + Message + Clickable Friends (count)
+                            // Theme-matched Action Row: [Add Friend / Cancel Request / Friend] [👥 count] + Message
                             item {
+                                val isFriendsPrivate = !isSelf && profile.hideFriends
+                                val loadedFriendsCount = (viewedFriendsState as? UiState.Success)?.data?.size
+                                val shownFriendsCount = loadedFriendsCount ?: profile.friendsCount
+
+                                val friendsCountPill: @Composable (Modifier) -> Unit = { pillModifier ->
+                                    Surface(
+                                        onClick = { showFriendsSheet = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
+                                        modifier = pillModifier
+                                            .height(48.dp)
+                                            .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                            .testTag("public_profile_friends_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isFriendsPrivate) Icons.Default.VisibilityOff else Icons.Default.People,
+                                                contentDescription = "الأصدقاء",
+                                                tint = primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isFriendsPrivate) "خاصة" else "$shownFriendsCount",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -581,24 +622,45 @@ fun UserProfilePage(
                                     if (!isSelf) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             when {
                                                 isFriend -> {
-                                                    OutlinedButton(
-                                                        onClick = {},
-                                                        enabled = false,
+                                                    Surface(
                                                         shape = RoundedCornerShape(14.dp),
+                                                        color = primary.copy(alpha = 0.14f),
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .height(48.dp)
+                                                            .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                                            .testTag("public_profile_friend_status_pill")
                                                     ) {
-                                                        Text("صديق", color = primary, fontWeight = FontWeight.Bold)
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center,
+                                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = primary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text(
+                                                                "صديق",
+                                                                color = primary,
+                                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                                maxLines = 1
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 incomingRequest != null && !isBlocked -> {
                                                     Button(
                                                         onClick = { onAcceptRequest(incomingRequest) },
+                                                        enabled = !isFriendActionBusy,
                                                         shape = RoundedCornerShape(14.dp),
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = primary,
@@ -609,9 +671,43 @@ fun UserProfilePage(
                                                             .height(48.dp)
                                                             .testTag("public_profile_accept_request_button")
                                                     ) {
-                                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("قبول", fontWeight = FontWeight.Bold)
+                                                        if (isFriendActionBusy) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(18.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = MaterialTheme.colorScheme.onPrimary
+                                                            )
+                                                        } else {
+                                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("قبول الطلب", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                        }
+                                                    }
+                                                }
+                                                outgoingRequest != null && !isBlocked -> {
+                                                    OutlinedButton(
+                                                        onClick = { onDeclineRequest(outgoingRequest) },
+                                                        enabled = !isFriendActionBusy,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                            contentColor = MaterialTheme.colorScheme.error
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .testTag("public_profile_cancel_request_button")
+                                                    ) {
+                                                        if (isFriendActionBusy) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(18.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = MaterialTheme.colorScheme.error
+                                                            )
+                                                        } else {
+                                                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("إلغاء الطلب", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                        }
                                                     }
                                                 }
                                                 hasPendingRequest -> {
@@ -623,12 +719,13 @@ fun UserProfilePage(
                                                             .weight(1f)
                                                             .height(48.dp)
                                                     ) {
-                                                        Text("طلب مُرسل")
+                                                        Text("طلب مُرسل", maxLines = 1)
                                                     }
                                                 }
                                                 !isBlocked -> {
                                                     Button(
                                                         onClick = { onSendFriendRequest(profile) },
+                                                        enabled = !isFriendActionBusy,
                                                         shape = RoundedCornerShape(14.dp),
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = primary,
@@ -639,69 +736,57 @@ fun UserProfilePage(
                                                             .height(48.dp)
                                                             .testTag("public_profile_add_friend_button")
                                                     ) {
-                                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text("إضافة صديق", fontWeight = FontWeight.Bold)
+                                                        if (isFriendActionBusy) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(18.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = MaterialTheme.colorScheme.onPrimary
+                                                            )
+                                                        } else {
+                                                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("إضافة صديق", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                        }
                                                     }
+                                                }
+                                                else -> {
+                                                    Spacer(Modifier.weight(1f))
                                                 }
                                             }
 
-                                            Button(
-                                                onClick = {
-                                                    onStartChat(profile)
-                                                    onDismiss()
-                                                },
-                                                enabled = !isBlocked,
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = primary,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("public_profile_chat_button")
-                                            ) {
-                                                Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("مراسلة", fontWeight = FontWeight.Bold)
-                                            }
+                                            // Elegant compact friends count pill right beside Add Friend / Cancel / Friend
+                                            friendsCountPill(Modifier)
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                onStartChat(profile)
+                                                onDismiss()
+                                            },
+                                            enabled = !isBlocked,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("public_profile_chat_button")
+                                        ) {
+                                            Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("مراسلة", fontWeight = FontWeight.Bold)
                                         }
                                     } else {
-                                        AdiBadgePill("هذا ملفك الشخصي", secondary)
-                                    }
-
-                                    // Clickable Friends count / privacy button
-                                    val isFriendsPrivate = !isSelf && profile.hideFriends
-                                    val loadedFriendsCount = (viewedFriendsState as? UiState.Success)?.data?.size
-                                    val shownFriendsCount = loadedFriendsCount ?: profile.friendsCount
-                                    Surface(
-                                        onClick = { showFriendsSheet = true },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                            .testTag("public_profile_friends_button")
-                                    ) {
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = if (isFriendsPrivate) Icons.Default.VisibilityOff else Icons.Default.People,
-                                                contentDescription = null,
-                                                tint = primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = if (isFriendsPrivate) "الأصدقاء (خاصة)" else "الأصدقاء ($shownFriendsCount)",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            AdiBadgePill("هذا ملفك الشخصي", secondary)
+                                            Spacer(Modifier.weight(1f))
+                                            friendsCountPill(Modifier)
                                         }
                                     }
                                 }
