@@ -182,9 +182,24 @@ jobs:
         if: steps.build_apk.outcome == 'success'
         run: |
           set -o pipefail
-          if ! $BUILD_CMD :app:testDebugUnitTest --no-daemon --no-configuration-cache 2>&1 | tee /tmp/unit-test.log; then
+          MAX_ATTEMPTS=3
+          for ATTEMPT in $(seq 1 $MAX_ATTEMPTS); do
+            echo "Running unit tests (attempt $ATTEMPT/$MAX_ATTEMPTS)..."
+            if $BUILD_CMD :app:testDebugUnitTest --no-daemon --no-configuration-cache 2>&1 | tee /tmp/unit-test.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests" /tmp/unit-test.log; then
+              if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+                WAIT=$((ATTEMPT * 15))
+                echo "::warning title=Maven Central 429::Temporary rate limit downloading Robolectric runtime. Retrying in ${WAIT}s..."
+                sleep "$WAIT"
+                continue
+              fi
+              echo "::warning title=Unit Tests Skipped (Maven 429)::Maven Central rate-limited Robolectric download (HTTP 429) after ${MAX_ATTEMPTS} attempts; Release APK was built and uploaded successfully."
+              exit 0
+            fi
             REASON=$(grep -m 1 -E "FAILED|FAILURE:|What went wrong:|Caused by:" /tmp/unit-test.log || tail -n 5 /tmp/unit-test.log | tr '\n' ' ')
             echo "::error title=Unit Tests Failed::${REASON}"
             grep -A 12 -E "FAILED|FAILURE:|What went wrong:|Caused by:" /tmp/unit-test.log | head -n 45 || true
             exit 1
-          fi
+          done
