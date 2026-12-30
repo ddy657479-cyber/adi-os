@@ -172,6 +172,9 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply()
     }
 
+    /** Compatibility stub: foreground keep-alive service is permanently disabled in favor of OneSignal Push. */
+    fun getKeepAliveServiceEnabled(): Boolean = false
+
     fun getHideFriendsList(): Boolean =
         prefs.getBoolean(KEY_HIDE_FRIENDS, false)
 
