@@ -413,11 +413,18 @@ fun AdminVaultViewerTab(
                                 text = user.displayName.ifBlank { "بدون اسم" },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
-                            Text(
-                                text = if (user.username.isNotBlank()) "\u200E@${user.username.trim().trim('@')}" else user.uid.take(12),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            val formattedVaultUser = com.example.core.ConnectQrHelper.formatUsername(user.username)
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                            ) {
+                                Text(
+                                    text = formattedVaultUser.ifBlank { user.uid.take(12) },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                         AdiBadgePill("عرض الخزنة", MaterialTheme.colorScheme.secondary)
                     }

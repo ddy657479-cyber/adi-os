@@ -35,6 +35,8 @@ object ConnectNotificationHelper {
     private const val INVITE_ALLOWED_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private const val CALL_NOTIF_BASE_ID = 420_000
     private const val MISSED_CALL_NOTIF_BASE_ID = 430_000
+    private const val LEGACY_KEEP_ALIVE_CHANNEL_ID = "adi_keep_alive_service"
+    private const val LEGACY_KEEP_ALIVE_NOTIFICATION_ID = 9001
 
     @Volatile
     var activeOpenRoomId: String? = null
@@ -48,7 +50,7 @@ object ConnectNotificationHelper {
 
     /**
      * Returns true if this event key has not yet been notified (claims it atomically).
-     * Shared across AdiConnectViewModel and AdiMessagingKeepAliveService to prevent duplicate alerts.
+     * Shared to prevent duplicate alerts for the same notification event.
      */
     fun claimNotificationEvent(key: String): Boolean {
         if (key.isBlank()) return true
@@ -87,6 +89,9 @@ object ConnectNotificationHelper {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            // Remove legacy foreground-service persistent notification & channel from older installs
+            runCatching { manager.cancel(LEGACY_KEEP_ALIVE_NOTIFICATION_ID) }
+            runCatching { manager.deleteNotificationChannel(LEGACY_KEEP_ALIVE_CHANNEL_ID) }
             val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val notifAudioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)

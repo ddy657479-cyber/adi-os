@@ -266,6 +266,7 @@ internal fun ConnectChatHeader(
     isSelfChat: Boolean = false,
     isMuted: Boolean,
     peerOnline: Boolean = false,
+    peerVerified: Boolean = false,
     onBack: () -> Unit,
     onStartCall: () -> Unit,
     onStartVideoCall: () -> Unit = {},
@@ -351,6 +352,12 @@ internal fun ConnectChatHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (!isGroup && !isSelfChat && peerVerified) {
+                            com.example.ui.components.VerifiedBadge(
+                                isVerified = true,
+                                size = 16.dp
+                            )
+                        }
                         if (isMuted) {
                             Icon(
                                 imageVector = Icons.Default.NotificationsOff,

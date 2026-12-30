@@ -18,24 +18,62 @@ import java.util.Locale
 
 object ConnectQrHelper {
     private val usernameRegex = Regex("^[a-z0-9_]{3,20}$")
+    private val bidiControlRegex = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
 
     /**
-     * Strips only leading '@' and surrounding whitespace and lowercases with Locale.ROOT.
-     * Does NOT delete invalid characters so validation can accurately inform the user.
+     * Removes invisible BiDi control characters (LRM/RLM/LRI/PDI, etc.)
+     * so pasted or copied usernames never carry hidden marks.
+     */
+    fun stripBidiControls(raw: String?): String =
+        raw.orEmpty().replace(bidiControlRegex, "")
+
+    /**
+     * Returns the bare lowercase username without surrounding whitespace,
+     * leading/trailing '@' symbols, or invisible BiDi marks.
+     */
+    fun cleanUsernameForDisplay(raw: String?): String =
+        stripBidiControls(raw)
+            .trim()
+            .trim('@')
+            .lowercase(Locale.ROOT)
+
+    /**
+     * Formats a username cleanly for standalone LTR display and clipboard copying: "@username".
+     * Returns empty string when blank. Never emits trailing '@' or invisible control chars.
+     */
+    fun formatUsername(raw: String?): String {
+        val clean = cleanUsernameForDisplay(raw)
+        return if (clean.isNotEmpty()) "@$clean" else ""
+    }
+
+    /**
+     * Wraps "@username" in Unicode LTR Isolate marks (U+2066 / U+2069) for embedding
+     * inside mixed Arabic RTL sentences (toasts, validation hints, errors) so BiDi never
+     * moves '@' to the right side of the username.
+     */
+    fun formatUsernameLtrInRtl(raw: String?): String {
+        val formatted = formatUsername(raw)
+        return if (formatted.isNotEmpty()) "\u2066$formatted\u2069" else ""
+    }
+
+    /**
+     * Strips invisible BiDi marks, leading '@' and surrounding whitespace and lowercases with Locale.ROOT.
+     * Does NOT delete invalid characters inside the name so validation can accurately inform the user.
      */
     fun canonicalizeUsername(raw: String?): String =
-        raw.orEmpty()
+        stripBidiControls(raw)
             .trim()
             .trimStart('@')
             .lowercase(Locale.ROOT)
 
     /**
-     * Keeps typing responsive in text fields: trims leading '@', rejects newlines/tabs,
-     * lowercases ASCII letters, and caps at 20 characters without swallowing Arabic/symbols
-     * so the user immediately sees why a character isn't allowed.
+     * Keeps typing responsive in text fields: strips BiDi marks and leading '@',
+     * rejects newlines/tabs, lowercases ASCII letters, and caps at 20 characters
+     * without swallowing Arabic/symbols so the user immediately sees why a character isn't allowed.
      */
     fun sanitizeUsernameInput(raw: String): String =
-        raw.replace("\n", "")
+        stripBidiControls(raw)
+            .replace("\n", "")
             .replace("\r", "")
             .replace("\t", "")
             .trimStart('@')

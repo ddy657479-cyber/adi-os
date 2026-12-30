@@ -163,7 +163,7 @@ class ConnectSocialRepository(
                 if (newUsername.isNotEmpty() && existingNewSnap != null && existingNewSnap.exists()) {
                     val ownerUid = existingNewSnap.getString("userId").orEmpty()
                     if (ownerUid != uid) {
-                        throw IllegalStateException("اسم المستخدم @$newUsername مستخدم بالفعل. اختر اسماً آخر.")
+                        throw IllegalStateException("اسم المستخدم ${ConnectQrHelper.formatUsernameLtrInRtl(newUsername)} مستخدم بالفعل. اختر اسماً آخر.")
                     }
                 }
 
@@ -417,12 +417,18 @@ class ConnectSocialRepository(
         val snap = db.collection("connect_profiles").document(userId).get().await()
         if (snap.exists()) {
             snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.copy(
+                    isVerified = snap.getBoolean("isVerified") == true,
+                    isVip = snap.getBoolean("isVip") == true,
+                    isBanned = snap.getBoolean("isBanned") == true,
+                    isMuted = snap.getBoolean("isMuted") == true
+                )
         } else null
     }.getOrNull()
 
     // --- Exact @username Search ---
     suspend fun searchByUsername(rawUsername: String): Result<ConnectProfile> {
-        val clean = ConnectQrHelper.canonicalizeUsername(rawUsername)
+        val clean = ConnectQrHelper.cleanUsernameForDisplay(rawUsername)
         val path = "connect_usernames/$clean"
         return try {
             requireUserId()
@@ -432,17 +438,23 @@ class ConnectSocialRepository(
             }
             val uSnap = db.collection("connect_usernames").document(clean).get().await()
             if (!uSnap.exists()) {
-                return Result.failure(IllegalArgumentException("لم يُعثر على حساب بالاسم @$clean."))
+                return Result.failure(IllegalArgumentException("لم يُعثر على حساب بالاسم ${ConnectQrHelper.formatUsernameLtrInRtl(clean)}."))
             }
             val targetUid = uSnap.getString("userId").orEmpty().trim()
             if (targetUid.isEmpty()) {
-                return Result.failure(IllegalStateException("بيانات اسم المستخدم @$clean غير مكتملة."))
+                return Result.failure(IllegalStateException("بيانات اسم المستخدم ${ConnectQrHelper.formatUsernameLtrInRtl(clean)} غير مكتملة."))
             }
             val pSnap = db.collection("connect_profiles").document(targetUid).get().await()
             if (!pSnap.exists()) {
-                return Result.failure(IllegalArgumentException("لم يُعثر على حساب نشط بالاسم @$clean."))
+                return Result.failure(IllegalArgumentException("لم يُعثر على حساب نشط بالاسم ${ConnectQrHelper.formatUsernameLtrInRtl(clean)}."))
             }
             val profile = pSnap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.copy(
+                    isVerified = pSnap.getBoolean("isVerified") == true,
+                    isVip = pSnap.getBoolean("isVip") == true,
+                    isBanned = pSnap.getBoolean("isBanned") == true,
+                    isMuted = pSnap.getBoolean("isMuted") == true
+                )
                 ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات الحساب."))
             Result.success(profile)
         } catch (e: CancellationException) {
@@ -514,7 +526,7 @@ class ConnectSocialRepository(
                             mapOf(
                                 "status" to FriendRequestStatus.PENDING.name,
                                 "fromName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
-                                "fromUsername" to myProfile.username.trim().trim('@').take(24),
+                                "fromUsername" to ConnectQrHelper.cleanUsernameForDisplay(myProfile.username).take(24),
                                 "fromPhotoUrl" to myProfile.photoUrl.take(45_000),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
@@ -530,10 +542,10 @@ class ConnectSocialRepository(
                     "fromUid" to uid,
                     "toUid" to target.userId,
                     "fromName" to myProfile.displayName.take(60).ifBlank { "مستخدم ADI" },
-                    "fromUsername" to myProfile.username.trim().trim('@').take(24),
+                    "fromUsername" to ConnectQrHelper.cleanUsernameForDisplay(myProfile.username).take(24),
                     "fromPhotoUrl" to myProfile.photoUrl.take(45_000),
                     "toName" to target.displayName.take(60).ifBlank { "مستخدم ADI" },
-                    "toUsername" to target.username.trim().trim('@').take(24),
+                    "toUsername" to ConnectQrHelper.cleanUsernameForDisplay(target.username).take(24),
                     "toPhotoUrl" to target.photoUrl.take(45_000),
                     "status" to FriendRequestStatus.PENDING.name,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -807,7 +819,7 @@ class ConnectSocialRepository(
                     "memberProfiles.${friend.friendUid}" to mapOf(
                         "displayName" to friend.displayName.take(60),
                         "photoUrl" to friend.photoUrl.take(45_000),
-                        "codename" to (if (friend.username.isNotBlank()) "@${friend.username}" else "ADI").take(30)
+                        "codename" to ConnectQrHelper.formatUsername(friend.username).ifBlank { "ADI" }.take(30)
                     ),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

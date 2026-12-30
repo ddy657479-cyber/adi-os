@@ -106,6 +106,8 @@ import kotlinx.coroutines.launch
 fun UserProfileScreen(
     profile: UserProfile?,
     publicUsername: String,
+    isVerifiedOverride: Boolean = false,
+    verifiedPeerUids: Set<String> = emptySet(),
     photoUrl: String?,
     bannerUrlOverride: String? = null,
     friends: List<ConnectFriend> = emptyList(),
@@ -465,7 +467,7 @@ fun UserProfileScreen(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         com.example.ui.components.VerifiedBadge(
-                                            isVerified = profile?.isVerified == true,
+                                            isVerified = profile?.isVerified == true || isVerifiedOverride,
                                             size = 18.dp
                                         )
                                     }
@@ -528,17 +530,19 @@ fun UserProfileScreen(
 
                                 // @username · Codename aligned directly below badges
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    val cleanUser = ConnectQrHelper.formatUsername(publicUsername)
                                     Text(
                                         text = buildString {
-                                            if (publicUsername.isNotBlank()) {
-                                                append("@$publicUsername")
+                                            if (cleanUser.isNotBlank()) {
+                                                append(cleanUser)
                                                 append(" · ")
                                             }
                                             append(codename)
                                         },
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.Medium,
+                                            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
                                         ),
                                         color = primary,
                                         maxLines = 1,
@@ -641,6 +645,7 @@ fun UserProfileScreen(
     if (showFriendsSheet) {
         ProfileFriendsSheet(
             friends = friends,
+            verifiedPeerUids = verifiedPeerUids,
             hideFriends = hideFriends,
             onToggleHideFriends = onToggleHideFriends,
             onOpenFriendProfile = { uid ->
@@ -659,6 +664,7 @@ fun UserProfileScreen(
     if (showAddFriendSheet) {
         ProfileAddFriendSheet(
             searchResult = searchResult,
+            verifiedPeerUids = verifiedPeerUids,
             searching = searching,
             searchError = searchError,
             onSearch = onSearchUsername,
@@ -682,6 +688,7 @@ fun UserProfileScreen(
 @Composable
 private fun ProfileAddFriendSheet(
     searchResult: ConnectProfile?,
+    verifiedPeerUids: Set<String> = emptySet(),
     searching: Boolean,
     searchError: String?,
     onSearch: (String) -> Unit,
@@ -760,17 +767,32 @@ private fun ProfileAddFriendSheet(
                     ) {
                         ConnectAvatar(searchResult.displayName, searchResult.photoUrl, size = 44.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = searchResult.displayName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = searchResult.displayName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                com.example.ui.components.VerifiedBadge(
+                                    isVerified = searchResult.isVerified || searchResult.userId in verifiedPeerUids,
+                                    size = 14.dp
+                                )
+                            }
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Text(
                                     text = searchResult.handleDisplay,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.primary
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -826,6 +848,7 @@ private fun ProfileStatCounter(
 @Composable
 private fun ProfileFriendsSheet(
     friends: List<ConnectFriend>,
+    verifiedPeerUids: Set<String> = emptySet(),
     hideFriends: Boolean,
     onToggleHideFriends: (Boolean) -> Unit,
     onOpenFriendProfile: (String) -> Unit,
@@ -909,18 +932,34 @@ private fun ProfileFriendsSheet(
                             ) {
                                 ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = friend.displayName,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (friend.username.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = friend.displayName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        com.example.ui.components.VerifiedBadge(
+                                            isVerified = friend.friendUid in verifiedPeerUids,
+                                            size = 14.dp
+                                        )
+                                    }
+                                    val formattedFriendUser = ConnectQrHelper.formatUsername(friend.username)
+                                    if (formattedFriendUser.isNotBlank()) {
                                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                             Text(
-                                                text = "\u200E@${friend.username.trim().trim('@')}",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                color = MaterialTheme.colorScheme.primary
+                                                text = formattedFriendUser,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1152,13 +1191,13 @@ private fun EditProfileView(
                                         "جاري التحقق من التوفر..." to MaterialTheme.colorScheme.onSurfaceVariant
                                     usernameAvailability is UsernameAvailability.Available &&
                                         usernameAvailability.username == canonicalUser ->
-                                        "@$canonicalUser متاح للحجز ✓" to primary
+                                        "${ConnectQrHelper.formatUsernameLtrInRtl(canonicalUser)} متاح للحجز ✓" to primary
                                     usernameAvailability is UsernameAvailability.Current &&
                                         usernameAvailability.username == canonicalUser ->
                                         "هذا هو اسم المستخدم الحالي لحسابك." to primary
                                     usernameAvailability is UsernameAvailability.Taken &&
                                         usernameAvailability.username == canonicalUser ->
-                                        "@$canonicalUser مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
+                                        "${ConnectQrHelper.formatUsernameLtrInRtl(canonicalUser)} مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
                                     usernameAvailability is UsernameAvailability.Error ->
                                         usernameAvailability.message to MaterialTheme.colorScheme.error
                                     else -> "حروف إنجليزية صغيرة (a-z)، أرقام، و(_) من 3 إلى 20 حرفاً." to MaterialTheme.colorScheme.onSurfaceVariant

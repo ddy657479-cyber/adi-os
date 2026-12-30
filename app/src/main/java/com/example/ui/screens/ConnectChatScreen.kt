@@ -158,6 +158,7 @@ fun ConnectChatScreen(
     aliasName: String = "",
     contactAliases: Map<String, String> = emptyMap(),
     peerProfile: com.example.data.ConnectProfile? = null,
+    verifiedPeerUids: Set<String> = emptySet(),
     onSetContactAlias: (String, String) -> Unit = { _, _ -> },
     busy: Boolean,
     mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
@@ -228,6 +229,9 @@ fun ConnectChatScreen(
     val roomPhoto = room.displayPhotoFor(currentUserId)
     val peerUid = if (isSelfChat) null else room.peerUid(currentUserId)
     val peerIsOnline = !isGroupLike && !isSelfChat && peerProfile?.showOnlineStatus == true && peerProfile.online
+    val peerIsVerified = !isGroupLike && !isSelfChat && (
+        peerProfile?.isVerified == true || (peerUid != null && peerUid in verifiedPeerUids)
+        )
 
     var draft by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
@@ -582,6 +586,7 @@ fun ConnectChatScreen(
                     isSelfChat = isSelfChat,
                     isMuted = isMuted,
                     peerOnline = peerIsOnline && typingUsers.isEmpty(),
+                    peerVerified = peerIsVerified,
                     onBack = onBack,
                     onStartCall = requestVoiceCall,
                     onStartVideoCall = requestVideoCall,

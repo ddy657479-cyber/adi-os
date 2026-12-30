@@ -56,9 +56,45 @@ class ConnectRepository(
                 .map { snap ->
                     if (snap.exists()) {
                         snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(
+                                isVerified = snap.getBoolean("isVerified") == true,
+                                isVip = snap.getBoolean("isVip") == true,
+                                isBanned = snap.getBoolean("isBanned") == true,
+                                isMuted = snap.getBoolean("isMuted") == true
+                            )
                     } else null
                 }
                 .guardStream(OperationType.GET, path, uid)
+        )
+    }
+
+    /**
+     * Observes another user's non-PII public profile (`connect_profiles/{targetUserId}`) in real time.
+     * Enforces that the caller is signed in without asserting targetUserId == callerUid.
+     */
+    fun observePublicConnectProfile(targetUserId: String): Flow<ConnectProfile?> = flow {
+        val callerUid = requireUserId()
+        val safeTarget = targetUserId.trim()
+        if (safeTarget.isEmpty()) {
+            emit(null)
+            return@flow
+        }
+        val path = "connect_profiles/$safeTarget"
+        emitAll(
+            db.collection("connect_profiles").document(safeTarget)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(
+                                isVerified = snap.getBoolean("isVerified") == true,
+                                isVip = snap.getBoolean("isVip") == true,
+                                isBanned = snap.getBoolean("isBanned") == true,
+                                isMuted = snap.getBoolean("isMuted") == true
+                            )
+                    } else null
+                }
+                .guardStream(OperationType.GET, path, callerUid)
         )
     }
 

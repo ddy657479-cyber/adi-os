@@ -144,11 +144,15 @@ fun AdiSideDrawerContent(
                         )
                         VerifiedBadge(isVerified = isVerified, size = 16.dp)
                     }
-                    if (username.isNotBlank()) {
+                    val formattedDrawerUser = com.example.core.ConnectQrHelper.formatUsername(username)
+                    if (formattedDrawerUser.isNotBlank()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
-                                text = "@$username",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                text = formattedDrawerUser,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                ),
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

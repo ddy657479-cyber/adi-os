@@ -279,15 +279,16 @@ fun ConnectProfileSheet(
             }
 
             if (profile.username.isNotBlank()) {
+                val cleanHandle = ConnectQrHelper.formatUsername(profile.username)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        AdiBadgePill("\u200E@${profile.username.trim().trim('@')}", MaterialTheme.colorScheme.primary)
+                        AdiBadgePill(cleanHandle, MaterialTheme.colorScheme.primary)
                     }
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString("@${profile.username.trim().trim('@')}"))
+                        clipboard.setText(AnnotatedString(cleanHandle))
                         AdiTopBanner.show("تم نسخ اسم المستخدم")
                     }) {
                         Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
@@ -342,13 +343,13 @@ fun ConnectProfileSheet(
                                 "جاري التحقق من التوفر..." to MaterialTheme.colorScheme.onSurfaceVariant
                             usernameAvailability is UsernameAvailability.Available &&
                                 usernameAvailability.username == canonicalUser ->
-                                "@$canonicalUser متاح للحجز ✓" to MaterialTheme.colorScheme.primary
+                                "${ConnectQrHelper.formatUsernameLtrInRtl(canonicalUser)} متاح للحجز ✓" to MaterialTheme.colorScheme.primary
                             usernameAvailability is UsernameAvailability.Current &&
                                 usernameAvailability.username == canonicalUser ->
                                 "هذا هو اسم المستخدم الحالي لحسابك." to MaterialTheme.colorScheme.primary
                             usernameAvailability is UsernameAvailability.Taken &&
                                 usernameAvailability.username == canonicalUser ->
-                                "@$canonicalUser مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
+                                "${ConnectQrHelper.formatUsernameLtrInRtl(canonicalUser)} مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
                             usernameAvailability is UsernameAvailability.Error ->
                                 usernameAvailability.message to MaterialTheme.colorScheme.error
                             else -> "حروف إنجليزية صغيرة وأرقام و(_) فقط (3–24)." to MaterialTheme.colorScheme.onSurfaceVariant
@@ -598,6 +599,7 @@ fun ConnectFriendsSheet(
     onOpenChat: (ConnectFriend) -> Unit,
     onOpenQr: () -> Unit,
     onOpenUserProfile: (String) -> Unit = {},
+    verifiedPeerUids: Set<String> = emptySet(),
     onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = friends, 1 = requests, 2 = search
@@ -683,13 +685,34 @@ fun ConnectFriendsSheet(
                                     ) {
                                         ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(friend.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (friend.username.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    friend.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                com.example.ui.components.VerifiedBadge(
+                                                    isVerified = friend.friendUid in verifiedPeerUids,
+                                                    size = 14.dp
+                                                )
+                                            }
+                                            val formattedFriendUser = ConnectQrHelper.formatUsername(friend.username)
+                                            if (formattedFriendUser.isNotBlank()) {
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                     Text(
-                                                        "\u200E@${friend.username.trim().trim('@')}",
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                        color = MaterialTheme.colorScheme.primary
+                                                        formattedFriendUser,
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -738,13 +761,34 @@ fun ConnectFriendsSheet(
                                         ) {
                                             ConnectAvatar(req.fromName, req.fromPhotoUrl, size = 40.dp)
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(req.fromName, style = MaterialTheme.typography.titleSmall)
-                                                if (req.fromUsername.isNotBlank()) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        req.fromName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    com.example.ui.components.VerifiedBadge(
+                                                        isVerified = req.fromUid in verifiedPeerUids,
+                                                        size = 14.dp
+                                                    )
+                                                }
+                                                val formattedReqUser = ConnectQrHelper.formatUsername(req.fromUsername)
+                                                if (formattedReqUser.isNotBlank()) {
                                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                         Text(
-                                                            "\u200E@${req.fromUsername.trim().trim('@')}",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            formattedReqUser,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontFamily = JetBrainsMonoFontFamily,
+                                                                textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
                                                 }
@@ -775,7 +819,22 @@ fun ConnectFriendsSheet(
                                         ) {
                                             ConnectAvatar(req.toName, req.toPhotoUrl, size = 40.dp, accent = MaterialTheme.colorScheme.secondary)
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(req.toName, style = MaterialTheme.typography.titleSmall)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        req.toName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    com.example.ui.components.VerifiedBadge(
+                                                        isVerified = req.toUid in verifiedPeerUids,
+                                                        size = 14.dp
+                                                    )
+                                                }
                                                 Text("بانتظار الموافقة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                             TextButton(onClick = { onDeclineOrCancel(req) }) {
@@ -883,9 +942,33 @@ fun ConnectFriendsSheet(
                                 ) {
                                     ConnectAvatar(searchResult.displayName, searchResult.photoUrl, size = 46.dp)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(searchResult.displayName, style = MaterialTheme.typography.titleMedium)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                searchResult.displayName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            com.example.ui.components.VerifiedBadge(
+                                                isVerified = searchResult.isVerified || searchResult.userId in verifiedPeerUids,
+                                                size = 15.dp
+                                            )
+                                        }
                                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            Text(searchResult.handleDisplay, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                            Text(
+                                                searchResult.handleDisplay,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         if (searchResult.bio.isNotBlank()) {
                                             Text(searchResult.bio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)

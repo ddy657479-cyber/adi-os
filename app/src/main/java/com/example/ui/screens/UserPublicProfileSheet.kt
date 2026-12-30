@@ -481,17 +481,19 @@ fun UserProfilePage(
                                                     ProfileBadgesRow(badges = profile.badges)
 
                                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                        val formattedHandle = com.example.core.ConnectQrHelper.formatUsername(profile.username)
                                                         Text(
                                                             text = buildString {
-                                                                if (profile.username.isNotBlank()) {
-                                                                    append("\u200E@${profile.username.trim().trim('@')}")
+                                                                if (formattedHandle.isNotBlank()) {
+                                                                    append(formattedHandle)
                                                                     append(" · ")
                                                                 }
                                                                 append(profile.codename.ifBlank { "ADI-USER" })
                                                             },
                                                             style = MaterialTheme.typography.labelMedium.copy(
                                                                 fontFamily = JetBrainsMonoFontFamily,
-                                                                fontWeight = FontWeight.Medium
+                                                                fontWeight = FontWeight.Medium,
+                                                                textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
                                                             ),
                                                             color = primary,
                                                             maxLines = 1,

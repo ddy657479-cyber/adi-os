@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class ThemeAccent(val labelAr: String, val subtitleAr: String) {
@@ -124,9 +125,13 @@ data class UserProfile(
     val bannerOffsetY: Double = 0.0,
     val bannerZoom: Double = 1.0,
     val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
+    @get:PropertyName("isVerified") @PropertyName("isVerified")
     val isVerified: Boolean = false,
+    @get:PropertyName("isVip") @PropertyName("isVip")
     val isVip: Boolean = false,
+    @get:PropertyName("isBanned") @PropertyName("isBanned")
     val isBanned: Boolean = false,
+    @get:PropertyName("isMuted") @PropertyName("isMuted")
     val isMuted: Boolean = false,
     val role: String = "user",
     @ServerTimestamp val createdAt: Timestamp? = null,

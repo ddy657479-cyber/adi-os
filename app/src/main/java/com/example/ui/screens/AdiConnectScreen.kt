@@ -352,6 +352,7 @@ fun AdiConnectScreen(
             aliasName = dmAlias,
             contactAliases = contactAliases,
             peerProfile = activePeerProfile?.takeIf { it.userId == dmPeerUid },
+            verifiedPeerUids = verifiedPeerUids,
             onSetContactAlias = onSetContactAlias,
             busy = busy,
             mediaUploadStatus = mediaUploadStatus,
@@ -726,18 +727,34 @@ fun AdiConnectScreen(
                                     ) {
                                         ConnectAvatar(req.fromName, req.fromPhotoUrl, size = 44.dp, accent = primary)
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = req.fromName,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (req.fromUsername.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = req.fromName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                com.example.ui.components.VerifiedBadge(
+                                                    isVerified = req.fromUid in verifiedPeerUids,
+                                                    size = 14.dp
+                                                )
+                                            }
+                                            val formattedFromUser = com.example.core.ConnectQrHelper.formatUsername(req.fromUsername)
+                                            if (formattedFromUser.isNotBlank()) {
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                                     Text(
-                                                        text = "\u200E@${req.fromUsername.trim().trim('@')}",
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                        color = primary
+                                                        text = formattedFromUser,
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                        ),
+                                                        color = primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -789,7 +806,22 @@ fun AdiConnectScreen(
                                     ) {
                                         ConnectAvatar(req.toName, req.toPhotoUrl, size = 44.dp, accent = secondary)
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(req.toName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = req.toName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                com.example.ui.components.VerifiedBadge(
+                                                    isVerified = req.toUid in verifiedPeerUids,
+                                                    size = 14.dp
+                                                )
+                                            }
                                             Text("بانتظار الموافقة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         TextButton(onClick = { onDeclineOrCancelRequest(req) }) {
@@ -1471,6 +1503,7 @@ fun AdiConnectScreen(
                 showQrDialog = true
             },
             onOpenUserProfile = onOpenUserProfile,
+            verifiedPeerUids = verifiedPeerUids,
             onDismiss = {
                 onClearUsernameSearch()
                 showFriendsSheet = false

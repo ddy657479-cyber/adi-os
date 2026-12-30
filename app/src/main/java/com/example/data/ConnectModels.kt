@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import com.example.core.ConnectQrHelper
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -171,18 +172,19 @@ data class ConnectProfile(
     val messagesCount: Int = 0,
     val groupsCount: Int = 0,
     val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
+    @get:PropertyName("isVerified") @PropertyName("isVerified")
     val isVerified: Boolean = false,
+    @get:PropertyName("isVip") @PropertyName("isVip")
     val isVip: Boolean = false,
+    @get:PropertyName("isBanned") @PropertyName("isBanned")
     val isBanned: Boolean = false,
+    @get:PropertyName("isMuted") @PropertyName("isMuted")
     val isMuted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val handleDisplay: String
-        get() {
-            val clean = username.trim().trim('@')
-            return if (clean.isNotBlank()) "\u200E@$clean" else codename
-        }
+        get() = ConnectQrHelper.formatUsername(username).ifBlank { codename }
 }
 
 @Keep

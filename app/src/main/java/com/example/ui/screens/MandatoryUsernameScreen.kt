@@ -140,9 +140,9 @@ fun MandatoryUsernameScreen(
                                 isChecking ->
                                     "جاري التحقق من توفر الاسم..." to MaterialTheme.colorScheme.onSurfaceVariant
                                 isAvailable ->
-                                    "@$canonical متاح للحجز ✓" to MaterialTheme.colorScheme.primary
+                                    "${ConnectQrHelper.formatUsernameLtrInRtl(canonical)} متاح للحجز ✓" to MaterialTheme.colorScheme.primary
                                 isTaken ->
-                                    "@$canonical مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
+                                    "${ConnectQrHelper.formatUsernameLtrInRtl(canonical)} مستخدم بالفعل — اختر اسماً آخر." to MaterialTheme.colorScheme.error
                                 availability is UsernameAvailability.Error ->
                                     availability.message to MaterialTheme.colorScheme.error
                                 else ->

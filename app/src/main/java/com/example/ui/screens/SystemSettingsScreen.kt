@@ -71,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.BuildConfig
-import com.example.core.AdiMessagingKeepAliveService
 import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectNotificationHelper
 import com.example.data.BlockedUser
@@ -102,7 +101,6 @@ fun SystemSettingsScreen(
     currentDeviceId: String,
     blockedUsers: List<BlockedUser> = emptyList(),
     inAppNotificationsEnabled: Boolean = true,
-    keepAliveEnabled: Boolean = true,
     appLockEnabled: Boolean = false,
     initialSection: String? = null,
     onConsumeInitialSection: () -> Unit = {},
@@ -110,7 +108,6 @@ fun SystemSettingsScreen(
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
     onToggleInAppNotifications: (Boolean) -> Unit = {},
-    onToggleKeepAlive: (Boolean) -> Unit = {},
     onUnblockUser: (String) -> Unit = {},
     onTestSound: () -> Unit,
     onUpdatePrivacyAndNotifications: (
@@ -146,8 +143,8 @@ fun SystemSettingsScreen(
     val listState = rememberLazyListState()
     var notifGranted by remember { mutableStateOf(ConnectNotificationHelper.hasNotificationPermission(context)) }
     var batteryUnrestricted by remember { mutableStateOf(ConnectNotificationHelper.isIgnoringBatteryOptimizations(context)) }
-    val bgServiceActive by AdiMessagingKeepAliveService.isRunning.collectAsState()
     val oneSignalDiag by AdiOneSignalManager.pushDiagnostics.collectAsState()
+    val oneSignalReady = AdiOneSignalManager.isConfigured()
     val oneSignalRestReady = AdiOneSignalManager.isRestApiConfigured()
 
     DisposableEffect(lifecycleOwner, context) {
@@ -451,26 +448,13 @@ fun SystemSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    SettingSwitchRow(
-                        icon = Icons.Default.NotificationsActive,
-                        title = "تشغيل الإشعارات خارج التطبيق",
-                        subtitle = if (bgServiceActive) {
-                            "مفعّلة — ضرورية لوصول الرسائل والمكالمات والتطبيق مغلق"
-                        } else {
-                            "ضرورية لوصول الرسائل والمكالمات عند إغلاق التطبيق"
-                        },
-                        checked = keepAliveEnabled,
-                        onCheckedChange = onToggleKeepAlive,
-                        testTag = "settings_keep_alive_switch"
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("حالة إشعارات الخلفية والمكالمات", style = MaterialTheme.typography.titleSmall)
+                            Text("حالة إشعارات OneSignal Push", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = oneSignalDiag,
                                 style = MaterialTheme.typography.bodySmall,
@@ -479,12 +463,12 @@ fun SystemSettingsScreen(
                         }
                         AdiBadgePill(
                             text = when {
-                                oneSignalRestReady -> "دفع مباشر"
-                                bgServiceActive -> "يعمل في الخلفية"
-                                else -> "متوقف"
+                                oneSignalRestReady -> "مفعّل"
+                                oneSignalReady -> "OneSignal جاهز"
+                                else -> "غير مضبوط"
                             },
                             color = when {
-                                oneSignalRestReady || bgServiceActive -> MaterialTheme.colorScheme.primary
+                                oneSignalRestReady || oneSignalReady -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.tertiary
                             }
                         )

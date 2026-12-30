@@ -66,7 +66,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AdiFirebaseProvider
-import com.example.core.AdiMessagingKeepAliveService
 import com.example.core.AdiOneSignalManager
 import com.example.core.ConnectLocalStore
 import com.example.core.ConnectNotificationHelper
@@ -234,7 +233,10 @@ private fun AdiOsRoot(
     val rootContext = LocalContext.current
     val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
     val guestStore = remember(rootContext) { GuestPreviewStore(rootContext.applicationContext) }
-    var guestMode by remember { mutableStateOf(guestStore.isGuestMode()) }
+    var guestMode by remember {
+        guestStore.setGuestMode(false)
+        mutableStateOf(false)
+    }
     var savedThemeAccent by remember { mutableStateOf(initialThemeAccent) }
     val updateScope = rememberCoroutineScope()
     val updateManager = remember(rootContext) { UpdateManager(rootContext) }
@@ -302,10 +304,6 @@ private fun AdiOsRoot(
                             guestStore.setGuestMode(false)
                             guestMode = false
                             currentUser = Firebase.auth.currentUser
-                        },
-                        onEnterGuestMode = {
-                            guestStore.setGuestMode(true)
-                            guestMode = true
                         }
                     )
                 }
@@ -458,6 +456,7 @@ private fun AdiAuthenticatedShell(
     val connectInAppNotificationsEnabled by connectVm.inAppNotificationsEnabled.collectAsStateWithLifecycle()
     val connectContactAliases by connectVm.contactAliases.collectAsStateWithLifecycle()
     val connectActivePeerProfile by connectVm.activePeerProfile.collectAsStateWithLifecycle()
+    val connectVerifiedPeerUids by connectVm.verifiedPeerUids.collectAsStateWithLifecycle()
     val connectThemeVersion by connectVm.roomThemeVersion.collectAsStateWithLifecycle()
     val connectSearchResult by connectVm.searchResult.collectAsStateWithLifecycle()
     val connectSearching by connectVm.searching.collectAsStateWithLifecycle()
@@ -493,7 +492,6 @@ private fun AdiAuthenticatedShell(
     var profileStartInEdit by remember { mutableStateOf(false) }
     var settingsInitialSection by remember { mutableStateOf<String?>(null) }
     var appLockEnabled by remember { mutableStateOf(localStore.isAppLockEnabled()) }
-    var keepAliveEnabled by remember { mutableStateOf(localStore.getKeepAliveServiceEnabled()) }
     var isAppUnlocked by remember { mutableStateOf(!localStore.isAppLockEnabled()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showFaqDialog by remember { mutableStateOf(false) }
@@ -508,9 +506,6 @@ private fun AdiAuthenticatedShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted || ConnectNotificationHelper.hasNotificationPermission(context)) {
-            if (localStore.getKeepAliveServiceEnabled()) {
-                AdiMessagingKeepAliveService.start(context, vm.databaseId)
-            }
             scope.launch {
                 AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
             }
@@ -590,16 +585,6 @@ private fun AdiAuthenticatedShell(
         }
     }
 
-    var usageBannerPulse by remember { mutableIntStateOf(0) }
-    var showUsageTemporarily by remember { mutableStateOf(false) }
-    LaunchedEffect(usageBannerPulse) {
-        if (usageBannerPulse > 0) {
-            showUsageTemporarily = true
-            kotlinx.coroutines.delay(3500L)
-            showUsageTemporarily = false
-        }
-    }
-
     LaunchedEffect(remoteThemeConfig.defaultTheme) {
         if (!localStore.hasSavedThemeAccent() && remoteThemeConfig.defaultTheme.isNotBlank() && profile == null) {
             onAccentChanged(remoteThemeConfig.resolvedAccent())
@@ -659,9 +644,6 @@ private fun AdiAuthenticatedShell(
                 Lifecycle.Event.ON_START -> {
                     ConnectNotificationHelper.isAppInForeground = true
                     connectVm.setPresence(true)
-                    if (localStore.getKeepAliveServiceEnabled() && ConnectNotificationHelper.hasNotificationPermission(context)) {
-                        AdiMessagingKeepAliveService.start(context, vm.databaseId)
-                    }
                     scope.launch {
                         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
                     }
@@ -729,7 +711,6 @@ private fun AdiAuthenticatedShell(
 
     val performSignOut: () -> Unit = {
         vm.soundEngine.stopAmbient()
-        AdiMessagingKeepAliveService.stop(context)
         scope.launch {
             withContext(NonCancellable) {
                 withTimeoutOrNull(2500L) {
@@ -1001,6 +982,8 @@ private fun AdiAuthenticatedShell(
                                     AdiModule.USER_PROFILE -> UserProfileScreen(
                                         profile = profile,
                                         publicUsername = connectProfile.username,
+                                        isVerifiedOverride = connectProfile.isVerified,
+                                        verifiedPeerUids = connectVerifiedPeerUids,
                                         photoUrl = photoUrl,
                                         bannerUrlOverride = connectProfile.bannerUrl,
                                         friends = connectFriends,
@@ -1047,7 +1030,6 @@ private fun AdiAuthenticatedShell(
                                         currentDeviceId = vm.currentDeviceId,
                                         blockedUsers = connectBlockedUsers,
                                         inAppNotificationsEnabled = connectInAppNotificationsEnabled,
-                                        keepAliveEnabled = keepAliveEnabled,
                                         appLockEnabled = appLockEnabled,
                                         initialSection = settingsInitialSection,
                                         onConsumeInitialSection = { settingsInitialSection = null },
@@ -1055,19 +1037,6 @@ private fun AdiAuthenticatedShell(
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onToggleInAppNotifications = connectVm::setInAppNotificationsEnabled,
-                                        onToggleKeepAlive = { enabled ->
-                                            localStore.setKeepAliveServiceEnabled(enabled)
-                                            keepAliveEnabled = enabled
-                                            if (enabled) {
-                                                if (ConnectNotificationHelper.hasNotificationPermission(context)) {
-                                                    AdiMessagingKeepAliveService.start(context, vm.databaseId)
-                                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                }
-                                            } else {
-                                                AdiMessagingKeepAliveService.stop(context)
-                                            }
-                                        },
                                         onUnblockUser = connectVm::unblockUser,
                                         onTestSound = vm::playSuccess,
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
@@ -1114,6 +1083,7 @@ private fun AdiAuthenticatedShell(
                                         mutedRoomIds = connectMutedRoomIds,
                                         contactAliases = connectContactAliases,
                                         activePeerProfile = connectActivePeerProfile,
+                                        verifiedPeerUids = connectVerifiedPeerUids,
                                         onSetContactAlias = connectVm::setContactAlias,
                                         roomThemeVersion = connectThemeVersion,
                                         getRoomTheme = connectVm::getRoomTheme,
@@ -1197,7 +1167,6 @@ private fun AdiAuthenticatedShell(
                                                 UsageKind.GROUP_MESSAGES
                                             }
                                             if (checkSendAllowed(kind)) {
-                                                usageBannerPulse++
                                                 connectVm.sendMessage(room, text, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, kind) }
                                                     onDone()
@@ -1206,7 +1175,6 @@ private fun AdiAuthenticatedShell(
                                         },
                                         onSendSticker = { room, sticker, replyTo ->
                                             if (checkSendAllowed(UsageKind.MESSAGES)) {
-                                                usageBannerPulse++
                                                 connectVm.sendSticker(room, sticker, replyTo)
                                                 scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
                                             }
@@ -1214,7 +1182,6 @@ private fun AdiAuthenticatedShell(
                                         onSendVoiceClip = { room, clip, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.VOICE_NOTES)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.AUDIO)) {
-                                                usageBannerPulse++
                                                 connectVm.sendVoiceClip(room, clip, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.AUDIO) }
                                                     onDone()
@@ -1224,7 +1191,6 @@ private fun AdiAuthenticatedShell(
                                         onSendImage = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.IMAGES)) {
-                                                usageBannerPulse++
                                                 connectVm.sendImageMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.IMAGES) }
                                                     onDone()
@@ -1234,7 +1200,6 @@ private fun AdiAuthenticatedShell(
                                         onSendVideo = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.VIDEO)) {
-                                                usageBannerPulse++
                                                 connectVm.sendVideoMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.VIDEO) }
                                                     onDone()
@@ -1244,7 +1209,6 @@ private fun AdiAuthenticatedShell(
                                         onSendFile = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.MESSAGES)) {
-                                                usageBannerPulse++
                                                 connectVm.sendFileMessage(room, uri, replyTo) {
                                                     scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.MESSAGES) }
                                                     onDone()
@@ -1464,7 +1428,7 @@ private fun AdiAuthenticatedShell(
                 if (currentModule == AdiModule.CONNECT && !isCurrentUserBanned) {
                     val remainingMsgs = todayUsage.remainingFor(UsageKind.MESSAGES, limitsConfig, isCurrentUserVip)
                     val capMsgs = limitsConfig.limitFor(UsageKind.MESSAGES, isCurrentUserVip)
-                    if (remainingMsgs < 10 || showUsageTemporarily) {
+                    if (remainingMsgs <= 10) {
                         DailyUsagePill(
                             label = "الرسائل المتبقية اليوم",
                             remaining = remainingMsgs,

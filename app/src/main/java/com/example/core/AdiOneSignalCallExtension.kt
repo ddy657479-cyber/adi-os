@@ -7,8 +7,8 @@ import com.onesignal.notifications.INotificationServiceExtension
 
 /**
  * OneSignal v5 background extension executed even when the app process is killed.
- * Ensures the "calls" NotificationChannel exists, wakes up the optional KeepAliveService,
- * and presents the full-screen incoming call UI, looping ringtone, and vibration immediately.
+ * Ensures the "calls" NotificationChannel exists and presents the full-screen incoming
+ * call UI, looping ringtone, and vibration immediately via OneSignal Push.
  */
 @Keep
 class AdiOneSignalCallExtension : INotificationServiceExtension {
@@ -39,14 +39,6 @@ class AdiOneSignalCallExtension : INotificationServiceExtension {
                 // Prevent OneSignal's plain notification only when our native full-screen call alert can post
                 if (ConnectNotificationHelper.hasNotificationPermission(context)) {
                     event.preventDefault()
-                }
-
-                // Wake up foreground listener service when enabled (default ON)
-                if (ConnectLocalStore(context).getKeepAliveServiceEnabled()) {
-                    val dbId = AdiOneSignalManager.getLastDatabaseId(context)
-                    if (dbId.isNotBlank()) {
-                        AdiMessagingKeepAliveService.start(context, dbId)
-                    }
                 }
 
                 if (ConnectNotificationHelper.claimNotificationEvent("call:$callId")) {

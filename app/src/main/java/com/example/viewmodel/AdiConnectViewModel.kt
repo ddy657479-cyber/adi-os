@@ -61,6 +61,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -210,6 +212,10 @@ class AdiConnectViewModel(
     private val _activePeerProfile = MutableStateFlow<ConnectProfile?>(null)
     val activePeerProfile: StateFlow<ConnectProfile?> = _activePeerProfile.asStateFlow()
 
+    private val _verifiedPeerUids = MutableStateFlow<Set<String>>(emptySet())
+    val verifiedPeerUids: StateFlow<Set<String>> = _verifiedPeerUids.asStateFlow()
+    private val verifiedPeerJobs = mutableMapOf<String, Job>()
+
     fun setContactAlias(uid: String, alias: String) {
         if (uid.isBlank()) return
         val cleaned = alias.trim().take(60)
@@ -343,6 +349,7 @@ class AdiConnectViewModel(
     private var messageListenerJob: Job? = null
     private var typingListenerJob: Job? = null
     private var peerProfileListenerJob: Job? = null
+    private var viewedProfileListenerJob: Job? = null
     private var typingResetJob: Job? = null
     private var playbackProgressJob: Job? = null
     private var lastTypingSent = false
@@ -382,6 +389,57 @@ class AdiConnectViewModel(
                     if (profile != null) {
                         _myProfile.value = profile
                         _profileLoaded.value = true
+                        updateVerifiedPeerCache(currentUserId, profile.isVerified)
+                    }
+                }
+        }
+
+        // Real-time sync of verifiedPeerUids for all direct peers, friends, requests, and search result
+        viewModelScope.launch {
+            combine(
+                roomsState,
+                friendsState,
+                friendRequestsState,
+                _searchResult
+            ) { rState, fState, reqState, search ->
+                val uids = LinkedHashSet<String>()
+                (rState as? UiState.Success)?.data.orEmpty().forEach { room ->
+                    if (!room.isSelfChat(currentUserId)) {
+                        room.peerUid(currentUserId)?.takeIf { it.isNotBlank() }?.let { uids.add(it) }
+                    }
+                }
+                (fState as? UiState.Success)?.data.orEmpty().forEach { friend ->
+                    if (friend.friendUid.isNotBlank()) uids.add(friend.friendUid)
+                }
+                (reqState as? UiState.Success)?.data.orEmpty().forEach { req ->
+                    if (req.fromUid.isNotBlank() && req.fromUid != currentUserId) uids.add(req.fromUid)
+                    if (req.toUid.isNotBlank() && req.toUid != currentUserId) uids.add(req.toUid)
+                }
+                search?.userId?.takeIf { it.isNotBlank() && it != currentUserId }?.let { uids.add(it) }
+                uids.take(80).toSet()
+            }
+                .distinctUntilChanged()
+                .collect { desiredUids ->
+                    val stale = verifiedPeerJobs.keys.filter { it !in desiredUids }
+                    stale.forEach { uid ->
+                        verifiedPeerJobs.remove(uid)?.cancel()
+                        _verifiedPeerUids.value = _verifiedPeerUids.value - uid
+                    }
+                    desiredUids.forEach { uid ->
+                        if (uid !in verifiedPeerJobs) {
+                            verifiedPeerJobs[uid] = viewModelScope.launch {
+                                connectRepo.observePublicConnectProfile(uid)
+                                    .catch { err ->
+                                        val fs = generateSequence(err) { it.cause }
+                                            .filterIsInstance<FirebaseFirestoreException>()
+                                            .firstOrNull()
+                                        if (fs == null && err is CancellationException) throw err
+                                    }
+                                    .collect { peer ->
+                                        updateVerifiedPeerCache(uid, peer?.isVerified == true)
+                                    }
+                            }
+                        }
                     }
                 }
         }
@@ -430,7 +488,7 @@ class AdiConnectViewModel(
                     if (isNewRoom) {
                         knownRoomIds.add(room.id)
                         val rType = ConnectRoomType.fromRaw(room.roomType)
-                        val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
+                        val allowAlert = ConnectNotificationHelper.isAppInForeground && inAppAllowed
                         if ((rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC) &&
                             room.ownerId != currentUserId &&
                             prof.notifyGroups &&
@@ -439,17 +497,7 @@ class AdiConnectViewModel(
                             allowAlert
                         ) {
                             val title = room.displayTitleFor(currentUserId)
-                            if (ConnectNotificationHelper.claimNotificationEvent("group_add:${room.id}")) {
-                                ConnectNotificationHelper.showMessageNotification(
-                                    context = appContext,
-                                    roomId = room.id,
-                                    title = "تمت إضافتك لمجموعة جديدة",
-                                    body = title
-                                )
-                            }
-                            if (ConnectNotificationHelper.isAppInForeground) {
-                                emitFeedback("تمت إضافتك لمجموعة جديدة: $title")
-                            }
+                            emitFeedback("تمت إضافتك لمجموعة جديدة: $title")
                             adiRepo.addNotification(
                                 userId = currentUserId,
                                 title = "إضافة لمجموعة جديدة",
@@ -475,28 +523,15 @@ class AdiConnectViewModel(
                             } else {
                                 prof.notifyMessages && localStore.getNotifyMessages()
                             }
-                            val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
+                            val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else false
                             if (notifyAllowed && !localStore.isRoomMuted(room.id) && allowAlert) {
-                                if (ConnectNotificationHelper.isAppInForeground) {
-                                    soundEngine.playPulse()
-                                }
+                                soundEngine.playPulse()
                                 val notifTitle = room.displayTitleFor(currentUserId)
                                 val senderPrefix = if (isGroupRoom && room.lastMessageSenderName.isNotBlank()) {
                                     "${room.lastMessageSenderName}: "
                                 } else ""
                                 val body = "$senderPrefix${room.lastMessageText.ifBlank { "رسالة جديدة" }}"
-                                if (ConnectNotificationHelper.isAppInForeground) {
-                                    emitFeedback("رسالة جديدة من $notifTitle")
-                                }
-                                val eventKey = "msg:${room.id}:$msgTime:${room.lastMessageSenderId}"
-                                if (ConnectNotificationHelper.claimNotificationEvent(eventKey)) {
-                                    ConnectNotificationHelper.showMessageNotification(
-                                        context = appContext,
-                                        roomId = room.id,
-                                        title = notifTitle,
-                                        body = body
-                                    )
-                                }
+                                emitFeedback("رسالة جديدة من $notifTitle")
                                 adiRepo.addNotification(
                                     userId = currentUserId,
                                     title = "رسالة جديدة من $notifTitle",
@@ -528,25 +563,15 @@ class AdiConnectViewModel(
                 reqs.forEach { req ->
                     if (req.id !in knownRequestIds) {
                         knownRequestIds.add(req.id)
-                        val allowAlert = if (ConnectNotificationHelper.isAppInForeground) inAppAllowed else true
+                        val allowAlert = ConnectNotificationHelper.isAppInForeground && inAppAllowed
                         if (req.toUid == currentUserId &&
                             FriendRequestStatus.fromRaw(req.status) == FriendRequestStatus.PENDING &&
                             prof.notifyFriendRequests &&
                             localStore.getNotifyFriendRequests() &&
                             allowAlert
                         ) {
-                            if (ConnectNotificationHelper.isAppInForeground) {
-                                soundEngine.playPulse()
-                                emitFeedback("طلب صداقة جديد من ${req.fromName}")
-                            }
-                            if (ConnectNotificationHelper.claimNotificationEvent("req:${req.id}")) {
-                                ConnectNotificationHelper.showMessageNotification(
-                                    context = appContext,
-                                    roomId = "",
-                                    title = "طلب صداقة جديد",
-                                    body = "أرسل لك ${req.fromName} طلب صداقة داخل ADI CONNECT"
-                                )
-                            }
+                            soundEngine.playPulse()
+                            emitFeedback("طلب صداقة جديد من ${req.fromName}")
                             adiRepo.addNotification(
                                 userId = currentUserId,
                                 title = "طلب صداقة جديد",
@@ -561,7 +586,6 @@ class AdiConnectViewModel(
 
         // Watch incoming voice & video calls
         var lastNotifiedCallId: String? = null
-        var lastRingingCall: ConnectCall? = null
         viewModelScope.launch {
             activeCallsState.collect { st ->
                 if (st !is UiState.Success) return@collect
@@ -586,45 +610,15 @@ class AdiConnectViewModel(
                 }
                 _incomingCall.value = ringing
                 if (ringing != null) {
-                    lastRingingCall = ringing
-                    AdiCallRingtoneManager.start(appContext, ringing.id)
-                    if (ringing.id != lastNotifiedCallId) {
-                        lastNotifiedCallId = ringing.id
-                        if (ConnectNotificationHelper.claimNotificationEvent("call:${ringing.id}")) {
-                            ConnectNotificationHelper.showIncomingCallNotification(
-                                context = appContext,
-                                callId = ringing.id,
-                                roomId = ringing.roomId,
-                                callerUid = ringing.callerUid,
-                                callerName = ringing.callerName.ifBlank { ringing.roomTitle },
-                                callerPhotoUrl = ringing.callerPhotoUrl,
-                                roomTitle = ringing.roomTitle,
-                                isVideo = ringing.isVideoCall,
-                                isGroup = ringing.isGroupCall,
-                                launchFullScreenDirectly = false
-                            )
-                        }
+                    // Background incoming/missed call alerts are delivered exclusively via OneSignal Push.
+                    if (ConnectNotificationHelper.isAppInForeground) {
+                        AdiCallRingtoneManager.start(appContext, ringing.id)
                     }
+                    lastNotifiedCallId = ringing.id
                 } else {
-                    val prev = lastRingingCall
                     lastNotifiedCallId?.let { oldId ->
                         ConnectNotificationHelper.cancelCallNotification(appContext, oldId)
                     }
-                    if (prev != null &&
-                        prev.id !in answeredCallIds &&
-                        prev.id !in dismissedCallIds &&
-                        prev.id != activeId
-                    ) {
-                        if (ConnectNotificationHelper.claimNotificationEvent("missed:${prev.id}")) {
-                            ConnectNotificationHelper.showMissedCallNotification(
-                                context = appContext,
-                                roomId = prev.roomId,
-                                callerName = prev.callerName.ifBlank { prev.roomTitle },
-                                isVideo = prev.isVideoCall
-                            )
-                        }
-                    }
-                    lastRingingCall = null
                     lastNotifiedCallId = null
                     AdiCallRingtoneManager.stop()
                 }
@@ -1090,20 +1084,46 @@ class AdiConnectViewModel(
         }
     }
 
+    private fun updateVerifiedPeerCache(uid: String, isVerified: Boolean) {
+        if (uid.isBlank()) return
+        val current = _verifiedPeerUids.value
+        val next = if (isVerified) current + uid else current - uid
+        if (next != current) {
+            _verifiedPeerUids.value = next
+        }
+    }
+
     fun openUserProfile(userId: String) {
         if (userId.isBlank()) return
+        viewedProfileListenerJob?.cancel()
         _viewedProfileState.value = UiState.Loading
-        viewModelScope.launch {
-            val loaded = socialRepo.fetchUserProfile(userId)
-            if (loaded != null) {
-                _viewedProfileState.value = UiState.Success(loaded)
-            } else {
-                _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
-            }
+        viewedProfileListenerJob = viewModelScope.launch {
+            var emittedAny = false
+            connectRepo.observePublicConnectProfile(userId)
+                .catch { error ->
+                    val fs = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fs == null && error is CancellationException) throw error
+                    if (!emittedAny) {
+                        _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
+                    }
+                }
+                .collect { loaded ->
+                    emittedAny = true
+                    if (loaded != null) {
+                        _viewedProfileState.value = UiState.Success(loaded)
+                        updateVerifiedPeerCache(loaded.userId.ifBlank { userId }, loaded.isVerified)
+                    } else {
+                        _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
+                    }
+                }
         }
     }
 
     fun closeUserProfile() {
+        viewedProfileListenerJob?.cancel()
+        viewedProfileListenerJob = null
         _viewedProfileState.value = null
     }
 
@@ -1129,7 +1149,7 @@ class AdiConnectViewModel(
                 peerUid = friend.friendUid,
                 peerName = friend.displayName,
                 peerPhotoUrl = friend.photoUrl,
-                peerCodename = if (friend.username.isNotBlank()) "@${friend.username}" else "ADI"
+                peerCodename = ConnectQrHelper.formatUsername(friend.username).ifBlank { "ADI" }
             )
             _busy.value = false
             result.onSuccess { roomId -> openRoom(roomId) }
@@ -1186,14 +1206,34 @@ class AdiConnectViewModel(
 
         peerProfileListenerJob?.cancel()
         _activePeerProfile.value = null
-        val peerUid = (roomsState.value as? UiState.Success)?.data
-            ?.firstOrNull { it.id == roomId }
-            ?.peerUid(currentUserId)
-        if (!peerUid.isNullOrBlank()) {
-            peerProfileListenerJob = viewModelScope.launch {
-                connectRepo.observeConnectProfile(peerUid)
-                    .catch { /* keep quiet if unavailable */ }
-                    .collect { profile -> _activePeerProfile.value = profile }
+        peerProfileListenerJob = viewModelScope.launch {
+            var activeObservedPeerUid: String? = null
+            var innerJob: Job? = null
+            roomsState.collect { st ->
+                val room = (st as? UiState.Success)?.data?.firstOrNull { it.id == roomId }
+                val resolvedPeerUid = if (room != null && !room.isSelfChat(currentUserId)) {
+                    room.peerUid(currentUserId)?.takeIf { it.isNotBlank() }
+                } else null
+                if (resolvedPeerUid == activeObservedPeerUid) return@collect
+                activeObservedPeerUid = resolvedPeerUid
+                innerJob?.cancel()
+                if (resolvedPeerUid == null) {
+                    _activePeerProfile.value = null
+                } else {
+                    innerJob = viewModelScope.launch {
+                        connectRepo.observePublicConnectProfile(resolvedPeerUid)
+                            .catch { err ->
+                                val fs = generateSequence(err) { it.cause }
+                                    .filterIsInstance<FirebaseFirestoreException>()
+                                    .firstOrNull()
+                                if (fs == null && err is CancellationException) throw err
+                            }
+                            .collect { profile ->
+                                _activePeerProfile.value = profile
+                                updateVerifiedPeerCache(resolvedPeerUid, profile?.isVerified == true)
+                            }
+                    }
+                }
             }
         }
     }
@@ -2068,7 +2108,7 @@ class AdiConnectViewModel(
                 peerUid = status.userId,
                 peerName = status.displayName,
                 peerPhotoUrl = status.photoUrl,
-                peerCodename = if (status.username.isNotBlank()) "@${status.username}" else "ADI"
+                peerCodename = ConnectQrHelper.formatUsername(status.username).ifBlank { "ADI" }
             )
             result.onSuccess { roomId ->
                 val targetRoom = (roomsState.value as? UiState.Success)?.data?.firstOrNull { it.id == roomId }

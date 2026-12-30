@@ -507,7 +507,12 @@ fun AdiBadgePill(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                textDirection = if (text.startsWith("@")) {
+                    androidx.compose.ui.text.style.TextDirection.Ltr
+                } else {
+                    androidx.compose.ui.text.style.TextDirection.ContentOrRtl
+                }
             ),
             color = color,
             maxLines = 1,

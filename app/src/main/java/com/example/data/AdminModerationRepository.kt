@@ -89,18 +89,25 @@ class AdminModerationRepository(
         )
         db.collection("users").document(targetUid).set(updates, SetOptions.merge()).await()
         Log.d(TAG, "setUserFlag users/$targetUid.$field=$value SUCCESS")
-        runCatching {
-            db.collection("connect_profiles").document(targetUid).set(updates, SetOptions.merge()).await()
+        val cpRef = db.collection("connect_profiles").document(targetUid)
+        val cpSnap = runCatching { cpRef.get().await() }.getOrNull()
+        if (cpSnap?.exists() == true) {
+            cpRef.set(updates, SetOptions.merge()).await()
             Log.d(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value SUCCESS")
-        }.onFailure { err ->
-            Log.w(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value FAILED: ${err.message}", err)
+        } else {
+            runCatching {
+                cpRef.set(updates, SetOptions.merge()).await()
+                Log.d(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value SUCCESS (fallback)")
+            }.onFailure { err ->
+                Log.w(TAG, "setUserFlag connect_profiles/$targetUid.$field=$value skipped/missing: ${err.message}")
+            }
         }
         adminRepo.writeAuditLog(actionLabel, targetUid, "$field = $value")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.e(TAG, "setUserFlag users/$targetUid.$field=$value FAILED: ${e.message}", e)
+        Log.e(TAG, "setUserFlag $targetUid.$field=$value FAILED: ${e.message}", e)
         Result.failure(e)
     }
 

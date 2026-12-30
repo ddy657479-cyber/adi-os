@@ -321,11 +321,19 @@ private fun AdminUserCard(
                         )
                         VerifiedBadge(isVerified = user.isVerified, size = 15.dp)
                     }
-                    Text(
-                        text = if (user.username.isNotBlank()) "\u200E@${user.username.trim().trim('@')}" else user.uid.take(12),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    val formattedAdminUser = com.example.core.ConnectQrHelper.formatUsername(user.username)
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                    ) {
+                        Text(
+                            text = formattedAdminUser.ifBlank { user.uid.take(12) },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                            ),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
                         text = "اليوم: ${user.todayMessages} رسالة • ${user.todayImages} صورة • ${user.todayAudio} صوت • ${user.todayVideo} فيديو",
                         style = MaterialTheme.typography.labelSmall,

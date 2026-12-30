@@ -73,6 +73,12 @@ class AdiRepository(
                 .map { snap ->
                     if (snap.exists()) {
                         snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(
+                                isVerified = snap.getBoolean("isVerified") == true,
+                                isVip = snap.getBoolean("isVip") == true,
+                                isBanned = snap.getBoolean("isBanned") == true,
+                                isMuted = snap.getBoolean("isMuted") == true
+                            )
                     } else null
                 }
                 .catch { error ->

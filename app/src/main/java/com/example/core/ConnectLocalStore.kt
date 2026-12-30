@@ -172,14 +172,6 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply()
     }
 
-    /** Background notifications listener service — ON by default; user can toggle it off manually in settings. */
-    fun getKeepAliveServiceEnabled(): Boolean =
-        prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, true)
-
-    fun setKeepAliveServiceEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_KEEP_ALIVE_ENABLED, enabled).apply()
-    }
-
     fun getHideFriendsList(): Boolean =
         prefs.getBoolean(KEY_HIDE_FRIENDS, false)
 
@@ -237,7 +229,6 @@ class ConnectLocalStore(context: Context) {
         const val KEY_THEME_ACCENT = "selected_theme_accent"
         const val KEY_LAST_EMAIL = "last_used_email"
         const val KEY_IN_APP_NOTIFICATIONS = "in_app_notifications"
-        const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_service_enabled"
         const val KEY_HIDE_FRIENDS = "hide_friends_list"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         const val KEY_APP_LOCK_SALT = "app_lock_salt"
