@@ -104,9 +104,9 @@ fun MandatoryUsernameScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (displayName.isNotBlank()) {
-                    "أهلاً $displayName — اسم المستخدم (@username) إلزامي لإكمال حسابك والبدء في المراسلة."
+                    "أهلاً $displayName — اسم المستخدم (\u2066@username\u2069) إلزامي لإكمال حسابك والبدء في المراسلة."
                 } else {
-                    "اسم المستخدم (@username) إلزامي لإكمال حسابك والبدء في المراسلة."
+                    "اسم المستخدم (\u2066@username\u2069) إلزامي لإكمال حسابك والبدء في المراسلة."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

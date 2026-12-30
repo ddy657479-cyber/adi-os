@@ -155,14 +155,13 @@ fun ConnectForwardSheet(
                     }
                 }
 
-                items(availableRooms, key = { it.id }) { room ->
+                items(availableRooms, key = { it.id.ifBlank { "${it.directKey}_${it.title.hashCode()}" } }) { room ->
                     val isSelected = room.id in selectedRoomIds
                     val isGroup = ConnectRoomType.fromRaw(room.roomType) != ConnectRoomType.DIRECT
                     val peerUid = room.peerUid(currentUserId)
                     val realTitle = room.displayTitleFor(currentUserId)
-                    val displayTitle = if (!isGroup && !peerUid.isNullOrBlank() && !contactAliases[peerUid].isNullOrBlank()) {
-                        contactAliases[peerUid]!!
-                    } else realTitle
+                    val alias = if (!isGroup && !peerUid.isNullOrBlank()) contactAliases[peerUid] else null
+                    val displayTitle = alias?.takeIf { it.isNotBlank() } ?: realTitle
                     val photo = room.displayPhotoFor(currentUserId)
 
                     Row(

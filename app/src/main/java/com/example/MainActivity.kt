@@ -155,14 +155,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Step 1: Configure App Check with launch intent before UI, ViewModels, or Firebase calls
-        configureAppCheck(this, intent)
-        ConnectNotificationHelper.ensureChannel(this)
-        handleIncomingIntent(intent)
+        runCatching { configureAppCheck(this, intent) }
+        runCatching { ConnectNotificationHelper.ensureChannel(this) }
+        runCatching { handleIncomingIntent(intent) }
 
         // Load persisted theme mode synchronously before first Compose frame
-        val initialThemeAccent = ConnectLocalStore(applicationContext).getSavedThemeAccent()
+        val initialThemeAccent = runCatching {
+            ConnectLocalStore(applicationContext).getSavedThemeAccent()
+        }.getOrDefault(ThemeAccent.EMERALD)
 
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
 
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -187,33 +189,37 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val roomId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID)
-            ?.takeIf { it.isNotBlank() }
-            ?: intent.getStringExtra("roomId")
-        if (!roomId.isNullOrBlank()) {
-            pendingOpenRoomId.value = roomId
-        }
-        val answerCallId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_ANSWER_CALL_ID)
-            ?.takeIf { it.isNotBlank() }
-        if (!answerCallId.isNullOrBlank()) {
-            pendingAnswerCallId.value = answerCallId
-        }
-        val dataUri = intent.data
-        val isUserQr = dataUri != null &&
-            dataUri.scheme.equals("adiconnect", ignoreCase = true) &&
-            dataUri.host.equals("user", ignoreCase = true)
-        if (isUserQr) {
-            pendingInviteCode.value = dataUri.toString()
-            return
-        }
-        val extraInvite = intent.getStringExtra(ConnectNotificationHelper.EXTRA_INVITE_CODE)
-        val uriInvite = dataUri?.takeIf {
-            it.scheme.equals("adiconnect", ignoreCase = true) &&
-                it.host.equals("invite", ignoreCase = true)
-        }?.toString()
-        val parsedCode = ConnectNotificationHelper.extractInviteCode(extraInvite ?: uriInvite)
-        if (parsedCode.isNotBlank()) {
-            pendingInviteCode.value = parsedCode
+        runCatching {
+            val roomId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_OPEN_CONNECT_ROOM_ID)
+                ?.takeIf { it.isNotBlank() }
+                ?: intent.getStringExtra("roomId")
+            if (!roomId.isNullOrBlank()) {
+                pendingOpenRoomId.value = roomId
+            }
+            val answerCallId = intent.getStringExtra(ConnectNotificationHelper.EXTRA_ANSWER_CALL_ID)
+                ?.takeIf { it.isNotBlank() }
+            if (!answerCallId.isNullOrBlank()) {
+                pendingAnswerCallId.value = answerCallId
+            }
+            val dataUri = intent.data
+            val isUserQr = dataUri != null &&
+                dataUri.scheme.equals("adiconnect", ignoreCase = true) &&
+                dataUri.host.equals("user", ignoreCase = true)
+            if (isUserQr) {
+                pendingInviteCode.value = dataUri.toString()
+                return
+            }
+            val extraInvite = intent.getStringExtra(ConnectNotificationHelper.EXTRA_INVITE_CODE)
+            val uriInvite = dataUri?.takeIf {
+                it.scheme.equals("adiconnect", ignoreCase = true) &&
+                    it.host.equals("invite", ignoreCase = true)
+            }?.toString()
+            val parsedCode = ConnectNotificationHelper.extractInviteCode(extraInvite ?: uriInvite)
+            if (parsedCode.isNotBlank()) {
+                pendingInviteCode.value = parsedCode
+            }
+        }.onFailure { err ->
+            android.util.Log.w("MainActivity", "Failed to parse incoming intent: ${err.message}")
         }
     }
 }
@@ -229,7 +235,7 @@ private fun AdiOsRoot(
     onConsumeAnswerCall: () -> Unit
 ) {
     var showSplash by remember { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
     val rootContext = LocalContext.current
     val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
     val guestStore = remember(rootContext) { GuestPreviewStore(rootContext.applicationContext) }
@@ -262,8 +268,8 @@ private fun AdiOsRoot(
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        runCatching { Firebase.auth.addAuthStateListener(listener) }
+        onDispose { runCatching { Firebase.auth.removeAuthStateListener(listener) } }
     }
 
     val isMandatoryUpdateBlocking = when (val s = updateUiState) {
@@ -457,12 +463,14 @@ private fun AdiAuthenticatedShell(
     val connectContactAliases by connectVm.contactAliases.collectAsStateWithLifecycle()
     val connectActivePeerProfile by connectVm.activePeerProfile.collectAsStateWithLifecycle()
     val connectVerifiedPeerUids by connectVm.verifiedPeerUids.collectAsStateWithLifecycle()
+    val connectOnlinePeerUids by connectVm.onlinePeerUids.collectAsStateWithLifecycle()
     val connectThemeVersion by connectVm.roomThemeVersion.collectAsStateWithLifecycle()
     val connectSearchResult by connectVm.searchResult.collectAsStateWithLifecycle()
     val connectSearching by connectVm.searching.collectAsStateWithLifecycle()
     val connectSearchError by connectVm.searchError.collectAsStateWithLifecycle()
     val connectUsernameAvailability by connectVm.usernameAvailability.collectAsStateWithLifecycle()
     val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
+    val connectViewedFriendsState by connectVm.viewedFriendsState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
     val connectFailedMediaUpload by connectVm.failedMediaUpload.collectAsStateWithLifecycle()
@@ -581,7 +589,7 @@ private fun AdiAuthenticatedShell(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !ConnectNotificationHelper.hasNotificationPermission(context)
         ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            runCatching { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
     }
 
@@ -647,18 +655,20 @@ private fun AdiAuthenticatedShell(
                     scope.launch {
                         AdiOneSignalManager.loginAndSync(context, userId, vm.databaseId)
                     }
-                    val devType = when {
-                        Build.MODEL.contains("sdk", ignoreCase = true) ||
-                            Build.MODEL.contains("Emulator", ignoreCase = true) -> "EMULATOR"
-                        context.resources.configuration.smallestScreenWidthDp >= 600 -> "TABLET"
-                        else -> "PHONE"
+                    runCatching {
+                        val devType = when {
+                            Build.MODEL.contains("sdk", ignoreCase = true) ||
+                                Build.MODEL.contains("Emulator", ignoreCase = true) -> "EMULATOR"
+                            context.resources.configuration.smallestScreenWidthDp >= 600 -> "TABLET"
+                            else -> "PHONE"
+                        }
+                        vm.registerDeviceSession(
+                            deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+                            deviceModel = Build.MODEL,
+                            osVersion = "Android ${Build.VERSION.RELEASE}",
+                            deviceType = devType
+                        )
                     }
-                    vm.registerDeviceSession(
-                        deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
-                        deviceModel = Build.MODEL,
-                        osVersion = "Android ${Build.VERSION.RELEASE}",
-                        deviceType = devType
-                    )
                 }
                 Lifecycle.Event.ON_STOP -> {
                     ConnectNotificationHelper.isAppInForeground = false
@@ -672,6 +682,16 @@ private fun AdiAuthenticatedShell(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Keep foreground presence heartbeat fresh so green dot only shows for actively open users
+    LaunchedEffect(lifecycleOwner, connectVm) {
+        while (true) {
+            kotlinx.coroutines.delay(90_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                connectVm.setPresence(true)
+            }
+        }
     }
 
     LaunchedEffect(sessionRevoked) {
@@ -990,6 +1010,8 @@ private fun AdiAuthenticatedShell(
                                         messagesCount = connectRooms.count { !it.isSelfChat(userId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT },
                                         groupsCount = connectRooms.count { ConnectRoomType.fromRaw(it.roomType) != ConnectRoomType.DIRECT },
                                         hideFriends = connectProfile.hideFriends,
+                                        showOnlineStatus = connectProfile.showOnlineStatus,
+                                        onlinePeerUids = connectOnlinePeerUids,
                                         searchResult = connectSearchResult,
                                         searching = connectSearching,
                                         searchError = connectSearchError,
@@ -1008,6 +1030,9 @@ private fun AdiAuthenticatedShell(
                                         onOpenChatWithFriend = { friend ->
                                             currentModule = AdiModule.CONNECT
                                             connectVm.openChatWithFriend(friend)
+                                        },
+                                        onOpenMessages = {
+                                            selectModule(AdiModule.CONNECT)
                                         },
                                         onRemoveFriend = connectVm::removeFriend,
                                         onSaveProfile = { name, codename, bio, pUrl, bUrl, bOff, bZoom, badges ->
@@ -1037,6 +1062,7 @@ private fun AdiAuthenticatedShell(
                                         onToggleSound = vm::setSoundEnabled,
                                         onToggleMotion = vm::setMotionReduced,
                                         onToggleInAppNotifications = connectVm::setInAppNotificationsEnabled,
+                                        onToggleHideFriends = connectVm::setHideFriends,
                                         onUnblockUser = connectVm::unblockUser,
                                         onTestSound = vm::playSuccess,
                                         onUpdatePrivacyAndNotifications = connectVm::updatePrivacyAndNotifications,
@@ -1084,6 +1110,7 @@ private fun AdiAuthenticatedShell(
                                         contactAliases = connectContactAliases,
                                         activePeerProfile = connectActivePeerProfile,
                                         verifiedPeerUids = connectVerifiedPeerUids,
+                                        onlinePeerUids = connectOnlinePeerUids,
                                         onSetContactAlias = connectVm::setContactAlias,
                                         roomThemeVersion = connectThemeVersion,
                                         getRoomTheme = connectVm::getRoomTheme,
@@ -1092,6 +1119,7 @@ private fun AdiAuthenticatedShell(
                                         searchError = connectSearchError,
                                         usernameAvailability = connectUsernameAvailability,
                                         viewedProfileState = connectViewedProfileState,
+                                        viewedFriendsState = connectViewedFriendsState,
                                         pendingInviteCode = pendingInviteCode,
                                         busy = connectBusy,
                                         voiceRecorder = connectVm.voiceRecorder,
@@ -1367,6 +1395,10 @@ private fun AdiAuthenticatedShell(
                             isBlocked = targetUid in blockedSet,
                             incomingRequest = incomingReq,
                             localAlias = connectContactAliases[targetUid].orEmpty(),
+                            viewedFriendsState = connectViewedFriendsState,
+                            verifiedPeerUids = connectVerifiedPeerUids,
+                            onlinePeerUids = connectOnlinePeerUids,
+                            onOpenFriendProfile = connectVm::openUserProfile,
                             onSetLocalAlias = connectVm::setContactAlias,
                             onStartChat = { p ->
                                 connectVm.closeUserProfile()

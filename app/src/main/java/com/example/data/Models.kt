@@ -111,6 +111,18 @@ sealed interface UiState<out T> {
 
 @Keep
 @IgnoreExtraProperties
+data class UserPrivacy(
+    val hideFriends: Boolean = false,
+    val showOnlineStatus: Boolean = true
+) {
+    fun toFirestoreMap(): Map<String, Any> = mapOf(
+        "hideFriends" to hideFriends,
+        "showOnlineStatus" to showOnlineStatus
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -125,6 +137,7 @@ data class UserProfile(
     val bannerOffsetY: Double = 0.0,
     val bannerZoom: Double = 1.0,
     val badges: ProfileBadgesConfig = ProfileBadgesConfig(),
+    val privacy: UserPrivacy = UserPrivacy(),
     @get:PropertyName("isVerified") @PropertyName("isVerified")
     val isVerified: Boolean = false,
     @get:PropertyName("isVip") @PropertyName("isVip")

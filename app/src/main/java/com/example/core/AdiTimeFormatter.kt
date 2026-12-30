@@ -26,7 +26,11 @@ object AdiTimeFormatter {
     }
 
     fun clockOnly12h(date: Date, includeSeconds: Boolean = false): String {
-        val fmt = if (includeSeconds) time12WithSec.get()!! else time12NoSec.get()!!
+        val fmt = if (includeSeconds) {
+            time12WithSec.get() ?: SimpleDateFormat("hh:mm:ss", Locale.US)
+        } else {
+            time12NoSec.get() ?: SimpleDateFormat("hh:mm", Locale.US)
+        }
         return fmt.format(date)
     }
 
@@ -35,12 +39,17 @@ object AdiTimeFormatter {
     }
 
     fun formatDateTime12h(date: Date, includeYear: Boolean = false): String {
-        val dFmt = if (includeYear) dateFullFmt.get()!! else dateShortFmt.get()!!
+        val dFmt = if (includeYear) {
+            dateFullFmt.get() ?: SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        } else {
+            dateShortFmt.get() ?: SimpleDateFormat("dd/MM", Locale.US)
+        }
         return "${dFmt.format(date)} ${formatTime12h(date)}"
     }
 
     fun formatIsoDateTime12h(date: Date): String {
-        return "${isoDateFmt.get()!!.format(date)} ${formatTime12h(date)}"
+        val fmt = isoDateFmt.get() ?: SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        return "${fmt.format(date)} ${formatTime12h(date)}"
     }
 
     fun formatRoomTimestamp(date: Date): String {
@@ -51,7 +60,7 @@ object AdiTimeFormatter {
                 nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> formatTime12h(date)
             nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
                 nowCal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR) == 1 -> "أمس"
-            else -> dateShortFmt.get()!!.format(date)
+            else -> (dateShortFmt.get() ?: SimpleDateFormat("dd/MM", Locale.US)).format(date)
         }
     }
 }

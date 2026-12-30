@@ -108,6 +108,7 @@ fun SystemSettingsScreen(
     onToggleSound: (Boolean) -> Unit,
     onToggleMotion: (Boolean) -> Unit,
     onToggleInAppNotifications: (Boolean) -> Unit = {},
+    onToggleHideFriends: (Boolean) -> Unit = {},
     onUnblockUser: (String) -> Unit = {},
     onTestSound: () -> Unit,
     onUpdatePrivacyAndNotifications: (
@@ -160,6 +161,7 @@ fun SystemSettingsScreen(
 
     var showOnline by remember(connectProfile?.showOnlineStatus) { mutableStateOf(connectProfile?.showOnlineStatus ?: true) }
     var showLastSeen by remember(connectProfile?.showLastSeen) { mutableStateOf(connectProfile?.showLastSeen ?: true) }
+    var hideFriends by remember(connectProfile?.hideFriends) { mutableStateOf(connectProfile?.hideFriends ?: false) }
     var messagePrivacy by remember(connectProfile?.messagePrivacy) { mutableStateOf(PrivacyLevel.fromRaw(connectProfile?.messagePrivacy)) }
     var photoPrivacy by remember(connectProfile?.photoPrivacy) { mutableStateOf(PrivacyLevel.fromRaw(connectProfile?.photoPrivacy)) }
     var bioPrivacy by remember(connectProfile?.bioPrivacy) { mutableStateOf(PrivacyLevel.fromRaw(connectProfile?.bioPrivacy)) }
@@ -286,8 +288,8 @@ fun SystemSettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     SettingSwitchRow(
                         icon = Icons.Default.PrivacyTip,
-                        title = "إظهار حالة الاتصال (متصل الآن)",
-                        subtitle = "السماح للآخرين برؤية أنك متصل حالياً",
+                        title = "إظهار حالة الاتصال",
+                        subtitle = "عرض النقطة الخضراء بجانب صورتك عند نشاطك الحالي",
                         checked = showOnline,
                         onCheckedChange = {
                             showOnline = it
@@ -307,6 +309,46 @@ fun SystemSettingsScreen(
                         },
                         testTag = "privacy_last_seen_switch"
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("خصوصية قائمة الأصدقاء", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (hideFriends) "خاص — تظهر رسالة «هذه القائمة خاصة» للآخرين" else "عام — يمكن للجميع رؤية قائمة أصدقائك",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !hideFriends,
+                                onClick = {
+                                    if (hideFriends) {
+                                        hideFriends = false
+                                        onToggleHideFriends(false)
+                                    }
+                                },
+                                label = { Text("عام", style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("privacy_friends_public_chip")
+                            )
+                            FilterChip(
+                                selected = hideFriends,
+                                onClick = {
+                                    if (!hideFriends) {
+                                        hideFriends = true
+                                        onToggleHideFriends(true)
+                                    }
+                                },
+                                label = { Text("خاص", style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("privacy_friends_private_chip")
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     PrivacyLevelSelector(
                         title = "من يمكنه مراسلتي",

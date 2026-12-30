@@ -46,7 +46,11 @@ class AdiRepository(
                 .limit(limitCount)
                 .snapshots()
                 .map { snapshot ->
-                    val list = snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val list = snapshot.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }
                     sorter(list)
                 }
                 .catch { error ->
@@ -72,13 +76,15 @@ class AdiRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.copy(
-                                isVerified = snap.getBoolean("isVerified") == true,
-                                isVip = snap.getBoolean("isVip") == true,
-                                isBanned = snap.getBoolean("isBanned") == true,
-                                isMuted = snap.getBoolean("isMuted") == true
-                            )
+                        runCatching {
+                            snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(
+                                    isVerified = snap.getBoolean("isVerified") == true,
+                                    isVip = snap.getBoolean("isVip") == true,
+                                    isBanned = snap.getBoolean("isBanned") == true,
+                                    isMuted = snap.getBoolean("isMuted") == true
+                                )
+                        }.getOrNull()
                     } else null
                 }
                 .catch { error ->
@@ -200,6 +206,43 @@ class AdiRepository(
             badges?.let { updates["badges"] = it.toFirestoreMap() }
 
             db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePrivacy(
+        userId: String,
+        hideFriends: Boolean? = null,
+        showOnlineStatus: Boolean? = null
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            if (hideFriends == null && showOnlineStatus == null) return Result.success(Unit)
+            val docRef = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction
+                val rawPrivacy = snap.get("privacy") as? Map<*, *>
+                val currentHide = (rawPrivacy?.get("hideFriends") as? Boolean) ?: false
+                val currentShowOnline = (rawPrivacy?.get("showOnlineStatus") as? Boolean) ?: true
+                val nextPrivacy = mapOf(
+                    "hideFriends" to (hideFriends ?: currentHide),
+                    "showOnlineStatus" to (showOnlineStatus ?: currentShowOnline)
+                )
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "privacy" to nextPrivacy,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

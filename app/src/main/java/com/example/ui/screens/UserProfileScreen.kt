@@ -114,6 +114,8 @@ fun UserProfileScreen(
     messagesCount: Int = 0,
     groupsCount: Int = 0,
     hideFriends: Boolean = false,
+    showOnlineStatus: Boolean = true,
+    onlinePeerUids: Set<String> = emptySet(),
     searchResult: ConnectProfile? = null,
     searching: Boolean = false,
     searchError: String? = null,
@@ -130,6 +132,7 @@ fun UserProfileScreen(
     onSendFriendRequest: (ConnectProfile) -> Unit = {},
     onOpenFriendProfile: (String) -> Unit = {},
     onOpenChatWithFriend: (ConnectFriend) -> Unit = {},
+    onOpenMessages: () -> Unit = {},
     onRemoveFriend: (String) -> Unit = {},
     onSaveProfile: (
         displayName: String,
@@ -419,6 +422,16 @@ fun UserProfileScreen(
                                     )
                                 }
                             }
+                            if (showOnlineStatus) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                        .border(3.dp, bgColor, CircleShape)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -446,83 +459,25 @@ fun UserProfileScreen(
                                 horizontalAlignment = Alignment.Start,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                // Name + Friends pill + Add Friend button right next to the name
+                                // Name + verified badge
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = displayName,
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Start,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        com.example.ui.components.VerifiedBadge(
-                                            isVerified = profile?.isVerified == true || isVerifiedOverride,
-                                            size = 18.dp
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(50.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                                            .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
-                                            .clickable { showFriendsSheet = true }
-                                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                                            .testTag("profile_friends_badge"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.People,
-                                                contentDescription = "الأصدقاء",
-                                                tint = primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "${friends.size}",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .background(primary.copy(alpha = 0.16f))
-                                            .border(1.dp, primary.copy(alpha = 0.65f), CircleShape)
-                                            .clickable {
-                                                onClearUsernameSearch()
-                                                showAddFriendSheet = true
-                                            }
-                                            .padding(7.dp)
-                                            .testTag("profile_add_friend_button"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PersonAdd,
-                                            contentDescription = "إضافة صديق",
-                                            tint = primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    com.example.ui.components.VerifiedBadge(
+                                        isVerified = profile?.isVerified == true || isVerifiedOverride,
+                                        size = 18.dp
+                                    )
                                 }
 
                                 // Up to 3 editable custom badges directly under the name
@@ -568,64 +523,124 @@ fun UserProfileScreen(
             }
         }
 
-        // Balanced Stats + Edit Button
+        // Theme-matched Action Row: Add Friend + Message + Clickable Friends (count) + Edit Button
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 3 Sleek Stats (الأصدقاء، الرسائل، المجموعات)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f))
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ProfileStatCounter(
-                        label = "الأصدقاء",
-                        count = friends.size,
-                        onClick = { showFriendsSheet = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
+                    Surface(
+                        onClick = {
+                            onClearUsernameSearch()
+                            showAddFriendSheet = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(26.dp)
-                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                    )
-                    ProfileStatCounter(
-                        label = "الرسائل",
-                        count = messagesCount,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("profile_add_friend_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "إضافة صديق",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenMessages,
+                        shape = RoundedCornerShape(14.dp),
+                        color = primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(26.dp)
-                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                    )
-                    ProfileStatCounter(
-                        label = "المجموعات",
-                        count = groupsCount,
-                        modifier = Modifier.weight(1f)
-                    )
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("profile_message_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "مراسلة",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
-                // Primary Emerald "تعديل الملف" Button
+                // Clickable Friends count pill directly below the action buttons
                 Surface(
-                    onClick = { isEditing = true },
-                    shape = RoundedCornerShape(50.dp),
-                    color = primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    onClick = { showFriendsSheet = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .testTag("profile_friends_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hideFriends) Icons.Default.VisibilityOff else Icons.Default.People,
+                            contentDescription = null,
+                            tint = primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "الأصدقاء (${friends.size})",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (hideFriends) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "· خاص",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Primary "تعديل الملف" Button
+                Surface(
+                    onClick = { isEditing = true },
+                    shape = RoundedCornerShape(50.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(50.dp))
                         .testTag("profile_edit_button")
                 ) {
                     Row(
@@ -633,7 +648,7 @@ fun UserProfileScreen(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Edit, contentDescription = null, tint = primary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("تعديل الملف", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     }
@@ -646,6 +661,7 @@ fun UserProfileScreen(
         ProfileFriendsSheet(
             friends = friends,
             verifiedPeerUids = verifiedPeerUids,
+            onlinePeerUids = onlinePeerUids,
             hideFriends = hideFriends,
             onToggleHideFriends = onToggleHideFriends,
             onOpenFriendProfile = { uid ->
@@ -714,7 +730,7 @@ private fun ProfileAddFriendSheet(
             ) {
                 Icon(Icons.Default.PersonAdd, null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = "إضافة صديق عبر @username",
+                    text = "إضافة صديق عبر \u2066@username\u2069",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -849,6 +865,7 @@ private fun ProfileStatCounter(
 private fun ProfileFriendsSheet(
     friends: List<ConnectFriend>,
     verifiedPeerUids: Set<String> = emptySet(),
+    onlinePeerUids: Set<String> = emptySet(),
     hideFriends: Boolean,
     onToggleHideFriends: (Boolean) -> Unit,
     onOpenFriendProfile: (String) -> Unit,
@@ -878,7 +895,7 @@ private fun ProfileFriendsSheet(
                 )
             }
 
-            // Hide Friends List Toggle (users/{uid} / connect_profiles/{uid}.hideFriends)
+            // Friends List Privacy Toggle (users/{uid}.privacy.hideFriends & connect_profiles/{uid}.hideFriends)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -895,9 +912,12 @@ private fun ProfileFriendsSheet(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("إخفاء قائمة الأصدقاء", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                     Text(
-                        text = if (hideFriends) "ستظهر رسالة «القائمة مخفية» للآخرين" else "يمكن للآخرين رؤية عدد أصدقائك",
+                        text = "خصوصية قائمة الأصدقاء: ${if (hideFriends) "خاص" else "عام"}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = if (hideFriends) "هذه القائمة خاصة — لا أحد يستطيع رؤيتها" else "يمكن للجميع رؤية قائمة أصدقائك",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -913,7 +933,7 @@ private fun ProfileFriendsSheet(
                 AdiEmptyState(
                     icon = Icons.Default.Person,
                     title = "لا يوجد أصدقاء بعد",
-                    subtitle = "أضف أصدقاء عبر البحث بـ @username من شاشة الرسائل."
+                    subtitle = "أضف أصدقاء عبر البحث بـ \u2066@username\u2069 من شاشة الرسائل."
                 )
             } else {
                 LazyColumn(
@@ -921,6 +941,7 @@ private fun ProfileFriendsSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(friends, key = { it.friendUid }) { friend ->
+                        val isOnline = friend.friendUid in onlinePeerUids
                         AdiGlassCard(
                             contentPadding = 10.dp,
                             onClick = { onOpenFriendProfile(friend.friendUid) }
@@ -930,7 +951,19 @@ private fun ProfileFriendsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
+                                Box(modifier = Modifier.size(42.dp)) {
+                                    ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
+                                    if (isOnline) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF22C55E))
+                                                .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                                        )
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

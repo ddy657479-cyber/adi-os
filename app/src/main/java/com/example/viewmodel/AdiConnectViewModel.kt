@@ -214,6 +214,9 @@ class AdiConnectViewModel(
 
     private val _verifiedPeerUids = MutableStateFlow<Set<String>>(emptySet())
     val verifiedPeerUids: StateFlow<Set<String>> = _verifiedPeerUids.asStateFlow()
+    private val _onlinePeerUids = MutableStateFlow<Set<String>>(emptySet())
+    val onlinePeerUids: StateFlow<Set<String>> = _onlinePeerUids.asStateFlow()
+    private val peerProfileCache = mutableMapOf<String, ConnectProfile>()
     private val verifiedPeerJobs = mutableMapOf<String, Job>()
 
     fun setContactAlias(uid: String, alias: String) {
@@ -245,6 +248,9 @@ class AdiConnectViewModel(
 
     private val _viewedProfileState = MutableStateFlow<UiState<ConnectProfile>?>(null)
     val viewedProfileState: StateFlow<UiState<ConnectProfile>?> = _viewedProfileState.asStateFlow()
+
+    private val _viewedFriendsState = MutableStateFlow<UiState<List<ConnectFriend>>>(UiState.Success(emptyList()))
+    val viewedFriendsState: StateFlow<UiState<List<ConnectFriend>>> = _viewedFriendsState.asStateFlow()
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -350,6 +356,9 @@ class AdiConnectViewModel(
     private var typingListenerJob: Job? = null
     private var peerProfileListenerJob: Job? = null
     private var viewedProfileListenerJob: Job? = null
+    private var viewedFriendsListenerJob: Job? = null
+    private var viewedFriendsTargetUid: String? = null
+    private var onlineExpiryTickerJob: Job? = null
     private var typingResetJob: Job? = null
     private var playbackProgressJob: Job? = null
     private var lastTypingSent = false
@@ -423,7 +432,9 @@ class AdiConnectViewModel(
                     val stale = verifiedPeerJobs.keys.filter { it !in desiredUids }
                     stale.forEach { uid ->
                         verifiedPeerJobs.remove(uid)?.cancel()
+                        peerProfileCache.remove(uid)
                         _verifiedPeerUids.value = _verifiedPeerUids.value - uid
+                        _onlinePeerUids.value = _onlinePeerUids.value - uid
                     }
                     desiredUids.forEach { uid ->
                         if (uid !in verifiedPeerJobs) {
@@ -436,12 +447,26 @@ class AdiConnectViewModel(
                                         if (fs == null && err is CancellationException) throw err
                                     }
                                     .collect { peer ->
+                                        if (peer != null) {
+                                            peerProfileCache[uid] = peer
+                                        } else {
+                                            peerProfileCache.remove(uid)
+                                        }
                                         updateVerifiedPeerCache(uid, peer?.isVerified == true)
+                                        recomputeOnlinePeerUids()
                                     }
                             }
                         }
                     }
                 }
+        }
+
+        // Periodically expire stale online dots locally with zero extra Firestore reads
+        onlineExpiryTickerJob = viewModelScope.launch {
+            while (true) {
+                delay(30_000L)
+                recomputeOnlinePeerUids()
+            }
         }
 
         // Auto-sync real friendsCount onto connect_profiles/{uid} for read-only public profile views
@@ -654,19 +679,24 @@ class AdiConnectViewModel(
     }
 
     fun ensureRoomThemeLoaded(roomId: String) {
-        val current = localStore.getRoomTheme(roomId)
-        val localFile = current.wallpaperPath?.let { java.io.File(it) }
-        if (localFile != null && localFile.exists()) return
+        if (roomId.isBlank()) return
+        val current = runCatching { localStore.getRoomTheme(roomId) }.getOrNull() ?: return
+        val localFile = current.wallpaperPath?.let { path ->
+            runCatching { java.io.File(path) }.getOrNull()
+        }
+        if (localFile != null && runCatching { localFile.exists() }.getOrDefault(false)) return
         viewModelScope.launch {
-            val backup = connectRepo.fetchRoomThemeRemote(currentUserId, roomId) ?: return@launch
-            if (backup.wallpaperDataUri.isBlank()) return@launch
-            val restoredPath = ConnectMediaHelper.restoreWallpaperFromDataUri(
-                context = appContext,
-                roomId = roomId,
-                dataUri = backup.wallpaperDataUri
-            ) ?: return@launch
-            localStore.setRoomTheme(roomId, restoredPath, backup.dimAlpha.toFloat().coerceIn(0.15f, 0.85f))
-            _roomThemeVersion.value++
+            runCatching {
+                val backup = connectRepo.fetchRoomThemeRemote(currentUserId, roomId) ?: return@runCatching
+                if (backup.wallpaperDataUri.isBlank()) return@runCatching
+                val restoredPath = ConnectMediaHelper.restoreWallpaperFromDataUri(
+                    context = appContext,
+                    roomId = roomId,
+                    dataUri = backup.wallpaperDataUri
+                ) ?: return@runCatching
+                localStore.setRoomTheme(roomId, restoredPath, backup.dimAlpha.toFloat().coerceIn(0.15f, 0.85f))
+                _roomThemeVersion.value++
+            }
         }
     }
 
@@ -705,11 +735,14 @@ class AdiConnectViewModel(
         localStore.setHideFriendsList(hidden)
         _myProfile.value = _myProfile.value.copy(hideFriends = hidden)
         viewModelScope.launch {
+            launch {
+                adiRepo.updatePrivacy(currentUserId, hideFriends = hidden)
+            }
             socialRepo.updateHideFriends(currentUserId, hidden)
                 .onSuccess {
                     emitFeedback(
-                        if (hidden) "تم إخفاء قائمة الأصدقاء عن الآخرين."
-                        else "أصبحت قائمة الأصدقاء ظاهرة للآخرين."
+                        if (hidden) "أصبحت قائمة الأصدقاء خاصة."
+                        else "أصبحت قائمة الأصدقاء عامة."
                     )
                 }
                 .onFailure {
@@ -953,7 +986,20 @@ class AdiConnectViewModel(
         notifyGroups: Boolean
     ) {
         localStore.setNotificationPrefs(notifyMessages, notifyFriendRequests, notifyGroups)
+        _myProfile.value = _myProfile.value.copy(
+            showOnlineStatus = showOnline,
+            showLastSeen = showLastSeen,
+            messagePrivacy = messagePrivacy.name,
+            photoPrivacy = photoPrivacy.name,
+            bioPrivacy = bioPrivacy.name,
+            notifyMessages = notifyMessages,
+            notifyFriendRequests = notifyFriendRequests,
+            notifyGroups = notifyGroups
+        )
         viewModelScope.launch {
+            launch {
+                adiRepo.updatePrivacy(currentUserId, showOnlineStatus = showOnline)
+            }
             socialRepo.updatePrivacyAndNotifications(
                 userId = currentUserId,
                 showOnlineStatus = showOnline,
@@ -1093,9 +1139,56 @@ class AdiConnectViewModel(
         }
     }
 
+    private fun recomputeOnlinePeerUids() {
+        val nowMs = System.currentTimeMillis()
+        val next = peerProfileCache
+            .filter { (uid, profile) -> uid != currentUserId && profile.isEffectivelyOnline(nowMs) }
+            .keys
+            .toSet()
+        if (next != _onlinePeerUids.value) {
+            _onlinePeerUids.value = next
+        }
+    }
+
+    private fun syncViewedFriendsSubscription(targetUid: String, canView: Boolean) {
+        if (!canView) {
+            viewedFriendsListenerJob?.cancel()
+            viewedFriendsListenerJob = null
+            viewedFriendsTargetUid = null
+            _viewedFriendsState.value = UiState.Success(emptyList())
+            return
+        }
+        if (viewedFriendsTargetUid == targetUid && viewedFriendsListenerJob?.isActive == true) {
+            return
+        }
+        viewedFriendsListenerJob?.cancel()
+        viewedFriendsTargetUid = targetUid
+        _viewedFriendsState.value = UiState.Loading
+        viewedFriendsListenerJob = viewModelScope.launch {
+            socialRepo.observePublicFriends(targetUid)
+                .catch { error ->
+                    val fs = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fs == null && error is CancellationException) throw error
+                    _viewedFriendsState.value = if (fs?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        UiState.Error("هذه القائمة خاصة")
+                    } else {
+                        UiState.Error("تعذر تحميل قائمة الأصدقاء.")
+                    }
+                }
+                .collect { list ->
+                    _viewedFriendsState.value = UiState.Success(list)
+                }
+        }
+    }
+
     fun openUserProfile(userId: String) {
         if (userId.isBlank()) return
         viewedProfileListenerJob?.cancel()
+        viewedFriendsListenerJob?.cancel()
+        viewedFriendsTargetUid = null
+        _viewedFriendsState.value = UiState.Loading
         _viewedProfileState.value = UiState.Loading
         viewedProfileListenerJob = viewModelScope.launch {
             var emittedAny = false
@@ -1107,15 +1200,22 @@ class AdiConnectViewModel(
                     if (fs == null && error is CancellationException) throw error
                     if (!emittedAny) {
                         _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
+                        _viewedFriendsState.value = UiState.Success(emptyList())
                     }
                 }
                 .collect { loaded ->
                     emittedAny = true
                     if (loaded != null) {
+                        val effectiveUid = loaded.userId.ifBlank { userId }
                         _viewedProfileState.value = UiState.Success(loaded)
-                        updateVerifiedPeerCache(loaded.userId.ifBlank { userId }, loaded.isVerified)
+                        peerProfileCache[effectiveUid] = loaded
+                        updateVerifiedPeerCache(effectiveUid, loaded.isVerified)
+                        recomputeOnlinePeerUids()
+                        val isSelf = effectiveUid == currentUserId
+                        syncViewedFriendsSubscription(effectiveUid, canView = isSelf || !loaded.hideFriends)
                     } else {
                         _viewedProfileState.value = UiState.Error("تعذر تحميل الملف الشخصي لهذا المستخدم.")
+                        syncViewedFriendsSubscription(userId, canView = false)
                     }
                 }
         }
@@ -1124,7 +1224,11 @@ class AdiConnectViewModel(
     fun closeUserProfile() {
         viewedProfileListenerJob?.cancel()
         viewedProfileListenerJob = null
+        viewedFriendsListenerJob?.cancel()
+        viewedFriendsListenerJob = null
+        viewedFriendsTargetUid = null
         _viewedProfileState.value = null
+        _viewedFriendsState.value = UiState.Success(emptyList())
     }
 
     fun openChatWithProfile(profile: ConnectProfile) {
@@ -1171,14 +1275,14 @@ class AdiConnectViewModel(
     }
 
     fun openRoom(roomId: String) {
-        if (_selectedRoomId.value == roomId) return
+        if (roomId.isBlank() || _selectedRoomId.value == roomId) return
         _selectedRoomId.value = roomId
         ConnectNotificationHelper.activeOpenRoomId = roomId
         _unreadRoomIds.value = _unreadRoomIds.value - roomId
         _messagesState.value = UiState.Loading
         _typingUsers.value = emptyList()
-        markRoomRead(roomId)
-        ensureRoomThemeLoaded(roomId)
+        runCatching { markRoomRead(roomId) }
+        runCatching { ensureRoomThemeLoaded(roomId) }
 
         messageListenerJob?.cancel()
         messageListenerJob = viewModelScope.launch {
@@ -2487,12 +2591,19 @@ class AdiConnectViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        callManager.release()
-        voicePlayer.stop()
-        voiceRecorder.cancelRecording()
+        runCatching { callManager.release() }
+        runCatching { voicePlayer.stop() }
+        runCatching { voiceRecorder.cancelRecording() }
         playbackProgressJob?.cancel()
         messageListenerJob?.cancel()
         typingListenerJob?.cancel()
+        peerProfileListenerJob?.cancel()
+        viewedProfileListenerJob?.cancel()
+        viewedFriendsListenerJob?.cancel()
+        onlineExpiryTickerJob?.cancel()
         typingResetJob?.cancel()
+        verifiedPeerJobs.values.forEach { it.cancel() }
+        verifiedPeerJobs.clear()
+        peerProfileCache.clear()
     }
 }

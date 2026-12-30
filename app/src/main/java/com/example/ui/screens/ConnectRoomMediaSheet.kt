@@ -145,7 +145,7 @@ fun ConnectRoomMediaSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(mediaItems, key = { it.id }) { msg ->
+                            items(mediaItems, key = { it.id.ifBlank { "med_${it.senderId}_${it.mediaUrl.hashCode()}" } }) { msg ->
                                 val isVideo = ConnectMessageType.fromRaw(msg.messageType) == ConnectMessageType.VIDEO
                                 val thumbBmp = remember(msg.mediaThumbUrl) {
                                     ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
@@ -205,7 +205,7 @@ fun ConnectRoomMediaSheet(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(fileItems, key = { it.id }) { msg ->
+                            items(fileItems, key = { it.id.ifBlank { "file_${it.senderId}_${it.text.hashCode()}" } }) { msg ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -255,7 +255,7 @@ fun ConnectRoomMediaSheet(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(linkItems, key = { it.first }) { (url, sender) ->
+                            items(linkItems.distinctBy { it.first }, key = { it.first }) { (url, sender) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

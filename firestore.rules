@@ -89,6 +89,13 @@ service cloud.firestore {
              (!('explorer' in badges) || isValidBadgeConfig(badges.explorer));
     }
 
+    function isValidUserPrivacy(p) {
+      return p is map &&
+             p.keys().hasOnly(['hideFriends', 'showOnlineStatus']) &&
+             (!('hideFriends' in p) || p.hideFriends is bool) &&
+             (!('showOnlineStatus' in p) || p.showOnlineStatus is bool);
+    }
+
     // --- Existing ADI OS Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
@@ -103,7 +110,8 @@ service cloud.firestore {
              (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65000)) &&
              (!('bannerOffsetY' in data) || (data.bannerOffsetY is number && data.bannerOffsetY >= -1 && data.bannerOffsetY <= 1)) &&
              (!('bannerZoom' in data) || (data.bannerZoom is number && data.bannerZoom >= 1 && data.bannerZoom <= 3)) &&
-             (!('badges' in data) || isValidProfileBadges(data.badges));
+             (!('badges' in data) || isValidProfileBadges(data.badges)) &&
+             (!('privacy' in data) || isValidUserPrivacy(data.privacy));
     }
 
     function isValidPersonalTask(data, userId) {
@@ -361,7 +369,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'privacy', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidUserProfile(incoming(), userId);
 
@@ -370,7 +378,7 @@ service cloud.firestore {
                          isValidUserProfile(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          hasValidUpdateTimestamp(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'updatedAt'])) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codename', 'bio', 'themeAccent', 'soundEnabled', 'motionReduced', 'photoUrl', 'bannerUrl', 'bannerOffsetY', 'bannerZoom', 'badges', 'privacy', 'updatedAt'])) ||
                        (isAppAdmin() &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'isVip', 'isBanned', 'isMuted', 'role', 'updatedAt']))
                      );
@@ -526,10 +534,22 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(blockedUid);
       }
 
-      // 8. FRIENDS LIST (Private to owner; reciprocal create only when friend request exists)
+      // 8. FRIENDS LIST (Readable by others only when user's hideFriends is not true; reciprocal create only when friend request exists)
       match /friends/{friendUid} {
-        allow get: if isOwner(userId) && isValidId(friendUid);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(friendUid) && (
+                      isOwner(userId) ||
+                      isAppAdmin() ||
+                      (isSignedIn() &&
+                        exists(/databases/$(database)/documents/connect_profiles/$(userId)) &&
+                        get(/databases/$(database)/documents/connect_profiles/$(userId)).data.get('hideFriends', false) != true)
+                    );
+        allow list: if isValidId(userId) && (
+                       isOwner(userId) ||
+                       isAppAdmin() ||
+                       (isSignedIn() &&
+                         exists(/databases/$(database)/documents/connect_profiles/$(userId)) &&
+                         get(/databases/$(database)/documents/connect_profiles/$(userId)).data.get('hideFriends', false) != true)
+                     );
 
         allow create: if isSignedIn() &&
                          isValidId(userId) &&

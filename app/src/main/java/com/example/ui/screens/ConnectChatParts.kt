@@ -150,7 +150,9 @@ internal fun ConnectChatWallpaper(
     } else null
     val emerald = MaterialTheme.colorScheme.primary
     val violet = MaterialTheme.colorScheme.secondary
-    val customFile = themeConfig.wallpaperPath?.let { File(it) }?.takeIf { it.exists() }
+    val customFile = themeConfig.wallpaperPath?.let { path ->
+        runCatching { File(path).takeIf { it.exists() } }.getOrNull()
+    }
     val imageModel: Any = customFile ?: R.drawable.img_connect_wallpaper
 
     Box(modifier = modifier.fillMaxSize()) {

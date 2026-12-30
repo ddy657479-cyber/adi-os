@@ -12,12 +12,12 @@ class ConnectLocalStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun getRoomTheme(roomId: String): RoomThemeConfig {
+    fun getRoomTheme(roomId: String): RoomThemeConfig = runCatching {
         val rawPath = prefs.getString("wp_path_$roomId", null)
-        val validPath = rawPath?.takeIf { File(it).exists() }
+        val validPath = rawPath?.takeIf { runCatching { File(it).exists() }.getOrDefault(false) }
         val dim = prefs.getFloat("wp_dim_$roomId", 0.52f).coerceIn(0.15f, 0.85f)
-        return RoomThemeConfig(wallpaperPath = validPath, dimAlpha = dim)
-    }
+        RoomThemeConfig(wallpaperPath = validPath, dimAlpha = dim)
+    }.getOrDefault(RoomThemeConfig())
 
     fun setRoomTheme(roomId: String, wallpaperPath: String?, dimAlpha: Float) {
         val editor = prefs.edit()
@@ -41,8 +41,9 @@ class ConnectLocalStore(context: Context) {
             .apply()
     }
 
-    fun getMutedRoomIds(): Set<String> =
+    fun getMutedRoomIds(): Set<String> = runCatching {
         prefs.getStringSet(KEY_MUTED_ROOMS, emptySet())?.toSet().orEmpty()
+    }.getOrDefault(emptySet())
 
     fun isRoomMuted(roomId: String): Boolean = roomId in getMutedRoomIds()
 
@@ -52,9 +53,9 @@ class ConnectLocalStore(context: Context) {
         prefs.edit().putStringSet(KEY_MUTED_ROOMS, next).apply()
     }
 
-    fun getNotifyMessages(): Boolean = prefs.getBoolean(KEY_NOTIFY_MESSAGES, true)
-    fun getNotifyFriendRequests(): Boolean = prefs.getBoolean(KEY_NOTIFY_FRIENDS, true)
-    fun getNotifyGroups(): Boolean = prefs.getBoolean(KEY_NOTIFY_GROUPS, true)
+    fun getNotifyMessages(): Boolean = runCatching { prefs.getBoolean(KEY_NOTIFY_MESSAGES, true) }.getOrDefault(true)
+    fun getNotifyFriendRequests(): Boolean = runCatching { prefs.getBoolean(KEY_NOTIFY_FRIENDS, true) }.getOrDefault(true)
+    fun getNotifyGroups(): Boolean = runCatching { prefs.getBoolean(KEY_NOTIFY_GROUPS, true) }.getOrDefault(true)
 
     fun setNotificationPrefs(messages: Boolean, friendRequests: Boolean, groups: Boolean) {
         prefs.edit()
@@ -65,10 +66,10 @@ class ConnectLocalStore(context: Context) {
     }
 
     fun getOrCreateDeviceId(): String {
-        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        val existing = runCatching { prefs.getString(KEY_DEVICE_ID, null) }.getOrNull()
         if (!existing.isNullOrBlank()) return existing
         val generated = "dev_" + java.util.UUID.randomUUID().toString().replace("-", "").take(24)
-        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        runCatching { prefs.edit().putString(KEY_DEVICE_ID, generated).apply() }
         return generated
     }
 
@@ -143,48 +144,53 @@ class ConnectLocalStore(context: Context) {
     fun hasSavedThemeAccent(): Boolean =
         prefs.contains(KEY_THEME_MODE) || prefs.contains(KEY_THEME_ACCENT)
 
-    fun getSavedThemeAccent(): com.example.data.ThemeAccent {
+    fun getSavedThemeAccent(): com.example.data.ThemeAccent = runCatching {
         val raw = prefs.getString(KEY_THEME_MODE, null)
             ?: prefs.getString(KEY_THEME_ACCENT, null)
-        return com.example.data.ThemeAccent.fromRaw(raw)
-    }
+        com.example.data.ThemeAccent.fromRaw(raw)
+    }.getOrDefault(com.example.data.ThemeAccent.EMERALD)
 
     fun setSavedThemeAccent(accent: com.example.data.ThemeAccent) {
-        prefs.edit()
-            .putString(KEY_THEME_MODE, accent.name)
-            .putString(KEY_THEME_ACCENT, accent.name)
-            .commit()
+        runCatching {
+            prefs.edit()
+                .putString(KEY_THEME_MODE, accent.name)
+                .putString(KEY_THEME_ACCENT, accent.name)
+                .commit()
+        }
     }
 
-    fun getLastUsedEmail(): String = prefs.getString(KEY_LAST_EMAIL, "").orEmpty()
+    fun getLastUsedEmail(): String = runCatching { prefs.getString(KEY_LAST_EMAIL, "").orEmpty() }.getOrDefault("")
 
     fun setLastUsedEmail(email: String) {
         val clean = email.trim()
         if (clean.isNotBlank()) {
-            prefs.edit().putString(KEY_LAST_EMAIL, clean).apply()
+            runCatching { prefs.edit().putString(KEY_LAST_EMAIL, clean).apply() }
         }
     }
 
-    fun getInAppNotificationsEnabled(): Boolean =
+    fun getInAppNotificationsEnabled(): Boolean = runCatching {
         prefs.getBoolean(KEY_IN_APP_NOTIFICATIONS, true)
+    }.getOrDefault(true)
 
     fun setInAppNotificationsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply()
+        runCatching { prefs.edit().putBoolean(KEY_IN_APP_NOTIFICATIONS, enabled).apply() }
     }
 
     /** Compatibility stub: foreground keep-alive service is permanently disabled in favor of OneSignal Push. */
     fun getKeepAliveServiceEnabled(): Boolean = false
 
-    fun getHideFriendsList(): Boolean =
+    fun getHideFriendsList(): Boolean = runCatching {
         prefs.getBoolean(KEY_HIDE_FRIENDS, false)
+    }.getOrDefault(false)
 
     fun setHideFriendsList(hidden: Boolean) {
-        prefs.edit().putBoolean(KEY_HIDE_FRIENDS, hidden).apply()
+        runCatching { prefs.edit().putBoolean(KEY_HIDE_FRIENDS, hidden).apply() }
     }
 
-    fun isAppLockEnabled(): Boolean =
+    fun isAppLockEnabled(): Boolean = runCatching {
         prefs.getBoolean(KEY_APP_LOCK_ENABLED, false) &&
             !prefs.getString(KEY_APP_LOCK_HASH, null).isNullOrBlank()
+    }.getOrDefault(false)
 
     fun setAppLockPin(pin: String) {
         val clean = pin.filter { it.isDigit() }

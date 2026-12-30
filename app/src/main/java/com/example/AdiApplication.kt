@@ -7,7 +7,9 @@ import com.example.core.ConnectNotificationHelper
 class AdiApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        ConnectNotificationHelper.ensureChannel(this)
-        AdiOneSignalManager.init(this)
+        runCatching { ConnectNotificationHelper.ensureChannel(this) }
+            .onFailure { android.util.Log.e("AdiApplication", "ensureChannel failed", it) }
+        runCatching { AdiOneSignalManager.init(this) }
+            .onFailure { android.util.Log.e("AdiApplication", "OneSignal init failed", it) }
     }
 }

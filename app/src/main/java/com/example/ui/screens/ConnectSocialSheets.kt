@@ -320,7 +320,7 @@ fun ConnectProfileSheet(
                         username = sanitized
                         onCheckUsername(sanitized)
                     },
-                    label = { Text("اسم المستخدم الفريد (@username)") },
+                    label = { Text("اسم المستخدم الفريد (\u2066@username\u2069)") },
                     placeholder = { Text("ali_adi") },
                     prefix = { Text("@") },
                     trailingIcon = if (username.isNotEmpty()) {
@@ -600,6 +600,7 @@ fun ConnectFriendsSheet(
     onOpenQr: () -> Unit,
     onOpenUserProfile: (String) -> Unit = {},
     verifiedPeerUids: Set<String> = emptySet(),
+    onlinePeerUids: Set<String> = emptySet(),
     onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0 = friends, 1 = requests, 2 = search
@@ -655,7 +656,7 @@ fun ConnectFriendsSheet(
                 FilterChip(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    label = { Text("بحث بـ @username") }
+                    label = { Text("بحث بـ \u2066@username\u2069") }
                 )
             }
 
@@ -665,7 +666,7 @@ fun ConnectFriendsSheet(
                         AdiEmptyState(
                             icon = Icons.Default.Person,
                             title = "لا يوجد أصدقاء بعد",
-                            subtitle = "ابحث عن أصدقائك عبر اسم المستخدم @username أو شارك بطاقة QR."
+                            subtitle = "ابحث عن أصدقائك عبر اسم المستخدم \u2066@username\u2069 أو شارك بطاقة QR."
                         )
                     } else {
                         LazyColumn(
@@ -674,6 +675,7 @@ fun ConnectFriendsSheet(
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
                             items(friends, key = { it.friendUid }) { friend ->
+                                val isOnline = friend.friendUid in onlinePeerUids
                                 AdiGlassCard(
                                     contentPadding = 10.dp,
                                     onClick = { onOpenUserProfile(friend.friendUid) }
@@ -683,7 +685,19 @@ fun ConnectFriendsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
+                                        Box(modifier = Modifier.size(42.dp)) {
+                                            ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
+                                            if (isOnline) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF22C55E))
+                                                        .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                                                )
+                                            }
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1050,7 +1064,7 @@ fun ConnectSettingsSheet(
 
             AdiGlassCard(contentPadding = 12.dp) {
                 Text("حالة الاتصال", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                SettingToggleRow("إظهار حالة «متصل الآن»", showOnline) { showOnline = it }
+                SettingToggleRow("إظهار حالة الاتصال", showOnline) { showOnline = it }
                 SettingToggleRow("إظهار آخر ظهور", showLastSeen) { showLastSeen = it }
             }
 

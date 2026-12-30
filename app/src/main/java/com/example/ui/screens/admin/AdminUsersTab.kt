@@ -94,12 +94,13 @@ fun AdminUsersTab(
     var roleTarget by remember { mutableStateOf<AdminUserSummary?>(null) }
 
     val filtered = remember(users, query) {
-        val q = query.trim().lowercase()
+        val q = com.example.core.ConnectQrHelper.stripBidiControls(query).trim().lowercase()
+        val qUser = q.trimStart('@')
         val sorted = users.sortedBy { it.displayName.lowercase() }
         if (q.isEmpty()) sorted
         else sorted.filter {
             it.displayName.lowercase().contains(q) ||
-                it.username.lowercase().contains(q) ||
+                (qUser.isNotEmpty() && it.username.lowercase().contains(qUser)) ||
                 it.uid.lowercase().contains(q)
         }
     }
@@ -115,7 +116,7 @@ fun AdminUsersTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("ابحث بالاسم أو @username") },
+                placeholder = { Text("ابحث بالاسم أو \u2066@username\u2069") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier

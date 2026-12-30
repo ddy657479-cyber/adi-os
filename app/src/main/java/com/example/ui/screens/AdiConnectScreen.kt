@@ -153,6 +153,7 @@ fun AdiConnectScreen(
     searchError: String?,
     usernameAvailability: com.example.data.UsernameAvailability = com.example.data.UsernameAvailability.Idle,
     viewedProfileState: UiState<ConnectProfile>? = null,
+    viewedFriendsState: UiState<List<ConnectFriend>> = UiState.Success(emptyList()),
     pendingInviteCode: String?,
     busy: Boolean,
     mediaUploadStatus: com.example.viewmodel.MediaUploadStatus? = null,
@@ -236,6 +237,7 @@ fun AdiConnectScreen(
     onDeleteRoom: (ConnectRoom) -> Unit,
     onReportUserProfile: (ConnectProfile) -> Unit = {},
     verifiedPeerUids: Set<String> = emptySet(),
+    onlinePeerUids: Set<String> = emptySet(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -306,6 +308,10 @@ fun AdiConnectScreen(
                 isBlocked = targetUid in blockedSet,
                 incomingRequest = incomingReq,
                 localAlias = contactAliases[targetUid].orEmpty(),
+                viewedFriendsState = viewedFriendsState,
+                verifiedPeerUids = verifiedPeerUids,
+                onlinePeerUids = onlinePeerUids,
+                onOpenFriendProfile = onOpenUserProfile,
                 onSetLocalAlias = onSetContactAlias,
                 onStartChat = { profile ->
                     onOpenChatWithProfile(profile)
@@ -702,7 +708,7 @@ fun AdiConnectScreen(
                             AdiEmptyState(
                                 icon = Icons.Default.PersonAdd,
                                 title = "لا توجد طلبات صداقة حالياً",
-                                subtitle = "اضغط زر (+) بالأسفل لإرسال طلب صداقة عبر @username."
+                                subtitle = "اضغط زر (+) بالأسفل لإرسال طلب صداقة عبر \u2066@username\u2069."
                             )
                         }
                     } else {
@@ -910,7 +916,10 @@ fun AdiConnectScreen(
                                     )
                                 }
                             } else {
-                                items(filteredRooms, key = { it.id }) { room ->
+                                items(
+                                    items = filteredRooms,
+                                    key = { it.id.ifBlank { "room_${it.directKey}_${it.title.hashCode()}" } }
+                                ) { room ->
                                     val rType = ConnectRoomType.fromRaw(room.roomType)
                                     val isGroup = rType == ConnectRoomType.GROUP || rType == ConnectRoomType.PUBLIC
                                     val peerUid = room.peerUid(currentUserId)
@@ -980,12 +989,18 @@ fun AdiConnectScreen(
                                                         accent = ringAccent
                                                     )
                                                 }
-                                                if (hasLiveCall || isUnread) {
+                                                val isPeerOnline = !isGroup && peerUid != null && peerUid in onlinePeerUids
+                                                if (hasLiveCall || isPeerOnline || isUnread) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(12.dp)
+                                                            .size(13.dp)
                                                             .clip(CircleShape)
-                                                            .background(if (hasLiveCall) Color(0xFF22C55E) else primary)
+                                                            .background(
+                                                                when {
+                                                                    hasLiveCall || isPeerOnline -> Color(0xFF22C55E)
+                                                                    else -> primary
+                                                                }
+                                                            )
                                                             .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
                                                     )
                                                 }
@@ -1134,7 +1149,7 @@ fun AdiConnectScreen(
                 QuickActionRow(
                     icon = Icons.Default.People,
                     title = "الأصدقاء والطلبات",
-                    subtitle = if (pendingIncomingCount > 0) "لديك $pendingIncomingCount طلب جديد" else "ابحث عبر @username أو أدر أصدقاءك",
+                    subtitle = if (pendingIncomingCount > 0) "لديك $pendingIncomingCount طلب جديد" else "ابحث عبر \u2066@username\u2069 أو أدر أصدقاءك",
                     accent = secondary,
                     badgeCount = pendingIncomingCount,
                     onClick = {
@@ -1504,6 +1519,7 @@ fun AdiConnectScreen(
             },
             onOpenUserProfile = onOpenUserProfile,
             verifiedPeerUids = verifiedPeerUids,
+            onlinePeerUids = onlinePeerUids,
             onDismiss = {
                 onClearUsernameSearch()
                 showFriendsSheet = false

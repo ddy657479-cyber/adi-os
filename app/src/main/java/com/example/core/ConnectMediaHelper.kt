@@ -921,12 +921,14 @@ object ConnectMediaHelper {
 
     fun decodeDataUriBitmap(photoUrl: String): Bitmap? {
         if (!photoUrl.startsWith("data:image/")) return null
-        return runCatching {
+        return try {
             val base64 = photoUrl.substringAfter("base64,", "")
             if (base64.isBlank()) return null
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /**

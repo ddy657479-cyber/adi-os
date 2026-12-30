@@ -480,6 +480,28 @@ class ConnectSocialRepository(
         )
     }
 
+    fun observePublicFriends(targetUserId: String): Flow<List<ConnectFriend>> = flow {
+        val uid = requireUserId()
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isEmpty()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$cleanTarget/friends"
+        emitAll(
+            db.collection("users").document(cleanTarget).collection("friends")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ConnectFriend::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedBy { it.displayName.lowercase() }
+                }
+                .guardStream(OperationType.LIST, path, uid)
+        )
+    }
+
     fun observeFriendRequests(userId: String): Flow<List<ConnectFriendRequest>> = flow {
         val uid = requireUserId(userId)
         val incoming = db.collection("connect_friend_requests")

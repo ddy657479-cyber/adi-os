@@ -256,11 +256,12 @@ fun ConnectMediaViewerDialog(
                                     ConnectDownloadHelper.enqueueDownloadUrl(
                                         context, mediaMsg.mediaUrl, fileName, mediaMsg.mediaMimeType.ifBlank { "video/mp4" }
                                     )
-                                } else if (mediaUri.scheme == "file" && mediaUri.path != null) {
+                                } else if (mediaUri.scheme == "file" && !mediaUri.path.isNullOrBlank()) {
+                                    val path = mediaUri.path.orEmpty()
                                     saving = true
                                     scope.launch {
                                         val res = ConnectDownloadHelper.saveLocalFileToDownloads(
-                                            context, File(mediaUri.path!!), "adi_video_${mediaMsg.id}.mp4", "video/mp4"
+                                            context, File(path), "adi_video_${mediaMsg.id}.mp4", "video/mp4"
                                         )
                                         saving = false
                                         AdiTopBanner.show(
@@ -305,7 +306,9 @@ fun ConnectMediaViewerDialog(
 
                     IconButton(
                         onClick = {
-                            val localFile = if (mediaUri.scheme == "file" && mediaUri.path != null) File(mediaUri.path!!) else null
+                            val localFile = if (mediaUri.scheme == "file") {
+                                mediaUri.path?.takeIf { it.isNotBlank() }?.let { File(it) }
+                            } else null
                             val shareText = mediaMsg.mediaUrl.ifBlank { mediaMsg.text }
                             ConnectDownloadHelper.shareExternal(
                                 context = context,

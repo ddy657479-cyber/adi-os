@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -228,7 +229,7 @@ fun ConnectChatScreen(
     val effectiveRoomTitle = if (!isGroupLike && !isSelfChat && aliasName.isNotBlank()) aliasName else roomTitle
     val roomPhoto = room.displayPhotoFor(currentUserId)
     val peerUid = if (isSelfChat) null else room.peerUid(currentUserId)
-    val peerIsOnline = !isGroupLike && !isSelfChat && peerProfile?.showOnlineStatus == true && peerProfile.online
+    val peerIsOnline = !isGroupLike && !isSelfChat && peerProfile?.isEffectivelyOnline() == true
     val peerIsVerified = !isGroupLike && !isSelfChat && (
         peerProfile?.isVerified == true || (peerUid != null && peerUid in verifiedPeerUids)
         )
@@ -302,7 +303,7 @@ fun ConnectChatScreen(
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) onStartCall() else {
             pendingStartCall = true
-            callMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            runCatching { callMicLauncher.launch(Manifest.permission.RECORD_AUDIO) }
         }
     }
 
@@ -320,7 +321,7 @@ fun ConnectChatScreen(
                 if (!micOk) add(Manifest.permission.RECORD_AUDIO)
                 if (!camOk) add(Manifest.permission.CAMERA)
             }.toTypedArray()
-            callVideoPermsLauncher.launch(missing)
+            runCatching { callVideoPermsLauncher.launch(missing) }
         }
     }
 
@@ -451,7 +452,10 @@ fun ConnectChatScreen(
         if (idx >= 0) {
             highlightedMessageId = targetId
             scope.launch {
-                listState.animateScrollToItem(idx)
+                runCatching {
+                    val safeIdx = idx.coerceIn(0, (messagesList.size - 1).coerceAtLeast(0))
+                    listState.animateScrollToItem(safeIdx)
+                }
                 delay(2000L)
                 if (highlightedMessageId == targetId) highlightedMessageId = null
             }
@@ -471,15 +475,16 @@ fun ConnectChatScreen(
     var didInitialScrollForRoom by remember(room.id) { mutableStateOf(false) }
     LaunchedEffect(room.id, messagesList.lastOrNull()?.id, messagesList.size) {
         if (messagesList.isNotEmpty()) {
+            val targetIdx = (messagesList.size - 1).coerceAtLeast(0)
             val isMineLast = messagesList.lastOrNull()?.senderId == currentUserId
             val total = listState.layoutInfo.totalItemsCount
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val nearBottom = total == 0 || lastVisible >= total - 5
             if (!didInitialScrollForRoom) {
                 didInitialScrollForRoom = true
-                listState.scrollToItem(messagesList.size - 1)
+                runCatching { listState.scrollToItem(targetIdx) }
             } else if (nearBottom || isMineLast) {
-                listState.animateScrollToItem(messagesList.size - 1)
+                runCatching { listState.animateScrollToItem(targetIdx) }
             }
         }
     }
@@ -507,7 +512,8 @@ fun ConnectChatScreen(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, "انضم لمجموعة «${room.title}» داخل ADI CONNECT:\n$code\n$link")
         }
-        context.startActivity(Intent.createChooser(share, "مشاركة دعوة المجموعة"))
+        runCatching { context.startActivity(Intent.createChooser(share, "مشاركة دعوة المجموعة")) }
+            .onFailure { AdiTopBanner.show("تعذر فتح نافذة المشاركة.", isError = true) }
     }
 
     Box(
@@ -784,16 +790,23 @@ fun ConnectChatScreen(
                                 )
                             }
                         } else {
+                            val messageKeys = remember(messagesList) {
+                                val seen = HashSet<String>(messagesList.size)
+                                messagesList.mapIndexed { idx, msg ->
+                                    val base = msg.id.ifBlank { "msg_${msg.senderId}_${msg.text.hashCode()}" }
+                                    if (seen.add(base)) base else "${base}_dup_$idx"
+                                }
+                            }
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                items(
+                                itemsIndexed(
                                     items = messagesList,
-                                    key = { it.id.ifBlank { "${it.senderId}_${it.text.hashCode()}" } }
-                                ) { msg ->
+                                    key = { index, _ -> messageKeys.getOrElse(index) { "msg_idx_$index" } }
+                                ) { _, msg ->
                                     val isMine = msg.senderId == currentUserId
                                     val isSystem = ConnectMessageType.fromRaw(msg.messageType) == ConnectMessageType.SYSTEM
                                     val tsText = msg.createdAt?.toDate()?.let { AdiTimeFormatter.formatTime12h(it) } ?: "..."
@@ -929,7 +942,9 @@ fun ConnectChatScreen(
                     SmallFloatingActionButton(
                         onClick = {
                             scope.launch {
-                                if (messagesList.isNotEmpty()) listState.animateScrollToItem(messagesList.size - 1)
+                                if (messagesList.isNotEmpty()) {
+                                    runCatching { listState.animateScrollToItem((messagesList.size - 1).coerceAtLeast(0)) }
+                                }
                             }
                         },
                         shape = CircleShape,
@@ -1063,17 +1078,22 @@ fun ConnectChatScreen(
                     }
                 },
                 onPickImage = {
-                    chatImagePicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    runCatching {
+                        chatImagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }.onFailure { AdiTopBanner.show("تعذر فتح معرض الصور.", isError = true) }
                 },
                 onPickVideo = {
-                    chatVideoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                    )
+                    runCatching {
+                        chatVideoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    }.onFailure { AdiTopBanner.show("تعذر فتح معرض الفيديو.", isError = true) }
                 },
                 onPickFile = {
-                    chatFilePicker.launch(arrayOf("*/*"))
+                    runCatching { chatFilePicker.launch(arrayOf("*/*")) }
+                        .onFailure { AdiTopBanner.show("تعذر فتح مستعرض الملفات.", isError = true) }
                 },
                 onSendDirectLink = {
                     showManualLinkDialog = true
@@ -1084,7 +1104,9 @@ fun ConnectChatScreen(
                         Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
                     isRecordingLocked = false
-                    if (granted) beginRecordingNow() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    if (granted) beginRecordingNow() else runCatching {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 },
                 onToggleLockRecording = {
                     isRecordingLocked = !isRecordingLocked
@@ -1773,15 +1795,17 @@ fun ConnectChatScreen(
         )
     }
 
+    val urlPair = viewingMediaUrl
+    val filePair = viewingMediaFile
     val activeMediaView: Triple<ConnectMessage, Uri, Boolean>? = when {
-        viewingMediaUrl != null -> {
-            val (m, url) = viewingMediaUrl!!
+        urlPair != null -> runCatching {
+            val (m, url) = urlPair
             Triple(m, Uri.parse(url), ConnectMessageType.fromRaw(m.messageType) == ConnectMessageType.VIDEO)
-        }
-        viewingMediaFile != null -> {
-            val (m, file) = viewingMediaFile!!
+        }.getOrNull()
+        filePair != null -> runCatching {
+            val (m, file) = filePair
             Triple(m, Uri.fromFile(file), ConnectMessageType.fromRaw(m.messageType) == ConnectMessageType.VIDEO)
-        }
+        }.getOrNull()
         else -> null
     }
 

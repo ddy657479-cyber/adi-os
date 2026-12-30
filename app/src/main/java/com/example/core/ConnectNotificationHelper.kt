@@ -88,44 +88,50 @@ object ConnectNotificationHelper {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            // Remove legacy foreground-service persistent notification & channel from older installs
-            runCatching { manager.cancel(LEGACY_KEEP_ALIVE_NOTIFICATION_ID) }
-            runCatching { manager.deleteNotificationChannel(LEGACY_KEEP_ALIVE_CHANNEL_ID) }
-            val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val notifAudioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val messagesChannel = NotificationChannel(
-                CHANNEL_ID,
-                "رسائل ADI CONNECT",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "إشعارات فورية للرسائل الخاصة والمجموعات داخل ADI CONNECT"
-                enableVibration(true)
-                setSound(notifSoundUri, notifAudioAttrs)
-            }
-            manager.createNotificationChannel(messagesChannel)
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                // Remove legacy foreground-service persistent notification & channel from older installs
+                runCatching { manager.cancel(LEGACY_KEEP_ALIVE_NOTIFICATION_ID) }
+                runCatching { manager.deleteNotificationChannel(LEGACY_KEEP_ALIVE_CHANNEL_ID) }
+                runCatching {
+                    val notifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val notifAudioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val messagesChannel = NotificationChannel(
+                        CHANNEL_ID,
+                        "رسائل ADI CONNECT",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "إشعارات فورية للرسائل الخاصة والمجموعات داخل ADI CONNECT"
+                        enableVibration(true)
+                        if (notifSoundUri != null) setSound(notifSoundUri, notifAudioAttrs)
+                    }
+                    manager.createNotificationChannel(messagesChannel)
+                }
 
-            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val audioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val callsChannel = NotificationChannel(
-                CALL_CHANNEL_ID,
-                "مكالمات ADI CONNECT",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "إشعارات عالية الأولوية للمكالمات الصوتية والمرئية الواردة"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 800L, 500L, 800L, 500L)
-                setSound(ringtoneUri, audioAttrs)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                setBypassDnd(true)
+                runCatching {
+                    val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    val audioAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val callsChannel = NotificationChannel(
+                        CALL_CHANNEL_ID,
+                        "مكالمات ADI CONNECT",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "إشعارات عالية الأولوية للمكالمات الصوتية والمرئية الواردة"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 800L, 500L, 800L, 500L)
+                        if (ringtoneUri != null) setSound(ringtoneUri, audioAttrs)
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                        runCatching { setBypassDnd(true) }
+                    }
+                    manager.createNotificationChannel(callsChannel)
+                }
             }
-            manager.createNotificationChannel(callsChannel)
         }
     }
 

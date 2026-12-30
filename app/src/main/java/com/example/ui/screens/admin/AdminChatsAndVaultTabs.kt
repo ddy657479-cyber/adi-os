@@ -376,16 +376,20 @@ fun AdminVaultViewerTab(
     }
 
     val filteredUsers = remember(users, query) {
-        val q = query.trim().lowercase()
+        val q = com.example.core.ConnectQrHelper.stripBidiControls(query).trim().lowercase()
+        val qUser = q.trimStart('@')
         if (q.isEmpty()) users
-        else users.filter { it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q) }
+        else users.filter {
+            it.displayName.lowercase().contains(q) ||
+                (qUser.isNotEmpty() && it.username.lowercase().contains(qUser))
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("ابحث بالاسم أو @username لاستعراض الخزنة") },
+            placeholder = { Text("ابحث بالاسم أو \u2066@username\u2069 لاستعراض الخزنة") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             singleLine = true,
             modifier = Modifier

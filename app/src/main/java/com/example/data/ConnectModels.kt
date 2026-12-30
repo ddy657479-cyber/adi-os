@@ -185,6 +185,23 @@ data class ConnectProfile(
 ) {
     val handleDisplay: String
         get() = ConnectQrHelper.formatUsername(username).ifBlank { codename }
+
+    /**
+     * Returns true only when the user enabled showOnlineStatus, is marked online,
+     * and has recorded recent foreground activity within [maxStaleMs].
+     */
+    fun isEffectivelyOnline(
+        nowMs: Long = System.currentTimeMillis(),
+        maxStaleMs: Long = ONLINE_STALE_WINDOW_MS
+    ): Boolean {
+        if (!showOnlineStatus || !online) return false
+        val lastMs = lastSeenAt?.toDate()?.time ?: return false
+        return (nowMs - lastMs) in -60_000L..maxStaleMs
+    }
+
+    companion object {
+        const val ONLINE_STALE_WINDOW_MS: Long = 3 * 60_000L
+    }
 }
 
 @Keep

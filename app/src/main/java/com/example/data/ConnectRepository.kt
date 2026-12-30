@@ -55,13 +55,15 @@ class ConnectRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.copy(
-                                isVerified = snap.getBoolean("isVerified") == true,
-                                isVip = snap.getBoolean("isVip") == true,
-                                isBanned = snap.getBoolean("isBanned") == true,
-                                isMuted = snap.getBoolean("isMuted") == true
-                            )
+                        runCatching {
+                            snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(
+                                    isVerified = snap.getBoolean("isVerified") == true,
+                                    isVip = snap.getBoolean("isVip") == true,
+                                    isBanned = snap.getBoolean("isBanned") == true,
+                                    isMuted = snap.getBoolean("isMuted") == true
+                                )
+                        }.getOrNull()
                     } else null
                 }
                 .guardStream(OperationType.GET, path, uid)
@@ -85,13 +87,15 @@ class ConnectRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.copy(
-                                isVerified = snap.getBoolean("isVerified") == true,
-                                isVip = snap.getBoolean("isVip") == true,
-                                isBanned = snap.getBoolean("isBanned") == true,
-                                isMuted = snap.getBoolean("isMuted") == true
-                            )
+                        runCatching {
+                            snap.toObject(ConnectProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?.copy(
+                                    isVerified = snap.getBoolean("isVerified") == true,
+                                    isVip = snap.getBoolean("isVip") == true,
+                                    isBanned = snap.getBoolean("isBanned") == true,
+                                    isMuted = snap.getBoolean("isMuted") == true
+                                )
+                        }.getOrNull()
                     } else null
                 }
                 .guardStream(OperationType.GET, path, callerUid)
@@ -246,8 +250,11 @@ class ConnectRepository(
                 .limit(100)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .guardStream(OperationType.LIST, path, uid)
         )
@@ -262,8 +269,11 @@ class ConnectRepository(
                 .limit(500)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ConnectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(ConnectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.sortedBy { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .guardStream(OperationType.LIST, path, uid)
         )
@@ -1295,12 +1305,15 @@ class ConnectRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    snap.toObjects(TypingStatus::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { status ->
-                            status.userId != uid &&
-                                status.typing &&
-                                (nowMs - (status.updatedAt?.toDate()?.time ?: 0L)) < 8_000L
-                        }
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(TypingStatus::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrNull()
+                    }.filter { status ->
+                        status.userId != uid &&
+                            status.typing &&
+                            (nowMs - (status.updatedAt?.toDate()?.time ?: 0L)) < 8_000L
+                    }
                 }
                 .guardStream(OperationType.LIST, "connect_rooms/$roomId/typing", uid)
         )

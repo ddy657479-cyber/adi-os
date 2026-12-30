@@ -42,9 +42,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -52,7 +54,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,9 +79,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.lazy.items
 import coil.compose.AsyncImage
 import com.example.core.ConnectMediaHelper
+import com.example.core.ConnectQrHelper
 import com.example.data.BadgeBorderColor
+import com.example.data.ConnectFriend
 import com.example.data.ConnectFriendRequest
 import com.example.data.ConnectProfile
 import com.example.data.PrivacyLevel
@@ -85,10 +92,13 @@ import com.example.data.ProfileBadgeConfig
 import com.example.data.ProfileBadgesConfig
 import com.example.data.UiState
 import com.example.ui.components.AdiBadgePill
+import com.example.ui.components.AdiEmptyState
 import com.example.ui.components.AdiErrorBanner
+import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiTopBanner
 import com.example.ui.components.AdiTopBannerOverlay
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
 
 @Composable
 fun ProfileBadgesRow(
@@ -218,6 +228,10 @@ fun UserProfilePage(
     isBlocked: Boolean,
     incomingRequest: ConnectFriendRequest? = null,
     localAlias: String = "",
+    viewedFriendsState: UiState<List<ConnectFriend>> = UiState.Success(emptyList()),
+    verifiedPeerUids: Set<String> = emptySet(),
+    onlinePeerUids: Set<String> = emptySet(),
+    onOpenFriendProfile: (String) -> Unit = {},
     onSetLocalAlias: (String, String) -> Unit = { _, _ -> },
     onStartChat: (ConnectProfile) -> Unit,
     onSendFriendRequest: (ConnectProfile) -> Unit,
@@ -233,6 +247,15 @@ fun UserProfilePage(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     var showAliasDialog by remember { mutableStateOf(false) }
+    var showFriendsSheet by remember { mutableStateOf(false) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -324,7 +347,11 @@ fun UserProfilePage(
                             isSelf || photoPrivacy == PrivacyLevel.EVERYONE ||
                             (photoPrivacy == PrivacyLevel.FRIENDS && isFriend)
                         ) profile.photoUrl else ""
-                        val showOnline = !isSelf && profile.showOnlineStatus && profile.online
+                        val showOnline = if (isSelf) {
+                            profile.showOnlineStatus
+                        } else {
+                            profile.isEffectivelyOnline(nowMs)
+                        }
 
                         LazyColumn(
                             modifier = Modifier
@@ -542,49 +569,141 @@ fun UserProfilePage(
                                 }
                             }
 
-                            // 3-column Stats Card (الأصدقاء / الرسائل / المجموعات)
+                            // Theme-matched Action Row: Add Friend + Message + Clickable Friends (count)
                             item {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f))
-                                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                                        .padding(vertical = 14.dp, horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    PublicProfileStatItem(
-                                        label = "الأصدقاء",
-                                        value = if (!isSelf && profile.hideFriends) "مخفي" else "${profile.friendsCount}",
-                                        isHidden = !isSelf && profile.hideFriends,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
+                                    if (!isSelf) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            when {
+                                                isFriend -> {
+                                                    OutlinedButton(
+                                                        onClick = {},
+                                                        enabled = false,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                    ) {
+                                                        Text("صديق", color = primary, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                incomingRequest != null && !isBlocked -> {
+                                                    Button(
+                                                        onClick = { onAcceptRequest(incomingRequest) },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .testTag("public_profile_accept_request_button")
+                                                    ) {
+                                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("قبول", fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                                hasPendingRequest -> {
+                                                    OutlinedButton(
+                                                        onClick = {},
+                                                        enabled = false,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                    ) {
+                                                        Text("طلب مُرسل")
+                                                    }
+                                                }
+                                                !isBlocked -> {
+                                                    Button(
+                                                        onClick = { onSendFriendRequest(profile) },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .testTag("public_profile_add_friend_button")
+                                                    ) {
+                                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("إضافة صديق", fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    onStartChat(profile)
+                                                    onDismiss()
+                                                },
+                                                enabled = !isBlocked,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("public_profile_chat_button")
+                                            ) {
+                                                Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("مراسلة", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    } else {
+                                        AdiBadgePill("هذا ملفك الشخصي", secondary)
+                                    }
+
+                                    // Clickable Friends count / privacy button
+                                    val isFriendsPrivate = !isSelf && profile.hideFriends
+                                    val loadedFriendsCount = (viewedFriendsState as? UiState.Success)?.data?.size
+                                    val shownFriendsCount = loadedFriendsCount ?: profile.friendsCount
+                                    Surface(
+                                        onClick = { showFriendsSheet = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
                                         modifier = Modifier
-                                            .width(1.dp)
-                                            .height(30.dp)
-                                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
-                                    )
-                                    PublicProfileStatItem(
-                                        label = "الرسائل",
-                                        value = "${profile.messagesCount}",
-                                        isHidden = false,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .height(30.dp)
-                                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
-                                    )
-                                    PublicProfileStatItem(
-                                        label = "المجموعات",
-                                        value = "${profile.groupsCount}",
-                                        isHidden = false,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                            .testTag("public_profile_friends_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isFriendsPrivate) Icons.Default.VisibilityOff else Icons.Default.People,
+                                                contentDescription = null,
+                                                tint = primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isFriendsPrivate) "الأصدقاء (خاصة)" else "الأصدقاء ($shownFriendsCount)",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -631,99 +750,16 @@ fun UserProfilePage(
                                 }
                             }
 
-                            // Action Buttons
-                            item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    if (isSelf) {
-                                        AdiBadgePill("هذا ملفك الشخصي", secondary)
-                                    } else {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    onStartChat(profile)
-                                                    onDismiss()
-                                                },
-                                                enabled = !isBlocked,
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = primary,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("public_profile_chat_button")
-                                            ) {
-                                                Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("مراسلة", fontWeight = FontWeight.Bold)
-                                            }
-
-                                            when {
-                                                isFriend -> {
-                                                    OutlinedButton(
-                                                        onClick = {},
-                                                        enabled = false,
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        modifier = Modifier.weight(1f).height(48.dp)
-                                                    ) {
-                                                        Text("صديق", color = primary)
-                                                    }
-                                                }
-                                                incomingRequest != null && !isBlocked -> {
-                                                    Button(
-                                                        onClick = { onAcceptRequest(incomingRequest) },
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp)
-                                                            .testTag("public_profile_accept_request_button")
-                                                    ) {
-                                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("قبول")
-                                                    }
-                                                }
-                                                hasPendingRequest -> {
-                                                    OutlinedButton(
-                                                        onClick = {},
-                                                        enabled = false,
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        modifier = Modifier.weight(1f).height(48.dp)
-                                                    ) {
-                                                        Text("طلب مُرسل")
-                                                    }
-                                                }
-                                                !isBlocked -> {
-                                                    Button(
-                                                        onClick = { onSendFriendRequest(profile) },
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                                        ),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp)
-                                                            .testTag("public_profile_add_friend_button")
-                                                    ) {
-                                                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text("إضافة صديق", fontWeight = FontWeight.Bold)
-                                                    }
-                                                }
-                                            }
-                                        }
-
+                            // Secondary Action Buttons (decline, local alias, block/unblock, report)
+                            if (!isSelf) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
                                         if (incomingRequest != null && !isBlocked) {
                                             OutlinedButton(
                                                 onClick = { onDeclineRequest(incomingRequest) },
@@ -807,6 +843,21 @@ fun UserProfilePage(
                             }
                         }
 
+                        if (showFriendsSheet) {
+                            PublicFriendsListSheet(
+                                ownerName = effectiveName,
+                                isPrivate = !isSelf && profile.hideFriends,
+                                friendsState = viewedFriendsState,
+                                verifiedPeerUids = verifiedPeerUids,
+                                onlinePeerUids = onlinePeerUids,
+                                onOpenFriendProfile = { uid ->
+                                    showFriendsSheet = false
+                                    onOpenFriendProfile(uid)
+                                },
+                                onDismiss = { showFriendsSheet = false }
+                            )
+                        }
+
                         if (showAliasDialog) {
                             LocalAliasDialog(
                                 realName = realName,
@@ -828,40 +879,154 @@ fun UserProfilePage(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PublicProfileStatItem(
-    label: String,
-    value: String,
-    isHidden: Boolean,
-    modifier: Modifier = Modifier
+private fun PublicFriendsListSheet(
+    ownerName: String,
+    isPrivate: Boolean,
+    friendsState: UiState<List<ConnectFriend>>,
+    verifiedPeerUids: Set<String> = emptySet(),
+    onlinePeerUids: Set<String> = emptySet(),
+    onOpenFriendProfile: (String) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    Column(
-        modifier = modifier.padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        if (isHidden) {
-            Icon(
-                imageVector = Icons.Default.VisibilityOff,
-                contentDescription = "القائمة مخفية",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        } else {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = MaterialTheme.colorScheme.onBackground
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPrivate) Icons.Default.VisibilityOff else Icons.Default.People,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (isPrivate) "أصدقاء $ownerName" else {
+                        val count = (friendsState as? UiState.Success)?.data?.size
+                        if (count != null) "أصدقاء $ownerName ($count)" else "أصدقاء $ownerName"
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            when {
+                isPrivate -> {
+                    AdiEmptyState(
+                        icon = Icons.Default.VisibilityOff,
+                        title = "هذه القائمة خاصة",
+                        subtitle = "اختار المستخدم إخفاء قائمة أصدقائه."
+                    )
+                }
+                friendsState is UiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                friendsState is UiState.Error -> {
+                    AdiEmptyState(
+                        icon = Icons.Default.VisibilityOff,
+                        title = friendsState.message,
+                        subtitle = if (friendsState.message == "هذه القائمة خاصة") {
+                            "اختار المستخدم إخفاء قائمة أصدقائه."
+                        } else {
+                            "حاول مرة أخرى لاحقاً."
+                        }
+                    )
+                }
+                friendsState is UiState.Success -> {
+                    if (friendsState.data.isEmpty()) {
+                        AdiEmptyState(
+                            icon = Icons.Default.People,
+                            title = "لا يوجد أصدقاء بعد",
+                            subtitle = "لم يضف هذا المستخدم أصدقاء حتى الآن."
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.height(300.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(friendsState.data, key = { it.friendUid }) { friend ->
+                                val isOnline = friend.friendUid in onlinePeerUids
+                                AdiGlassCard(
+                                    contentPadding = 10.dp,
+                                    onClick = { onOpenFriendProfile(friend.friendUid) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(42.dp)) {
+                                            ConnectAvatar(friend.displayName, friend.photoUrl, size = 42.dp)
+                                            if (isOnline) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF22C55E))
+                                                        .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = friend.displayName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                com.example.ui.components.VerifiedBadge(
+                                                    isVerified = friend.friendUid in verifiedPeerUids,
+                                                    size = 14.dp
+                                                )
+                                            }
+                                            val formattedFriendUser = ConnectQrHelper.formatUsername(friend.username)
+                                            if (formattedFriendUser.isNotBlank()) {
+                                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                    Text(
+                                                        text = formattedFriendUser,
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Text(
-            text = if (isHidden) "$label (مخفي)" else label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
