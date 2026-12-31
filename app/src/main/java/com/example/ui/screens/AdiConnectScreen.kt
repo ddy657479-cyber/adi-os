@@ -240,6 +240,7 @@ fun AdiConnectScreen(
     verifiedPeerUids: Set<String> = emptySet(),
     onlinePeerUids: Set<String> = emptySet(),
     friendActionBusyUids: Set<String> = emptySet(),
+    viewedFriendshipState: com.example.data.ConnectSocialRepository.VerifiedFriendshipState? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -297,21 +298,36 @@ fun AdiConnectScreen(
     val renderViewedProfileSheet: @Composable () -> Unit = {
         viewedProfileState?.let { state ->
             val targetUid = (state as? UiState.Success)?.data?.userId.orEmpty()
-            val incomingReq = friendRequests.firstOrNull {
-                it.fromUid == targetUid &&
-                    it.toUid == currentUserId &&
-                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+            val verifiedMatch = viewedFriendshipState?.takeIf { it.userId == targetUid && targetUid.isNotBlank() }
+            val incomingReq = if (verifiedMatch != null) {
+                verifiedMatch.incomingRequest
+            } else {
+                friendRequests.firstOrNull {
+                    it.fromUid == targetUid &&
+                        it.toUid == currentUserId &&
+                        FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                }
             }
-            val outgoingReq = friendRequests.firstOrNull {
-                it.fromUid == currentUserId &&
-                    it.toUid == targetUid &&
-                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+            val outgoingReq = if (verifiedMatch != null) {
+                verifiedMatch.outgoingRequest
+            } else {
+                friendRequests.firstOrNull {
+                    it.fromUid == currentUserId &&
+                        it.toUid == targetUid &&
+                        FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                }
+            }
+            val effectiveIsFriend = verifiedMatch?.isFriend ?: (targetUid in friendUidSet)
+            val effectiveHasPending = if (verifiedMatch != null) {
+                verifiedMatch.incomingRequest != null || verifiedMatch.outgoingRequest != null
+            } else {
+                targetUid in pendingRequestUids
             }
             UserProfilePage(
                 profileState = state,
                 currentUserId = currentUserId,
-                isFriend = targetUid in friendUidSet,
-                hasPendingRequest = targetUid in pendingRequestUids,
+                isFriend = effectiveIsFriend,
+                hasPendingRequest = effectiveHasPending,
                 isBlocked = targetUid in blockedSet,
                 incomingRequest = incomingReq,
                 outgoingRequest = outgoingReq,
@@ -329,6 +345,7 @@ fun AdiConnectScreen(
                 onSendFriendRequest = onSendFriendRequest,
                 onAcceptRequest = onAcceptFriendRequest,
                 onDeclineRequest = onDeclineOrCancelRequest,
+                onRemoveFriend = onRemoveFriend,
                 onBlockUser = { profile ->
                     onBlockUser(profile.userId, profile.displayName, profile.photoUrl, "حظر من الملف الشخصي")
                 },

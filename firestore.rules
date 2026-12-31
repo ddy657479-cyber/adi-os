@@ -572,7 +572,8 @@ service cloud.firestore {
                          hasValidUpdateTimestamp(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'updatedAt']);
 
-        allow delete: if isOwner(userId) && isValidId(friendUid);
+        allow delete: if isValidId(userId) && isValidId(friendUid) &&
+                         (isOwner(userId) || (isSignedIn() && request.auth.uid == friendUid) || isAppAdmin());
       }
 
       // 9. PER-ROOM WALLPAPER / THEME BACKUP (Owner-only)

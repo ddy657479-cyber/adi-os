@@ -259,6 +259,10 @@ class AdiConnectViewModel(
     private val _viewedFriendsState = MutableStateFlow<UiState<List<ConnectFriend>>>(UiState.Success(emptyList()))
     val viewedFriendsState: StateFlow<UiState<List<ConnectFriend>>> = _viewedFriendsState.asStateFlow()
 
+    private val _viewedFriendshipState = MutableStateFlow<ConnectSocialRepository.VerifiedFriendshipState?>(null)
+    val viewedFriendshipState: StateFlow<ConnectSocialRepository.VerifiedFriendshipState?> = _viewedFriendshipState.asStateFlow()
+    private var viewedFriendshipJob: Job? = null
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -1089,6 +1093,26 @@ class AdiConnectViewModel(
                 socialRepo.sendFriendRequest(currentUserId, _myProfile.value, target)
                     .onSuccess {
                         soundEngine.playSuccess()
+                        if (_viewedFriendshipState.value?.userId == targetUid || viewedFriendsTargetUid == targetUid) {
+                            _viewedFriendshipState.value = ConnectSocialRepository.VerifiedFriendshipState(
+                                userId = targetUid,
+                                isFriend = false,
+                                outgoingRequest = ConnectFriendRequest(
+                                    id = "${currentUserId}__${targetUid}",
+                                    fromUid = currentUserId,
+                                    toUid = targetUid,
+                                    fromName = _myProfile.value.displayName.ifBlank { defaultDisplayName },
+                                    fromUsername = _myProfile.value.username,
+                                    fromPhotoUrl = _myProfile.value.photoUrl,
+                                    toName = target.displayName,
+                                    toUsername = target.username,
+                                    toPhotoUrl = target.photoUrl,
+                                    status = FriendRequestStatus.PENDING.name
+                                ),
+                                incomingRequest = null
+                            )
+                        }
+                        refreshViewedFriendship(targetUid)
                         val msg = "تم إرسال طلب الصداقة إلى ${target.displayName.ifBlank { target.username }}."
                         com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
                         emitFeedback(msg)
@@ -1105,6 +1129,8 @@ class AdiConnectViewModel(
                     }
                     .onFailure {
                         android.util.Log.e("AdiConnectVM", "sendFriendRequest failed: ${it.message}", it)
+                        // Re-sync actual Firestore friendship state so the button reflects reality immediately
+                        refreshViewedFriendship(targetUid)
                         val msg = it.localizedMessage ?: "تعذر إرسال طلب الصداقة."
                         com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
                         emitFeedback(msg)
@@ -1124,11 +1150,21 @@ class AdiConnectViewModel(
                 socialRepo.acceptFriendRequest(currentUserId, req, _myProfile.value)
                     .onSuccess {
                         soundEngine.playSuccess()
+                        if (peerUid.isNotBlank()) {
+                            _viewedFriendshipState.value = ConnectSocialRepository.VerifiedFriendshipState(
+                                userId = peerUid,
+                                isFriend = true,
+                                outgoingRequest = null,
+                                incomingRequest = null
+                            )
+                            refreshViewedFriendship(peerUid)
+                        }
                         val msg = "أصبح ${req.fromName} ضمن أصدقائك!"
                         com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
                         emitFeedback(msg)
                     }
                     .onFailure {
+                        if (peerUid.isNotBlank()) refreshViewedFriendship(peerUid)
                         val msg = it.localizedMessage ?: "تعذر قبول الطلب."
                         com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
                         emitFeedback(msg)
@@ -1148,11 +1184,21 @@ class AdiConnectViewModel(
             try {
                 socialRepo.declineOrCancelFriendRequest(currentUserId, req)
                     .onSuccess {
+                        if (peerUid.isNotBlank()) {
+                            _viewedFriendshipState.value = ConnectSocialRepository.VerifiedFriendshipState(
+                                userId = peerUid,
+                                isFriend = false,
+                                outgoingRequest = null,
+                                incomingRequest = null
+                            )
+                            refreshViewedFriendship(peerUid)
+                        }
                         val msg = if (isCancelBySender) "تم إلغاء طلب الصداقة." else "تم رفض طلب الصداقة."
                         com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
                         emitFeedback(msg)
                     }
                     .onFailure {
+                        if (peerUid.isNotBlank()) refreshViewedFriendship(peerUid)
                         val msg = it.localizedMessage ?: "تعذر تنفيذ العملية."
                         com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
                         emitFeedback(msg)
@@ -1164,10 +1210,46 @@ class AdiConnectViewModel(
     }
 
     fun removeFriend(friendUid: String) {
+        if (friendUid.isBlank() || friendUid in _friendActionBusyUids.value) return
         viewModelScope.launch {
-            socialRepo.removeFriend(currentUserId, friendUid)
-                .onSuccess { emitFeedback("تمت إزالة الصديق من القائمة.") }
-                .onFailure { emitFeedback(it.localizedMessage ?: "تعذر الإزالة.") }
+            _friendActionBusyUids.value = _friendActionBusyUids.value + friendUid
+            try {
+                socialRepo.removeFriend(currentUserId, friendUid)
+                    .onSuccess {
+                        _viewedFriendshipState.value = ConnectSocialRepository.VerifiedFriendshipState(
+                            userId = friendUid,
+                            isFriend = false,
+                            outgoingRequest = null,
+                            incomingRequest = null
+                        )
+                        refreshViewedFriendship(friendUid)
+                        val msg = "تمت إزالة الصديق وحذف الطلبات السابقة."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = false, force = true)
+                        emitFeedback(msg)
+                    }
+                    .onFailure {
+                        refreshViewedFriendship(friendUid)
+                        val msg = it.localizedMessage ?: "تعذر الإزالة."
+                        com.example.ui.components.AdiTopBanner.show(msg, isError = true, force = true)
+                        emitFeedback(msg)
+                    }
+            } finally {
+                _friendActionBusyUids.value = _friendActionBusyUids.value - friendUid
+            }
+        }
+    }
+
+    private fun refreshViewedFriendship(targetUid: String) {
+        if (targetUid.isBlank() || targetUid == currentUserId) {
+            _viewedFriendshipState.value = null
+            return
+        }
+        viewedFriendshipJob?.cancel()
+        viewedFriendshipJob = viewModelScope.launch {
+            val verified = socialRepo.fetchFriendshipState(currentUserId, targetUid)
+            if (viewedProfileListenerJob?.isActive == true || _viewedProfileState.value != null) {
+                _viewedFriendshipState.value = verified
+            }
         }
     }
 
@@ -1228,9 +1310,14 @@ class AdiConnectViewModel(
         if (userId.isBlank()) return
         viewedProfileListenerJob?.cancel()
         viewedFriendsListenerJob?.cancel()
+        viewedFriendshipJob?.cancel()
         viewedFriendsTargetUid = null
+        _viewedFriendshipState.value = null
         _viewedFriendsState.value = UiState.Loading
         _viewedProfileState.value = UiState.Loading
+        if (userId != currentUserId) {
+            refreshViewedFriendship(userId)
+        }
         viewedProfileListenerJob = viewModelScope.launch {
             var emittedAny = false
             connectRepo.observePublicConnectProfile(userId)
@@ -1267,7 +1354,10 @@ class AdiConnectViewModel(
         viewedProfileListenerJob = null
         viewedFriendsListenerJob?.cancel()
         viewedFriendsListenerJob = null
+        viewedFriendshipJob?.cancel()
+        viewedFriendshipJob = null
         viewedFriendsTargetUid = null
+        _viewedFriendshipState.value = null
         _viewedProfileState.value = null
         _viewedFriendsState.value = UiState.Success(emptyList())
     }

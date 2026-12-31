@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -241,6 +242,7 @@ fun UserProfilePage(
     onSendFriendRequest: (ConnectProfile) -> Unit,
     onAcceptRequest: (ConnectFriendRequest) -> Unit = {},
     onDeclineRequest: (ConnectFriendRequest) -> Unit = {},
+    onRemoveFriend: (String) -> Unit = {},
     onBlockUser: (ConnectProfile) -> Unit,
     onUnblockUser: (ConnectProfile) -> Unit = {},
     onReportUser: (ConnectProfile) -> Unit = {},
@@ -627,31 +629,34 @@ fun UserProfilePage(
                                         ) {
                                             when {
                                                 isFriend -> {
-                                                    Surface(
+                                                    OutlinedButton(
+                                                        onClick = { onRemoveFriend(profile.userId) },
+                                                        enabled = !isFriendActionBusy,
                                                         shape = RoundedCornerShape(14.dp),
-                                                        color = primary.copy(alpha = 0.14f),
+                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                            contentColor = MaterialTheme.colorScheme.error
+                                                        ),
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .height(48.dp)
-                                                            .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                                            .testTag("public_profile_friend_status_pill")
+                                                            .testTag("public_profile_remove_friend_button")
                                                     ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.Center,
-                                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                                        ) {
+                                                        if (isFriendActionBusy) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(18.dp),
+                                                                strokeWidth = 2.dp,
+                                                                color = MaterialTheme.colorScheme.error
+                                                            )
+                                                        } else {
                                                             Icon(
-                                                                Icons.Default.Check,
+                                                                Icons.Default.PersonRemove,
                                                                 contentDescription = null,
-                                                                tint = primary,
                                                                 modifier = Modifier.size(18.dp)
                                                             )
                                                             Spacer(Modifier.width(6.dp))
                                                             Text(
-                                                                "صديق",
-                                                                color = primary,
-                                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                                "إزالة صديق",
+                                                                fontWeight = FontWeight.Bold,
                                                                 maxLines = 1
                                                             )
                                                         }

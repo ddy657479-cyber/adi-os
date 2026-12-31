@@ -474,6 +474,7 @@ private fun AdiAuthenticatedShell(
     val connectUsernameAvailability by connectVm.usernameAvailability.collectAsStateWithLifecycle()
     val connectViewedProfileState by connectVm.viewedProfileState.collectAsStateWithLifecycle()
     val connectViewedFriendsState by connectVm.viewedFriendsState.collectAsStateWithLifecycle()
+    val connectViewedFriendshipState by connectVm.viewedFriendshipState.collectAsStateWithLifecycle()
     val connectVoicePlayback by connectVm.voicePlaybackState.collectAsStateWithLifecycle()
     val connectMediaUploadStatus by connectVm.mediaUploadStatus.collectAsStateWithLifecycle()
     val connectFailedMediaUpload by connectVm.failedMediaUpload.collectAsStateWithLifecycle()
@@ -1125,6 +1126,7 @@ private fun AdiAuthenticatedShell(
                                         verifiedPeerUids = connectVerifiedPeerUids,
                                         onlinePeerUids = connectOnlinePeerUids,
                                         friendActionBusyUids = connectFriendActionBusyUids,
+                                        viewedFriendshipState = connectViewedFriendshipState,
                                         onSetContactAlias = connectVm::setContactAlias,
                                         roomThemeVersion = connectThemeVersion,
                                         getRoomTheme = connectVm::getRoomTheme,
@@ -1396,21 +1398,36 @@ private fun AdiAuthenticatedShell(
                             .flatMap { listOf(it.fromUid, it.toUid) }
                             .filter { it != userId }
                             .toSet()
-                        val incomingReq = connectFriendRequests.firstOrNull {
-                            it.fromUid == targetUid &&
-                                it.toUid == userId &&
-                                FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                        val verifiedMatch = connectViewedFriendshipState?.takeIf { it.userId == targetUid && targetUid.isNotBlank() }
+                        val incomingReq = if (verifiedMatch != null) {
+                            verifiedMatch.incomingRequest
+                        } else {
+                            connectFriendRequests.firstOrNull {
+                                it.fromUid == targetUid &&
+                                    it.toUid == userId &&
+                                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                            }
                         }
-                        val outgoingReq = connectFriendRequests.firstOrNull {
-                            it.fromUid == userId &&
-                                it.toUid == targetUid &&
-                                FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                        val outgoingReq = if (verifiedMatch != null) {
+                            verifiedMatch.outgoingRequest
+                        } else {
+                            connectFriendRequests.firstOrNull {
+                                it.fromUid == userId &&
+                                    it.toUid == targetUid &&
+                                    FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING
+                            }
+                        }
+                        val effectiveIsFriend = verifiedMatch?.isFriend ?: (targetUid in friendSet)
+                        val effectiveHasPending = if (verifiedMatch != null) {
+                            verifiedMatch.incomingRequest != null || verifiedMatch.outgoingRequest != null
+                        } else {
+                            targetUid in pendingUids
                         }
                         UserProfilePage(
                             profileState = viewedState,
                             currentUserId = userId,
-                            isFriend = targetUid in friendSet,
-                            hasPendingRequest = targetUid in pendingUids,
+                            isFriend = effectiveIsFriend,
+                            hasPendingRequest = effectiveHasPending,
                             isBlocked = targetUid in blockedSet,
                             incomingRequest = incomingReq,
                             outgoingRequest = outgoingReq,
@@ -1429,6 +1446,7 @@ private fun AdiAuthenticatedShell(
                             onSendFriendRequest = connectVm::sendFriendRequest,
                             onAcceptRequest = connectVm::acceptFriendRequest,
                             onDeclineRequest = connectVm::declineOrCancelFriendRequest,
+                            onRemoveFriend = connectVm::removeFriend,
                             onBlockUser = { p ->
                                 connectVm.blockUser(p.userId, p.displayName, p.photoUrl, "حظر من الملف الشخصي")
                             },

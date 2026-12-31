@@ -524,6 +524,61 @@ class ConnectSocialRepository(
         )
     }
 
+    data class VerifiedFriendshipState(
+        val userId: String = "",
+        val isFriend: Boolean = false,
+        val outgoingRequest: ConnectFriendRequest? = null,
+        val incomingRequest: ConnectFriendRequest? = null
+    )
+
+    suspend fun fetchFriendshipState(userId: String, targetUid: String): VerifiedFriendshipState {
+        return try {
+            val uid = requireUserId(userId)
+            if (targetUid.isBlank() || targetUid == uid) {
+                return VerifiedFriendshipState(userId = targetUid)
+            }
+            val friendSnap = runCatching {
+                db.collection("users").document(uid).collection("friends").document(targetUid).get().await()
+            }.getOrNull()
+            val isFriend = friendSnap?.exists() == true
+
+            val outRef = db.collection("connect_friend_requests").document("${uid}__${targetUid}")
+            val inRef = db.collection("connect_friend_requests").document("${targetUid}__${uid}")
+            val outSnap = runCatching { outRef.get().await() }.getOrNull()
+            val inSnap = runCatching { inRef.get().await() }.getOrNull()
+
+            val outgoing = outSnap?.takeIf { it.exists() }
+                ?.toObject(ConnectFriendRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.takeIf { FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING }
+
+            val incoming = inSnap?.takeIf { it.exists() }
+                ?.toObject(ConnectFriendRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.takeIf { FriendRequestStatus.fromRaw(it.status) == FriendRequestStatus.PENDING }
+
+            // Clean up any stale ACCEPTED request records if no longer friends
+            if (!isFriend) {
+                if (outSnap?.exists() == true && outSnap.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    runCatching { outRef.delete().await() }
+                }
+                if (inSnap?.exists() == true && inSnap.getString("status") == FriendRequestStatus.ACCEPTED.name) {
+                    runCatching { inRef.delete().await() }
+                }
+            }
+
+            VerifiedFriendshipState(
+                userId = targetUid,
+                isFriend = isFriend,
+                outgoingRequest = if (isFriend) null else outgoing,
+                incomingRequest = if (isFriend) null else incoming
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("ConnectSocialRepo", "fetchFriendshipState failed: ${e.message}")
+            VerifiedFriendshipState(userId = targetUid)
+        }
+    }
+
     suspend fun sendFriendRequest(
         userId: String,
         myProfile: ConnectProfile,
@@ -533,16 +588,41 @@ class ConnectSocialRepository(
         return try {
             val uid = requireUserId(userId)
             require(target.userId.isNotBlank() && target.userId != uid) { "لا يمكنك إضافة نفسك كصديق." }
+
+            // Check actual friendship list first (source of truth)
+            val myFriendSnap = runCatching {
+                db.collection("users").document(uid).collection("friends").document(target.userId).get().await()
+            }.getOrNull()
+            if (myFriendSnap?.exists() == true) {
+                return Result.failure(IllegalStateException("هذا المستخدم صديقك بالفعل."))
+            }
+
             val reqId = "${uid}__${target.userId}"
+            val reverseReqId = "${target.userId}__${uid}"
             val reqRef = db.collection("connect_friend_requests").document(reqId)
+            val reverseRef = db.collection("connect_friend_requests").document(reverseReqId)
+
+            val reverseSnap = runCatching { reverseRef.get().await() }.getOrNull()
+            if (reverseSnap != null && reverseSnap.exists()) {
+                when (reverseSnap.getString("status")) {
+                    FriendRequestStatus.PENDING.name ->
+                        return Result.failure(IllegalStateException("لديك طلب صداقة وارد من هذا المستخدم بالفعل."))
+                    else -> {
+                        // Stale ACCEPTED or DECLINED reverse request — delete cleanly
+                        runCatching { reverseRef.delete().await() }
+                    }
+                }
+            }
+
             val existing = runCatching { reqRef.get().await() }.getOrNull()
             if (existing != null && existing.exists()) {
-                val status = existing.getString("status")
-                when (status) {
+                when (existing.getString("status")) {
                     FriendRequestStatus.PENDING.name ->
                         return Result.failure(IllegalStateException("أرسلت طلب صداقة لهذا المستخدم مسبقاً."))
-                    FriendRequestStatus.ACCEPTED.name ->
-                        return Result.failure(IllegalStateException("هذا المستخدم صديقك بالفعل."))
+                    FriendRequestStatus.ACCEPTED.name -> {
+                        // Stale ACCEPTED doc (since user is NOT in users/{uid}/friends) — clean it up and recreate fresh request
+                        runCatching { reqRef.delete().await() }
+                    }
                     FriendRequestStatus.DECLINED.name -> {
                         reqRef.update(
                             mapOf(
@@ -645,6 +725,7 @@ class ConnectSocialRepository(
         val path = "connect_friend_requests/${req.id}"
         return try {
             val uid = requireUserId(userId)
+            val peerUid = if (req.fromUid == uid) req.toUid else req.fromUid
             val ref = db.collection("connect_friend_requests").document(req.id)
             if (req.toUid == uid && req.status == FriendRequestStatus.PENDING.name) {
                 ref.update(
@@ -655,6 +736,19 @@ class ConnectSocialRepository(
                 ).await()
             } else {
                 ref.delete().await()
+            }
+            // Opportunistically clear any stale reverse doc if not friends
+            if (peerUid.isNotBlank() && peerUid != uid) {
+                val myFriendSnap = runCatching {
+                    db.collection("users").document(uid).collection("friends").document(peerUid).get().await()
+                }.getOrNull()
+                if (myFriendSnap?.exists() != true) {
+                    val revRef = db.collection("connect_friend_requests").document("${peerUid}__${uid}")
+                    val revSnap = runCatching { revRef.get().await() }.getOrNull()
+                    if (revSnap?.exists() == true && revSnap.getString("status") != FriendRequestStatus.PENDING.name) {
+                        runCatching { revRef.delete().await() }
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -667,7 +761,40 @@ class ConnectSocialRepository(
 
     suspend fun removeFriend(userId: String, friendUid: String): Result<Unit> = try {
         val uid = requireUserId(userId)
-        db.collection("users").document(uid).collection("friends").document(friendUid).delete().await()
+        require(friendUid.isNotBlank() && friendUid != uid) { "معرّف الصديق غير صالح." }
+
+        val myFriendRef = db.collection("users").document(uid).collection("friends").document(friendUid)
+        val theirFriendRef = db.collection("users").document(friendUid).collection("friends").document(uid)
+        val outReqRef = db.collection("connect_friend_requests").document("${uid}__${friendUid}")
+        val inReqRef = db.collection("connect_friend_requests").document("${friendUid}__${uid}")
+
+        // Read existing request docs before deleting (Firestore delete rules check existing().fromUid/toUid)
+        val outReqSnap = runCatching { outReqRef.get().await() }.getOrNull()
+        val inReqSnap = runCatching { inReqRef.get().await() }.getOrNull()
+
+        // 1. Delete my own friend entry (guaranteed owner write)
+        myFriendRef.delete().await()
+
+        // 2. Delete reciprocal friend entry (allowed by reciprocal delete rule)
+        runCatching { theirFriendRef.delete().await() }
+            .onFailure { err ->
+                android.util.Log.w("ConnectSocialRepo", "Reciprocal friend delete warning: ${err.message}")
+            }
+
+        // 3. Delete any friend requests (PENDING / ACCEPTED / DECLINED) between both users
+        if (outReqSnap?.exists() == true) {
+            runCatching { outReqRef.delete().await() }
+                .onFailure { err ->
+                    android.util.Log.w("ConnectSocialRepo", "Outgoing req cleanup warning: ${err.message}")
+                }
+        }
+        if (inReqSnap?.exists() == true) {
+            runCatching { inReqRef.delete().await() }
+                .onFailure { err ->
+                    android.util.Log.w("ConnectSocialRepo", "Incoming req cleanup warning: ${err.message}")
+                }
+        }
+
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
