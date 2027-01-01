@@ -382,6 +382,7 @@ data class ConnectMessage(
     val hasVoiceData: Boolean = false,
     val mediaThumbUrl: String = "",
     val mediaUrl: String = "",
+    val mediaUrls: List<String> = emptyList(),
     val storagePath: String = "",
     val mediaMimeType: String = "",
     val mediaSizeBytes: Long = 0L,
@@ -398,6 +399,16 @@ data class ConnectMessage(
     fun reactionCount(emoji: String): Int = reactions[emoji]?.size ?: 0
 
     fun hasReacted(emoji: String, uid: String): Boolean = reactions[emoji]?.contains(uid) == true
+
+    fun allImageUrls(): List<String> {
+        val list = mediaUrls.filter { it.startsWith("https://", ignoreCase = true) }
+        if (list.isNotEmpty()) return list
+        val single = mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) }
+        return if (single != null) listOf(single) else emptyList()
+    }
+
+    val isImageAlbum: Boolean
+        get() = ConnectMessageType.fromRaw(messageType) == ConnectMessageType.IMAGE && allImageUrls().size > 1
 }
 
 @Keep

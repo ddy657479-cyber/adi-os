@@ -168,9 +168,15 @@ class AdminModerationRepository(
     }
 
     suspend fun deleteUserAccount(targetUid: String): Result<Unit> = try {
+        val cpSnap = runCatching { db.collection("connect_profiles").document(targetUid).get().await() }.getOrNull()
+        val username = cpSnap?.getString("username")?.trim()?.lowercase().orEmpty()
         db.collection("users").document(targetUid).delete().await()
         runCatching { db.collection("connect_profiles").document(targetUid).delete().await() }
             .onFailure { Log.w(TAG, "delete connect_profiles/$targetUid failed: ${it.message}") }
+        if (username.length in 3..24) {
+            runCatching { db.collection("connect_usernames").document(username).delete().await() }
+                .onFailure { Log.w(TAG, "delete connect_usernames/$username failed: ${it.message}") }
+        }
         runCatching { db.collection("admins").document(targetUid).delete().await() }
             .onFailure { Log.w(TAG, "delete admins/$targetUid failed: ${it.message}") }
         runCatching {
@@ -189,6 +195,25 @@ class AdminModerationRepository(
         Result.failure(e)
     }
 
+    private fun toJsonSafe(value: Any?): Any? = when (value) {
+        null -> JSONObject.NULL
+        is com.google.firebase.Timestamp -> java.text.SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            java.util.Locale.US
+        ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(value.toDate())
+        is com.google.firebase.firestore.GeoPoint -> JSONObject().put("lat", value.latitude).put("lng", value.longitude)
+        is Map<*, *> -> JSONObject().apply {
+            value.forEach { (k, v) ->
+                if (k != null) put(k.toString(), toJsonSafe(v))
+            }
+        }
+        is Iterable<*> -> JSONArray().apply {
+            value.forEach { put(toJsonSafe(it)) }
+        }
+        is Boolean, is Number, is String -> value
+        else -> value.toString()
+    }
+
     suspend fun exportUserJson(targetUid: String): Result<String> = try {
         val userDoc = db.collection("users").document(targetUid).get().await()
         val cpDoc = runCatching { db.collection("connect_profiles").document(targetUid).get().await() }.getOrNull()
@@ -196,10 +221,10 @@ class AdminModerationRepository(
         val taskDocs = runCatching { db.collection("users").document(targetUid).collection("personal_tasks").get().await().documents }.getOrDefault(emptyList())
         val root = JSONObject().apply {
             put("uid", targetUid)
-            put("profile", JSONObject(userDoc.data ?: emptyMap<String, Any>()))
-            if (cpDoc?.exists() == true) put("connectProfile", JSONObject(cpDoc.data ?: emptyMap<String, Any>()))
-            put("vaultItems", JSONArray().apply { vaultDocs.forEach { put(JSONObject(it.data ?: emptyMap<String, Any>())) } })
-            put("tasks", JSONArray().apply { taskDocs.forEach { put(JSONObject(it.data ?: emptyMap<String, Any>())) } })
+            put("profile", toJsonSafe(userDoc.data ?: emptyMap<String, Any>()))
+            if (cpDoc?.exists() == true) put("connectProfile", toJsonSafe(cpDoc.data ?: emptyMap<String, Any>()))
+            put("vaultItems", JSONArray().apply { vaultDocs.forEach { put(toJsonSafe(it.data ?: emptyMap<String, Any>())) } })
+            put("tasks", JSONArray().apply { taskDocs.forEach { put(toJsonSafe(it.data ?: emptyMap<String, Any>())) } })
         }
         adminRepo.writeAuditLog("export_user_json", targetUid, "تصدير بيانات المستخدم JSON")
         Result.success(root.toString(2))

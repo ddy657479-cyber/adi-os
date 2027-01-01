@@ -1,5 +1,6 @@
 package com.example.ui.screens.admin
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +64,7 @@ fun AdminChatsViewerTab(
     var showStatuses by remember { mutableStateOf(false) }
 
     if (selectedRoom != null) {
+        BackHandler(onBack = onCloseRoom)
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -302,6 +304,7 @@ fun AdminVaultViewerTab(
     var query by remember { mutableStateOf("") }
 
     if (selectedUser != null) {
+        BackHandler(onBack = onClearUser)
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier

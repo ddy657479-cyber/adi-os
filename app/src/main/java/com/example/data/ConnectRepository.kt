@@ -906,18 +906,30 @@ class ConnectRepository(
         sizeBytes: Long,
         thumbDataUri: String = "",
         durationSec: Int = 0,
-        replyTo: ConnectMessage? = null
+        replyTo: ConnectMessage? = null,
+        mediaUrls: List<String> = emptyList()
     ): Result<Unit> {
         val path = "connect_rooms/${room.id}/messages"
         return try {
             val uid = requireUserId(userId)
             require(room.id.isNotBlank() && uid in room.memberUids) { "ليست لديك صلاحية الإرسال." }
-            require(secureUrl.startsWith("https://", ignoreCase = true) && secureUrl.length <= 2048) {
+            val cleanAlbumUrls = mediaUrls
+                .map { it.trim().take(2048) }
+                .filter { it.startsWith("https://", ignoreCase = true) }
+                .take(10)
+            val primaryUrl = cleanAlbumUrls.firstOrNull() ?: secureUrl
+            require(primaryUrl.startsWith("https://", ignoreCase = true) && primaryUrl.length <= 2048) {
                 "تعذر حفظ رابط الوسائط."
             }
             val safeDur = durationSec.coerceIn(0, 600)
+            val albumCount = if (messageType == ConnectMessageType.IMAGE) cleanAlbumUrls.size else 0
             val label = when (messageType) {
-                ConnectMessageType.IMAGE -> "صورة"
+                ConnectMessageType.IMAGE -> when {
+                    albumCount == 2 -> "صورتان"
+                    albumCount in 3..10 -> "$albumCount صور"
+                    albumCount > 10 -> "$albumCount صورة"
+                    else -> "صورة"
+                }
                 ConnectMessageType.VIDEO -> if (safeDur > 0) "فيديو (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur)})" else "فيديو"
                 ConnectMessageType.VOICE -> "رسالة صوتية (${com.example.core.ConnectVoiceRecorder.formatDuration(safeDur.coerceAtLeast(1))})"
                 ConnectMessageType.FILE -> fileName.trim().take(180).ifBlank { "ملف مرفق" }
@@ -925,6 +937,7 @@ class ConnectRepository(
             }
             val safeLastText = when (messageType) {
                 ConnectMessageType.FILE -> "ملف: $label".take(200)
+                ConnectMessageType.IMAGE -> if (albumCount > 1) "📷 $label".take(200) else label.take(200)
                 else -> label.take(200)
             }
             val roomRef = db.collection("connect_rooms").document(room.id)
@@ -938,7 +951,7 @@ class ConnectRepository(
                 "text" to label,
                 "messageType" to messageType.name,
                 "memberUids" to room.memberUids,
-                "mediaUrl" to secureUrl.take(2048),
+                "mediaUrl" to primaryUrl.take(2048),
                 "storagePath" to if (publicId.isNotBlank()) "cloudinary:${publicId.take(490)}" else "",
                 "mediaMimeType" to mimeType.take(128),
                 "mediaSizeBytes" to sizeBytes.coerceIn(0L, 2_000_000_000L),
@@ -950,6 +963,9 @@ class ConnectRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (cleanAlbumUrls.isNotEmpty()) {
+                msgPayload["mediaUrls"] = cleanAlbumUrls
+            }
             if (replyTo != null && replyTo.id.isNotBlank()) {
                 msgPayload["replyToId"] = replyTo.id.take(128)
                 msgPayload["replyToText"] = replyTo.text.take(200)
@@ -1602,6 +1618,11 @@ class ConnectRepository(
             if (sourceMsg.hasVoiceData && sourceMsg.mediaUrl.isNotBlank()) payload["hasVoiceData"] = true
             if (sourceMsg.mediaThumbUrl.isNotBlank()) payload["mediaThumbUrl"] = sourceMsg.mediaThumbUrl.take(35_000)
             if (sourceMsg.mediaUrl.isNotBlank()) payload["mediaUrl"] = sourceMsg.mediaUrl.take(2048)
+            val forwardAlbumUrls = sourceMsg.mediaUrls
+                .map { it.trim().take(2048) }
+                .filter { it.startsWith("https://", ignoreCase = true) }
+                .take(10)
+            if (forwardAlbumUrls.isNotEmpty()) payload["mediaUrls"] = forwardAlbumUrls
             if (sourceMsg.storagePath.isNotBlank()) payload["storagePath"] = sourceMsg.storagePath.take(512)
             if (sourceMsg.mediaMimeType.isNotBlank()) payload["mediaMimeType"] = sourceMsg.mediaMimeType.take(128)
             if (sourceMsg.mediaSizeBytes > 0L) payload["mediaSizeBytes"] = sourceMsg.mediaSizeBytes.coerceIn(0L, 2_000_000_000L)

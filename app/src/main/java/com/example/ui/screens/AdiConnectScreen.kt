@@ -205,6 +205,9 @@ fun AdiConnectScreen(
     onSendSticker: (ConnectRoom, ConnectSticker, ConnectMessage?) -> Unit,
     onSendVoiceClip: (ConnectRoom, RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
     onSendImage: (ConnectRoom, Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onSendImages: (ConnectRoom, List<Uri>, ConnectMessage?, () -> Unit) -> Unit = { room, uris, reply, onDone ->
+        uris.firstOrNull()?.let { onSendImage(room, it, reply, onDone) }
+    },
     onSendVideo: (ConnectRoom, Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onSendFile: (ConnectRoom, Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onSendDirectLinkCard: (ConnectRoom, String, String, Long, String, Boolean, String, Int, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -405,6 +408,7 @@ fun AdiConnectScreen(
             onSendSticker = { sticker, reply -> onSendSticker(selectedRoom, sticker, reply) },
             onSendVoiceClip = { clip, reply, onSent -> onSendVoiceClip(selectedRoom, clip, reply, onSent) },
             onSendImage = { uri, reply, onSent -> onSendImage(selectedRoom, uri, reply, onSent) },
+            onSendImages = { uris, reply, onSent -> onSendImages(selectedRoom, uris, reply, onSent) },
             onSendVideo = { uri, reply, onSent -> onSendVideo(selectedRoom, uri, reply, onSent) },
             onSendFile = { uri, reply, onSent -> onSendFile(selectedRoom, uri, reply, onSent) },
             onSendDirectLinkCard = { name, url, sizeBytes, mime, isVideo, thumb, dur, reply, onSent ->

@@ -518,6 +518,7 @@ internal fun ConnectMessageBubble(
     onToggleVoicePlay: () -> Unit,
     onCycleVoiceSpeed: () -> Unit = {},
     onOpenMedia: () -> Unit = {},
+    onOpenMediaAtIndex: (Int) -> Unit = { onOpenMedia() },
     onDownloadMedia: () -> Unit = {},
     onToggleReaction: (String) -> Unit,
     onOpenReactionsDetail: () -> Unit,
@@ -850,45 +851,62 @@ internal fun ConnectMessageBubble(
                         }
                     }
                     ConnectMessageType.IMAGE -> {
-                        val thumbBmp = remember(msg.mediaThumbUrl) {
-                            com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
-                        }
-                        val imageModel: Any? = msg.mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: thumbBmp
-                        var loadFailed by remember(msg.id, imageModel) { mutableStateOf(false) }
-                        Box(
-                            modifier = Modifier
-                                .widthIn(min = 168.dp, max = 272.dp)
-                                .height(186.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .clickable(enabled = !loadFailed && imageModel != null, onClick = onOpenMedia),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (imageModel != null && !loadFailed) {
-                                AsyncImage(
-                                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                                        .data(imageModel)
-                                        .crossfade(true)
-                                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                                        .build(),
-                                    contentDescription = "صورة مرسلة",
-                                    contentScale = ContentScale.Crop,
-                                    onError = { loadFailed = true },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(10.dp)
-                                ) {
-                                    Icon(Icons.Default.Image, contentDescription = "الصورة غير متاحة", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
-                                    Text(
-                                        text = "الصورة غير متاحة",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        val albumUrls = remember(msg.id, msg.mediaUrl, msg.mediaUrls) { msg.allImageUrls() }
+                        if (albumUrls.size > 1) {
+                            ChatImageAlbumGrid(
+                                imageUrls = albumUrls,
+                                isSelectionMode = isSelectionMode,
+                                onOpenAtIndex = onOpenMediaAtIndex,
+                                onToggleSelect = onToggleSelect,
+                                onLongClick = onLongClick
+                            )
+                        } else {
+                            val thumbBmp = remember(msg.mediaThumbUrl) {
+                                com.example.core.ConnectMediaHelper.decodeDataUriBitmap(msg.mediaThumbUrl)
+                            }
+                            val imageModel: Any? = albumUrls.firstOrNull() ?: thumbBmp
+                            var loadFailed by remember(msg.id, imageModel) { mutableStateOf(false) }
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 168.dp, max = 272.dp)
+                                    .height(186.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) onToggleSelect()
+                                            else if (!loadFailed && imageModel != null) onOpenMediaAtIndex(0)
+                                        },
+                                        onLongClick = { if (isSelectionMode) onToggleSelect() else onLongClick() }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (imageModel != null && !loadFailed) {
+                                    AsyncImage(
+                                        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                                            .data(imageModel)
+                                            .crossfade(true)
+                                            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                                            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                                            .build(),
+                                        contentDescription = "صورة مرسلة",
+                                        contentScale = ContentScale.Crop,
+                                        onError = { loadFailed = true },
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(10.dp)
+                                    ) {
+                                        Icon(Icons.Default.Image, contentDescription = "الصورة غير متاحة", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                                        Text(
+                                            text = "الصورة غير متاحة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }

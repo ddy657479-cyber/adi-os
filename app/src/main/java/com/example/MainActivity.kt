@@ -1241,6 +1241,15 @@ private fun AdiAuthenticatedShell(
                                                 }
                                             }
                                         },
+                                        onSendImages = { room, uris, replyTo, onDone ->
+                                            if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
+                                            else if (checkSendAllowed(UsageKind.IMAGES)) {
+                                                connectVm.sendImageAlbumMessage(room, uris, replyTo) {
+                                                    scope.launch { adminRepo.incrementDailyUsage(userId, UsageKind.IMAGES) }
+                                                    onDone()
+                                                }
+                                            }
+                                        },
                                         onSendVideo = { room, uri, replyTo, onDone ->
                                             if (!canUseFeature(AppFeature.MEDIA_UPLOAD)) notifyFeatureDisabled()
                                             else if (checkSendAllowed(UsageKind.VIDEO)) {
@@ -1321,7 +1330,7 @@ private fun AdiAuthenticatedShell(
                                             onBack = { selectModule(AdiModule.DASHBOARD) }
                                         )
                                     } else {
-                                        selectModule(AdiModule.DASHBOARD)
+                                        LaunchedEffect(Unit) { selectModule(AdiModule.DASHBOARD) }
                                     }
                                 }
                             }

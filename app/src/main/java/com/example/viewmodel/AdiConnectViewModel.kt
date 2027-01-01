@@ -1808,6 +1808,125 @@ class AdiConnectViewModel(
         )
     }
 
+    fun sendImageAlbumMessage(
+        room: ConnectRoom,
+        uris: List<Uri>,
+        replyTo: ConnectMessage? = null,
+        onSent: () -> Unit = {}
+    ) {
+        val cleanUris = uris.distinct().take(10)
+        if (cleanUris.isEmpty()) return
+        if (cleanUris.size == 1) {
+            sendImageMessage(room, cleanUris.first(), replyTo, onSent)
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            _failedMediaUpload.value = null
+            val total = cleanUris.size
+            val uploadedUrls = mutableListOf<String>()
+            var firstPublicId = ""
+            var firstThumbDataUri = ""
+            var firstMimeType = "image/jpeg"
+            var totalBytes = 0L
+            try {
+                for ((idx, uri) in cleanUris.withIndex()) {
+                    val number = idx + 1
+                    _mediaUploadStatus.value = MediaUploadStatus(
+                        label = "جاري تجهيز الصورة $number من $total...",
+                        progress = (idx.toFloat() / total.toFloat()).coerceIn(0.02f, 0.94f)
+                    )
+                    val prepared = ConnectMediaHelper.prepareUriForCloudUpload(
+                        context = appContext,
+                        sourceUri = uri,
+                        isImage = true,
+                        isVideo = false
+                    ).getOrElse { err ->
+                        Log.w(TAG, "Album prepare failed for item $number/$total", err)
+                        emitFeedback("تعذر قراءة الصورة رقم $number — تم إلغاء إرسال الألبوم.")
+                        return@launch
+                    }
+                    try {
+                        val preCheck = CloudinaryUploader.inspectBeforeUpload(
+                            file = prepared.file,
+                            mimeType = prepared.mimeType,
+                            isImage = true,
+                            isVideo = false
+                        )
+                        if (!preCheck.ok) {
+                            emitFeedback(preCheck.errorMessage ?: "تعذر فحص الصورة رقم $number.")
+                            return@launch
+                        }
+                        val upload = CloudinaryUploader.uploadFile(
+                            file = prepared.file,
+                            fileName = prepared.fileName,
+                            mimeType = prepared.mimeType,
+                            resourceType = CloudinaryResourceType.IMAGE,
+                            folder = "adi_os_chat/${room.id}",
+                            onProgress = { frac ->
+                                val overall = ((idx + frac) / total.toFloat()).coerceIn(0f, 0.95f)
+                                val pct = (overall * 100f).toInt().coerceIn(0, 99)
+                                _mediaUploadStatus.value = MediaUploadStatus(
+                                    label = "جاري رفع الصورة $number من $total... $pct%",
+                                    progress = overall
+                                )
+                            }
+                        ).getOrElse { err ->
+                            val msg = (err as? CloudinaryUploadException)?.userMessage
+                                ?: "تعذر رفع الصورة رقم $number — أعد المحاولة."
+                            emitFeedback(msg)
+                            return@launch
+                        }
+                        uploadedUrls.add(upload.secureUrl)
+                        if (idx == 0) {
+                            firstPublicId = upload.publicId
+                            firstThumbDataUri = prepared.thumbDataUri
+                            firstMimeType = prepared.mimeType
+                        }
+                        totalBytes += if (upload.bytes > 0L) upload.bytes else prepared.sizeBytes
+                    } finally {
+                        runCatching { prepared.file.delete() }
+                    }
+                }
+
+                if (uploadedUrls.isEmpty()) return@launch
+
+                _mediaUploadStatus.value = MediaUploadStatus("جاري حفظ الألبوم... 98%", 0.98f)
+                val albumLabel = when {
+                    uploadedUrls.size == 2 -> "صورتان"
+                    uploadedUrls.size in 3..10 -> "${uploadedUrls.size} صور"
+                    else -> "${uploadedUrls.size} صورة"
+                }
+                connectRepo.sendCloudMediaMessage(
+                    userId = currentUserId,
+                    room = room,
+                    myProfile = _myProfile.value,
+                    messageType = ConnectMessageType.IMAGE,
+                    secureUrl = uploadedUrls.first(),
+                    publicId = firstPublicId,
+                    fileName = albumLabel,
+                    mimeType = firstMimeType,
+                    sizeBytes = totalBytes,
+                    thumbDataUri = firstThumbDataUri,
+                    durationSec = 0,
+                    replyTo = replyTo,
+                    mediaUrls = uploadedUrls
+                ).onSuccess {
+                    _mediaUploadStatus.value = MediaUploadStatus("تم الإرسال 100%", 1f)
+                    soundEngine.playSuccess()
+                    notifyRoomRecipientsViaOneSignal(room, "📷 $albumLabel")
+                    onSent()
+                }.onFailure { err ->
+                    Log.w(TAG, "Album metadata save failed", err)
+                    emitFeedback("تم رفع الصور، تعذر حفظ الرسالة — أعد المحاولة.")
+                }
+            } finally {
+                _mediaUploadStatus.value = null
+                _busy.value = false
+            }
+        }
+    }
+
     fun sendVideoMessage(
         room: ConnectRoom,
         uri: Uri,

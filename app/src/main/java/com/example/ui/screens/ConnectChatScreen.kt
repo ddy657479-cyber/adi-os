@@ -180,6 +180,9 @@ fun ConnectChatScreen(
     onSendSticker: (ConnectSticker, ConnectMessage?) -> Unit,
     onSendVoiceClip: (RecordedVoiceClip, ConnectMessage?, () -> Unit) -> Unit,
     onSendImage: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendImages: (List<Uri>, ConnectMessage?, () -> Unit) -> Unit = { uris, reply, onDone ->
+        uris.firstOrNull()?.let { onSendImage(it, reply, onDone) }
+    },
     onSendVideo: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
     onSendFile: (Uri, ConnectMessage?, () -> Unit) -> Unit = { _, _, _ -> },
     onSendDirectLinkCard: (String, String, Long, String, Boolean, String, Int, ConnectMessage?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
@@ -260,11 +263,15 @@ fun ConnectChatScreen(
     var deletingMessage by remember { mutableStateOf<ConnectMessage?>(null) }
     var pendingStartCall by remember { mutableStateOf(false) }
     var viewingMediaUrl by remember { mutableStateOf<Pair<ConnectMessage, String>?>(null) }
+    var viewingMediaIndex by remember { mutableIntStateOf(0) }
     var viewingMediaFile by remember { mutableStateOf<Pair<ConnectMessage, File>?>(null) }
+    var stagedImageUris by remember(room.id) { mutableStateOf<List<Uri>>(emptyList()) }
     var showManualLinkDialog by remember { mutableStateOf(false) }
 
     BackHandler {
-        if (selectedMessageIds.isNotEmpty()) {
+        if (stagedImageUris.isNotEmpty()) {
+            stagedImageUris = emptyList()
+        } else if (selectedMessageIds.isNotEmpty()) {
             selectedMessageIds = emptySet()
         } else {
             onBack()
@@ -326,12 +333,10 @@ fun ConnectChatScreen(
     }
 
     val chatImagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onSendImage(uri, replyTarget) {
-                replyTarget = null
-            }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            stagedImageUris = (stagedImageUris + uris).distinct().take(10)
         }
     }
 
@@ -897,6 +902,15 @@ fun ConnectChatScreen(
                                                 val speed = onCycleVoiceSpeed()
                                             },
                                             onOpenMedia = openMsgMedia,
+                                            onOpenMediaAtIndex = { idx ->
+                                                val urls = msg.allImageUrls()
+                                                if (urls.isNotEmpty()) {
+                                                    viewingMediaIndex = idx.coerceIn(0, urls.lastIndex)
+                                                    viewingMediaUrl = msg to urls[viewingMediaIndex]
+                                                } else {
+                                                    openMsgMedia()
+                                                }
+                                            },
                                             onDownloadMedia = {
                                                 if (msg.mediaUrl.startsWith("https://", ignoreCase = true)) {
                                                     val fallbackName = msg.text.ifBlank {
@@ -1046,6 +1060,33 @@ fun ConnectChatScreen(
                         )
                     }
                 }
+            }
+
+            // Multi-image pre-send preview grid (WhatsApp-style staging)
+            if (stagedImageUris.isNotEmpty()) {
+                StagedImagesPreviewBar(
+                    uris = stagedImageUris,
+                    maxCount = 10,
+                    busy = busy,
+                    onRemoveAt = { idx ->
+                        stagedImageUris = stagedImageUris.filterIndexed { i, _ -> i != idx }
+                    },
+                    onAddMore = {
+                        runCatching {
+                            chatImagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }.onFailure { AdiTopBanner.show("تعذر فتح معرض الصور.", isError = true) }
+                    },
+                    onCancelAll = { stagedImageUris = emptyList() },
+                    onSendAlbum = {
+                        val toSend = stagedImageUris
+                        onSendImages(toSend, replyTarget) {
+                            stagedImageUris = emptyList()
+                            replyTarget = null
+                        }
+                    }
+                )
             }
 
             // Locked Bottom Composer
@@ -1392,7 +1433,12 @@ fun ConnectChatScreen(
                                         icon = Icons.Default.Share,
                                         label = "مشاركة خارجية"
                                     ) {
-                                        val shareText = msg.mediaUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: msg.text
+                                        val albumUrls = msg.allImageUrls()
+                                        val shareText = when {
+                                            albumUrls.size > 1 -> albumUrls.joinToString("\n")
+                                            msg.mediaUrl.startsWith("https://", ignoreCase = true) -> msg.mediaUrl
+                                            else -> msg.text
+                                        }
                                         ConnectDownloadHelper.shareExternal(context, shareText)
                                         selectedMessageForActions = null
                                     }
@@ -1571,6 +1617,7 @@ fun ConnectChatScreen(
                         }
                     }
                 } else if (m.mediaUrl.startsWith("https://", ignoreCase = true)) {
+                    viewingMediaIndex = 0
                     viewingMediaUrl = m to m.mediaUrl
                 } else {
                     onLoadMediaFile(m) { file ->
@@ -1810,16 +1857,20 @@ fun ConnectChatScreen(
     }
 
     activeMediaView?.let { (mediaMsg, mediaUri, isVideo) ->
+        val albumUrls = if (!isVideo && urlPair != null) mediaMsg.allImageUrls() else emptyList()
         ConnectMediaViewerDialog(
             mediaMsg = mediaMsg,
             mediaUri = mediaUri,
             isVideo = isVideo,
+            imageUrls = albumUrls,
+            initialIndex = viewingMediaIndex,
             savedVideoPosMs = if (isVideo) getVideoPositionMs(mediaMsg.id) else 0,
             onSaveVideoPosMs = { posMs ->
                 if (isVideo) setVideoPositionMs(mediaMsg.id, posMs)
             },
             onDismiss = {
                 viewingMediaUrl = null
+                viewingMediaIndex = 0
                 viewingMediaFile = null
             }
         )

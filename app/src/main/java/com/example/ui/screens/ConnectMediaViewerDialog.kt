@@ -3,8 +3,6 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.MediaController
-import com.example.ui.components.AdiTopBanner
-import com.example.ui.components.AdiTopBannerOverlay
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -59,6 +60,8 @@ import coil.request.ImageRequest
 import com.example.core.ConnectDownloadHelper
 import com.example.core.ConnectMediaHelper
 import com.example.data.ConnectMessage
+import com.example.ui.components.AdiTopBanner
+import com.example.ui.components.AdiTopBannerOverlay
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 import java.io.File
@@ -68,6 +71,8 @@ fun ConnectMediaViewerDialog(
     mediaMsg: ConnectMessage,
     mediaUri: Uri,
     isVideo: Boolean,
+    imageUrls: List<String> = emptyList(),
+    initialIndex: Int = 0,
     savedVideoPosMs: Int = 0,
     onSaveVideoPosMs: (Int) -> Unit = {},
     onDismiss: () -> Unit
@@ -75,6 +80,26 @@ fun ConnectMediaViewerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
+
+    val isAlbum = !isVideo && imageUrls.size > 1
+    val safeStart = initialIndex.coerceIn(0, (imageUrls.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(
+        initialPage = safeStart,
+        pageCount = { if (isAlbum) imageUrls.size else 1 }
+    )
+    var currentPageZoomed by remember { mutableStateOf(false) }
+
+    val activeUri: Uri = if (isAlbum) {
+        val currentUrl = imageUrls.getOrNull(pagerState.currentPage).orEmpty()
+        runCatching { Uri.parse(currentUrl) }.getOrDefault(mediaUri)
+    } else {
+        mediaUri
+    }
+    val activeUrlString: String = if (isAlbum) {
+        imageUrls.getOrNull(pagerState.currentPage).orEmpty()
+    } else {
+        mediaMsg.mediaUrl
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -162,77 +187,60 @@ fun ConnectMediaViewerDialog(
                         Text("  إعادة من البداية", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-            } else {
-                var viewerImageFailed by remember(mediaUri.toString()) { mutableStateOf(false) }
-                var scale by remember(mediaUri.toString()) { mutableFloatStateOf(1f) }
-                var offset by remember(mediaUri.toString()) { mutableStateOf(Offset.Zero) }
-
-                if (viewerImageFailed) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "تعذر تحميل الصورة",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        if (scale > 1.2f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            scale = 2.5f
-                                        }
-                                    }
-                                )
+            } else if (isAlbum) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !currentPageZoomed,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("viewer_album_pager")
+                ) { page ->
+                    val pageUri = runCatching { Uri.parse(imageUrls[page]) }.getOrDefault(mediaUri)
+                    ZoomableImagePage(
+                        imageUri = pageUri,
+                        contentDescription = "صورة ${page + 1} من ${imageUrls.size}",
+                        allowTransformWhenUnzoomed = false,
+                        onZoomChanged = { zoomed ->
+                            if (page == pagerState.currentPage) {
+                                currentPageZoomed = zoomed
                             }
-                            .pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val newScale = (scale * zoom).coerceIn(1f, 4f)
-                                    val maxOffset = (newScale - 1f) * 650f
-                                    offset = if (newScale > 1.02f) {
-                                        Offset(
-                                            x = (offset.x + pan.x).coerceIn(-maxOffset, maxOffset),
-                                            y = (offset.y + pan.y).coerceIn(-maxOffset, maxOffset)
-                                        )
-                                    } else Offset.Zero
-                                    scale = newScale
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(mediaUri)
-                                .crossfade(true)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .build(),
-                            contentDescription = "عرض الصورة بدقة كاملة",
-                            contentScale = ContentScale.Fit,
-                            onError = { viewerImageFailed = true },
+                        }
+                    )
+                }
+
+                // Bottom page indicator dots for album navigation
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    imageUrls.indices.forEach { idx ->
+                        val active = idx == pagerState.currentPage
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offset.x,
-                                    translationY = offset.y
+                                .size(if (active) 9.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) Color.White else Color.White.copy(alpha = 0.42f)
                                 )
                         )
                     }
                 }
+            } else {
+                ZoomableImagePage(
+                    imageUri = mediaUri,
+                    contentDescription = "عرض الصورة بدقة كاملة",
+                    allowTransformWhenUnzoomed = true,
+                    onZoomChanged = {}
+                )
             }
 
-            // Top Toolbar: Close + Size + Download + Share
+            // Top Toolbar: Download + Share + Counter/Size + Close
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -274,10 +282,11 @@ fun ConnectMediaViewerDialog(
                                 saving = true
                                 scope.launch {
                                     val ext = if (mediaMsg.mediaMimeType.contains("png")) "png" else "jpg"
+                                    val suffix = if (isAlbum) "_${pagerState.currentPage + 1}" else ""
                                     val res = ConnectDownloadHelper.saveImageToGallery(
                                         context = context,
-                                        sourceUri = mediaUri,
-                                        fileNameHint = "adi_${mediaMsg.id.ifBlank { System.currentTimeMillis().toString() }}.$ext"
+                                        sourceUri = activeUri,
+                                        fileNameHint = "adi_${mediaMsg.id.ifBlank { System.currentTimeMillis().toString() }}$suffix.$ext"
                                     )
                                     saving = false
                                     AdiTopBanner.show(
@@ -306,10 +315,10 @@ fun ConnectMediaViewerDialog(
 
                     IconButton(
                         onClick = {
-                            val localFile = if (mediaUri.scheme == "file") {
-                                mediaUri.path?.takeIf { it.isNotBlank() }?.let { File(it) }
+                            val localFile = if (!isAlbum && activeUri.scheme == "file") {
+                                activeUri.path?.takeIf { it.isNotBlank() }?.let { File(it) }
                             } else null
-                            val shareText = mediaMsg.mediaUrl.ifBlank { mediaMsg.text }
+                            val shareText = activeUrlString.ifBlank { mediaMsg.text }
                             ConnectDownloadHelper.shareExternal(
                                 context = context,
                                 text = shareText,
@@ -326,7 +335,21 @@ fun ConnectMediaViewerDialog(
                         )
                     }
 
-                    if (mediaMsg.mediaSizeBytes > 0L) {
+                    if (isAlbum) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${imageUrls.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .testTag("viewer_album_counter")
+                        )
+                    } else if (mediaMsg.mediaSizeBytes > 0L) {
                         Text(
                             text = ConnectMediaHelper.formatFileSize(mediaMsg.mediaSizeBytes),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -356,6 +379,89 @@ fun ConnectMediaViewerDialog(
             AdiTopBannerOverlay(
                 modifier = Modifier.align(Alignment.TopCenter),
                 applyStatusBarsPadding = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImagePage(
+    imageUri: Uri,
+    contentDescription: String,
+    allowTransformWhenUnzoomed: Boolean,
+    onZoomChanged: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var viewerImageFailed by remember(imageUri.toString()) { mutableStateOf(false) }
+    var scale by remember(imageUri.toString()) { mutableFloatStateOf(1f) }
+    var offset by remember(imageUri.toString()) { mutableStateOf(Offset.Zero) }
+
+    if (viewerImageFailed) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "تعذر تحميل الصورة",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White
+            )
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(imageUri.toString()) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                                onZoomChanged(false)
+                            } else {
+                                scale = 2.5f
+                                onZoomChanged(true)
+                            }
+                        }
+                    )
+                }
+                .then(
+                    if (allowTransformWhenUnzoomed || scale > 1.05f) {
+                        Modifier.pointerInput(imageUri.toString()) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (scale * zoom).coerceIn(1f, 4f)
+                                val maxOffset = (newScale - 1f) * 650f
+                                offset = if (newScale > 1.02f) {
+                                    Offset(
+                                        x = (offset.x + pan.x).coerceIn(-maxOffset, maxOffset),
+                                        y = (offset.y + pan.y).coerceIn(-maxOffset, maxOffset)
+                                    )
+                                } else Offset.Zero
+                                scale = newScale
+                                onZoomChanged(newScale > 1.05f)
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUri)
+                    .crossfade(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                onError = { viewerImageFailed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y
+                    )
             )
         }
     }

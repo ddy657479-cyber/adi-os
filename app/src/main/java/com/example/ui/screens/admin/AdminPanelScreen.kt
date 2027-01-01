@@ -149,7 +149,12 @@ fun AdminPanelScreen(
                     android.util.Log.e("AdminPanel", "loadChats failed: ${it.message}", it)
                     AdiTopBanner.show(formatAdminError(it, "تعذر جلب المحادثات"), isError = true, force = true)
                 }
-            moderationRepo.fetchRecentStatuses().onSuccess { statuses = it }
+            moderationRepo.fetchRecentStatuses()
+                .onSuccess { statuses = it }
+                .onFailure {
+                    android.util.Log.e("AdminPanel", "loadStatuses failed: ${it.message}", it)
+                    AdiTopBanner.show(formatAdminError(it, "تعذر جلب الحالات"), isError = true, force = true)
+                }
             chatsLoading = false
         }
     }

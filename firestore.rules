@@ -291,6 +291,7 @@ service cloud.firestore {
              (!('hasVoiceData' in data) || data.hasVoiceData is bool) &&
              (!('mediaThumbUrl' in data) || (data.mediaThumbUrl is string && data.mediaThumbUrl.size() <= 35000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
+             (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() <= 10)) &&
              (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 512)) &&
              (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 128)) &&
              (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 2000000000)) &&
@@ -760,7 +761,7 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
                        isValidUsername(username) &&
-                       existing().userId == request.auth.uid;
+                       (existing().userId == request.auth.uid || isAppAdmin());
     }
 
     // Friend requests (exact key: fromUid__toUid; visible only to sender & recipient)
@@ -945,7 +946,7 @@ service cloud.firestore {
                          isValidRoomId(roomId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'forwarded', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'mediaThumbUrl', 'mediaUrl', 'storagePath', 'mediaMimeType', 'mediaSizeBytes', 'mediaDurationSec', 'hasMediaData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['roomId', 'senderId', 'senderName', 'senderPhotoUrl', 'text', 'messageType', 'memberUids', 'replyToId', 'replyToText', 'replyToSenderName', 'edited', 'forwarded', 'stickerId', 'audioDurationSec', 'hasVoiceData', 'mediaThumbUrl', 'mediaUrl', 'mediaUrls', 'storagePath', 'mediaMimeType', 'mediaSizeBytes', 'mediaDurationSec', 'hasMediaData', 'deletedForEveryone', 'deletedForUids', 'reactions', 'createdAt', 'updatedAt']) &&
                          hasValidServerCreateTimestamps(incoming()) &&
                          isValidConnectMessage(incoming(), roomId) &&
                          incoming().senderId == request.auth.uid &&
@@ -1136,11 +1137,13 @@ service cloud.firestore {
     // 24-hour user statuses / stories with privacy & viewer tracking
     match /connect_statuses/{statusId} {
       allow get: if isSignedIn() && isValidId(statusId) && (
+                    isAppAdmin() ||
                     existing().visibility == 'EVERYONE' ||
                     existing().userId == request.auth.uid ||
                     request.auth.uid in existing().allowedUids
                   );
       allow list: if isSignedIn() && (
+                     isAppAdmin() ||
                      resource.data.visibility == 'EVERYONE' ||
                      resource.data.userId == request.auth.uid ||
                      request.auth.uid in resource.data.allowedUids
