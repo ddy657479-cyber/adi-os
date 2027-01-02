@@ -140,7 +140,7 @@ fun GuestPreviewShell(
                 Scaffold(
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime),
-                    topBar = { }
+                    topBar = { },
                     bottomBar = {
                         if (selectedRoomId == null) {
                             AdiBottomDock(
