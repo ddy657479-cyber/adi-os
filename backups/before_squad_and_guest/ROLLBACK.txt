@@ -1,0 +1,17 @@
+للرجوع عن تعديلات السكواد ودخول الزائر وتعديل التفاعلات/الصوتيات:
+
+1. انسخ الملفات المحفوظة في هذا المجلد (backups/before_squad_and_guest) فوق مواقعها الأصلية:
+   - ConnectChatParts.kt  -> app/src/main/java/com/example/ui/screens/ConnectChatParts.kt
+   - ConnectChatScreen.kt -> app/src/main/java/com/example/ui/screens/ConnectChatScreen.kt
+   - AdiConnectScreen.kt  -> app/src/main/java/com/example/ui/screens/AdiConnectScreen.kt
+   - AuthScreen.kt        -> app/src/main/java/com/example/ui/screens/AuthScreen.kt
+   - MainActivity.kt      -> app/src/main/java/com/example/MainActivity.kt
+   - ConnectModels.kt     -> app/src/main/java/com/example/data/ConnectModels.kt
+   - firestore.rules      -> firestore.rules
+
+2. احذف الملفات الجديدة المضافة للسكواد (اختياري للتنظيف الكامل):
+   - app/src/main/java/com/example/data/SquadModels.kt
+   - app/src/main/java/com/example/data/SquadRepository.kt
+   - app/src/main/java/com/example/ui/screens/ConnectSquadSection.kt
+
+3. أعد نشر قواعد Firestore (deploy_firebase) ثم أعد بناء التطبيق.

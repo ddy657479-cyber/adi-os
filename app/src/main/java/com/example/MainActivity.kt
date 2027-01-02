@@ -14,12 +14,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -28,12 +32,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -54,8 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -81,6 +90,7 @@ import com.example.data.ConnectSocialRepository
 import com.example.data.FriendRequestStatus
 import com.example.data.ThemeAccent
 import com.example.data.UiState
+import com.example.data.UserLimitReachedException
 import com.example.data.VaultCategory
 import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AdiAmbientBackground
@@ -101,6 +111,7 @@ import com.example.update.UpdateManager
 import com.example.update.UpdateUiState
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.ui.screens.AdiConnectScreen
@@ -124,7 +135,6 @@ import com.example.ui.screens.UserProfilePage
 import com.example.ui.theme.AdiOsTheme
 import com.example.viewmodel.AdiConnectViewModel
 import com.example.viewmodel.AdiOsViewModel
-import com.example.core.GuestPreviewStore
 import com.example.data.AdminModerationRepository
 import com.example.data.AdminRepository
 import com.example.data.AppFeature
@@ -140,7 +150,6 @@ import com.example.data.isFeatureEnabledForUser
 import com.example.ui.components.AdiTopBanner
 import com.example.ui.components.DailyUsagePill
 import com.example.ui.components.FeatureDisabledScreen
-import com.example.ui.screens.GuestPreviewShell
 import com.example.ui.screens.admin.AdminPanelScreen
 import com.example.ui.screens.admin.ReportSubmissionDialog
 import com.google.firebase.Firebase
@@ -239,11 +248,7 @@ private fun AdiOsRoot(
     var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
     val rootContext = LocalContext.current
     val rootStore = remember(rootContext) { ConnectLocalStore(rootContext.applicationContext) }
-    val guestStore = remember(rootContext) { GuestPreviewStore(rootContext.applicationContext) }
-    var guestMode by remember {
-        guestStore.setGuestMode(false)
-        mutableStateOf(false)
-    }
+    var authRejectionMessage by remember { mutableStateOf<String?>(null) }
     var savedThemeAccent by remember { mutableStateOf(initialThemeAccent) }
     val updateScope = rememberCoroutineScope()
     val updateManager = remember(rootContext) { UpdateManager(rootContext) }
@@ -291,53 +296,126 @@ private fun AdiOsRoot(
             }
         } else {
             val user = currentUser
-            if (user == null && guestMode) {
-                GuestPreviewShell(
-                    guestStore = guestStore,
-                    activeAccent = guestStore.getGuestAccent(),
-                    onAccentChanged = { next ->
-                        savedThemeAccent = next
-                        guestStore.setGuestAccent(next)
-                    },
-                    onExitGuestMode = {
-                        guestStore.setGuestMode(false)
-                        guestMode = false
-                    }
-                )
-            } else if (user == null) {
+            if (user == null) {
                 AdiOsTheme(accent = savedThemeAccent) {
                     AuthScreen(
+                        initialError = authRejectionMessage,
+                        onClearInitialError = { authRejectionMessage = null },
                         onAuthSuccess = {
-                            guestStore.setGuestMode(false)
-                            guestMode = false
+                            authRejectionMessage = null
                             currentUser = Firebase.auth.currentUser
                         }
                     )
                 }
             } else {
                 key(user.uid) {
-                    AdiAuthenticatedShell(
-                        userId = user.uid,
-                        displayName = user.displayName ?: "مستكشف ADI",
-                        email = user.email,
-                        photoUrl = user.photoUrl?.toString(),
-                        localStore = rootStore,
-                        activeAccent = savedThemeAccent,
-                        onAccentChanged = { next ->
-                            savedThemeAccent = next
-                            rootStore.setSavedThemeAccent(next)
-                        },
-                        pendingOpenRoomId = pendingOpenRoomId,
-                        pendingInviteCode = pendingInviteCode,
-                        pendingAnswerCallId = pendingAnswerCallId,
-                        onConsumeOpenRoom = onConsumeOpenRoom,
-                        onConsumeInviteCode = onConsumeInviteCode,
-                        onConsumeAnswerCall = onConsumeAnswerCall,
-                        checkingUpdates = checkingUpdates,
-                        onCheckUpdatesManually = { onStatus ->
-                            updateManager.checkManually(updateScope, onStatus)
+                    val gateContext = LocalContext.current
+                    val gateCredentialManager = remember(gateContext) { CredentialManager.create(gateContext) }
+                    val gateScope = rememberCoroutineScope()
+                    var gateReady by remember { mutableStateOf(false) }
+                    var gateError by remember { mutableStateOf<String?>(null) }
+                    var gateAttempt by remember { mutableIntStateOf(0) }
+
+                    LaunchedEffect(user.uid, gateAttempt) {
+                        gateError = null
+                        val dbId = gateContext.getString(R.string.firestore_database_id)
+                        val db = AdiFirebaseProvider.getFirestore(dbId)
+                        val repo = AdiRepository(db)
+                        val result = repo.ensureProfileInitialized(
+                            userId = user.uid,
+                            defaultDisplayName = user.displayName ?: "مستكشف ADI"
+                        )
+                        result.onSuccess {
+                            gateReady = true
+                        }.onFailure { err ->
+                            if (err is UserLimitReachedException) {
+                                val rejectMsg = "تم الوصول للحد الأقصى للمستخدمين — لا يمكن تسجيل حساب جديد حالياً."
+                                withContext(NonCancellable) {
+                                    // Delete newly created Firebase Auth account so cap is strictly enforced
+                                    runCatching { Firebase.auth.currentUser?.delete()?.await() }
+                                    runCatching { gateCredentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+                                    Firebase.auth.signOut()
+                                }
+                                authRejectionMessage = rejectMsg
+                                AdiTopBanner.show("تم الوصول للحد الأقصى للمستخدمين", isError = true, force = true)
+                                currentUser = null
+                            } else {
+                                gateError = err.localizedMessage ?: "تعذر التحقق من تسجيل الحساب."
+                            }
                         }
-                    )
+                    }
+
+                    if (gateReady) {
+                        AdiAuthenticatedShell(
+                            userId = user.uid,
+                            displayName = user.displayName ?: "مستكشف ADI",
+                            email = user.email,
+                            photoUrl = user.photoUrl?.toString(),
+                            localStore = rootStore,
+                            activeAccent = savedThemeAccent,
+                            onAccentChanged = { next ->
+                                savedThemeAccent = next
+                                rootStore.setSavedThemeAccent(next)
+                            },
+                            pendingOpenRoomId = pendingOpenRoomId,
+                            pendingInviteCode = pendingInviteCode,
+                            pendingAnswerCallId = pendingAnswerCallId,
+                            onConsumeOpenRoom = onConsumeOpenRoom,
+                            onConsumeInviteCode = onConsumeInviteCode,
+                            onConsumeAnswerCall = onConsumeAnswerCall,
+                            checkingUpdates = checkingUpdates,
+                            onCheckUpdatesManually = { onStatus ->
+                                updateManager.checkManually(updateScope, onStatus)
+                            }
+                        )
+                    } else {
+                        AdiOsTheme(accent = savedThemeAccent) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (gateError == null) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                        Text(
+                                            text = "جاري تجهيز حسابك...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = gateError.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Button(onClick = { gateAttempt += 1 }) {
+                                            Text("إعادة المحاولة")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                adiSignOut(gateCredentialManager, gateScope) {
+                                                    currentUser = null
+                                                }
+                                            }
+                                        ) {
+                                            Text("تسجيل الخروج")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -495,6 +573,24 @@ private fun AdiAuthenticatedShell(
     val connectBlockedUsers = (connectBlockedState as? UiState.Success)?.data.orEmpty()
     val connectStatuses = (connectStatusesState as? UiState.Success)?.data.orEmpty()
     val connectActiveCalls = (connectActiveCallsState as? UiState.Success)?.data.orEmpty()
+
+    val squadRepo = remember(context) {
+        val dbId = context.getString(R.string.firestore_database_id)
+        com.example.data.SquadRepository(AdiFirebaseProvider.getFirestore(dbId))
+    }
+    val mySquad by remember(squadRepo, userId) {
+        squadRepo.observeSquad(userId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val selectedDmPeerUid = remember(connectRooms, connectSelectedRoomId, userId) {
+        val room = connectSelectedRoomId?.let { id -> connectRooms.firstOrNull { it.id == id } }
+        room?.takeIf { !it.isSelfChat(userId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT }
+            ?.peerUid(userId)
+    }
+    val peerSquad by remember(squadRepo, selectedDmPeerUid) {
+        if (!selectedDmPeerUid.isNullOrBlank()) squadRepo.observeSquad(selectedDmPeerUid)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var squadBusy by remember { mutableStateOf(false) }
 
     val motionReduced = profile?.motionReduced ?: false
 
@@ -1303,6 +1399,37 @@ private fun AdiAuthenticatedShell(
                                         onRemoveMember = connectVm::removeMember,
                                         onLeaveGroup = connectVm::leaveGroup,
                                         onDeleteRoom = connectVm::deleteRoom,
+                                        mySquad = mySquad,
+                                        peerSquad = peerSquad,
+                                        squadBusy = squadBusy,
+                                        onSaveSquadSlot = { slotIndex, name, photo, emoji, onDone ->
+                                            scope.launch {
+                                                squadBusy = true
+                                                squadRepo.saveSlot(userId, slotIndex, name, photo, emoji)
+                                                    .onSuccess {
+                                                        AdiTopBanner.show("تم حفظ الخانة ${slotIndex + 1} في السكواد")
+                                                        onDone()
+                                                    }
+                                                    .onFailure { err ->
+                                                        AdiTopBanner.show(err.localizedMessage ?: "تعذر حفظ اللاعب", isError = true)
+                                                    }
+                                                squadBusy = false
+                                            }
+                                        },
+                                        onDeleteSquadSlot = { slotIndex, onDone ->
+                                            scope.launch {
+                                                squadBusy = true
+                                                squadRepo.deleteSlot(userId, slotIndex)
+                                                    .onSuccess {
+                                                        AdiTopBanner.show("تم حذف الخانة ${slotIndex + 1}")
+                                                        onDone()
+                                                    }
+                                                    .onFailure { err ->
+                                                        AdiTopBanner.show(err.localizedMessage ?: "تعذر حذف اللاعب", isError = true)
+                                                    }
+                                                squadBusy = false
+                                            }
+                                        },
                                         onBack = {
                                             connectVm.closeRoom()
                                             selectModule(AdiModule.DASHBOARD)

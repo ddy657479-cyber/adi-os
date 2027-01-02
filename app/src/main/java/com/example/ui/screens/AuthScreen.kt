@@ -88,7 +88,9 @@ import com.example.ui.theme.AdiVioletSoft
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    initialError: String? = null,
+    onClearInitialError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,16 +100,18 @@ fun AuthScreen(
     }
 
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(initialError) { mutableStateOf(initialError) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+    LaunchedEffect(initialError) {
+        if (initialError == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     val previewPainter = if (LocalInspectionMode.current) {
@@ -276,7 +280,7 @@ fun AuthScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
-                        if (!runtimeSha1.isNullOrBlank()) {
+                        if (!runtimeSha1.isNullOrBlank() && errorMessage?.contains("الحد الأقصى") != true) {
                             Spacer(modifier = Modifier.height(6.dp))
                             TextButton(
                                 onClick = {
@@ -307,6 +311,7 @@ fun AuthScreen(
                     loading = isLoading,
                     onClick = {
                         errorMessage = null
+                        onClearInitialError()
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,

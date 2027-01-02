@@ -96,6 +96,20 @@ service cloud.firestore {
              (!('showOnlineStatus' in p) || p.showOnlineStatus is bool);
     }
 
+    function isValidSquadSlotId(slotId) {
+      return slotId is string && slotId.matches('^slot_[0-3]$');
+    }
+
+    function isValidSquadMember(data, userId, slotId) {
+      return data.userId == userId &&
+             data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 3 &&
+             slotId == ('slot_' + string(data.slotIndex)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.photoUrl is string && data.photoUrl.size() <= 600 &&
+             (data.photoUrl == '' || data.photoUrl.matches('^https://.+')) &&
+             data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 16;
+    }
+
     // --- Existing ADI OS Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
@@ -637,7 +651,30 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(sessionId);
       }
 
-      // 11. FCM PUSH NOTIFICATION DEVICE TOKENS (Strictly owner-only; server reads via Admin SDK)
+      // 11. 4-SLOT SQUAD (Displayed inside messaging; readable by signed-in peers, editable strictly by owner)
+      match /squad/{slotId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidSquadSlotId(slotId);
+        allow list: if isSignedIn() && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidSquadSlotId(slotId) &&
+                         incoming().keys().hasAll(['userId', 'slotIndex', 'name', 'photoUrl', 'avatarEmoji', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'slotIndex', 'name', 'photoUrl', 'avatarEmoji', 'createdAt', 'updatedAt']) &&
+                         hasValidServerCreateTimestamps(incoming()) &&
+                         isValidSquadMember(incoming(), userId, slotId);
+
+        allow update: if isOwner(userId) &&
+                         isValidSquadSlotId(slotId) &&
+                         isValidSquadMember(incoming(), userId, slotId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().slotIndex == existing().slotIndex &&
+                         hasValidUpdateTimestamp(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'avatarEmoji', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidSquadSlotId(slotId);
+      }
+
+      // 12. FCM PUSH NOTIFICATION DEVICE TOKENS (Strictly owner-only; server reads via Admin SDK)
       match /fcm_tokens/{tokenId} {
         allow get: if isOwner(userId) && isValidId(tokenId);
         allow list: if isOwner(userId);
@@ -1351,12 +1388,21 @@ service cloud.firestore {
       allow get: if isSignedIn();
       allow list: if false;
       allow create: if isAppAdmin() ||
-                       (isSignedIn() && incoming().totalUsers == 1 && incoming().maxUsers == 100);
+                       (isSignedIn() &&
+                         incoming().keys().hasAll(['totalUsers', 'maxUsers', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['totalUsers', 'maxUsers', 'updatedAt']) &&
+                         incoming().totalUsers == 1 &&
+                         incoming().maxUsers == 100 &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time);
       allow update: if isAppAdmin() ||
                        (isSignedIn() &&
-                         incoming().maxUsers == existing().maxUsers &&
-                         incoming().totalUsers == existing().totalUsers + 1 &&
-                         incoming().totalUsers <= existing().maxUsers);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['totalUsers', 'maxUsers', 'updatedAt']) &&
+                         incoming().get('maxUsers', 100) == existing().get('maxUsers', 100) &&
+                         incoming().get('totalUsers', 0) == existing().get('totalUsers', 0) + 1 &&
+                         incoming().get('totalUsers', 0) <= existing().get('maxUsers', 100) &&
+                         incoming().get('updatedAt', request.time) is timestamp &&
+                         incoming().get('updatedAt', request.time) <= request.time);
       allow delete: if false;
     }
 

@@ -244,6 +244,11 @@ fun AdiConnectScreen(
     onlinePeerUids: Set<String> = emptySet(),
     friendActionBusyUids: Set<String> = emptySet(),
     viewedFriendshipState: com.example.data.ConnectSocialRepository.VerifiedFriendshipState? = null,
+    mySquad: List<com.example.data.SquadMember> = emptyList(),
+    peerSquad: List<com.example.data.SquadMember> = emptyList(),
+    squadBusy: Boolean = false,
+    onSaveSquadSlot: (Int, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSquadSlot: (Int, () -> Unit) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -387,6 +392,7 @@ fun AdiConnectScreen(
             aliasName = dmAlias,
             contactAliases = contactAliases,
             peerProfile = activePeerProfile?.takeIf { it.userId == dmPeerUid },
+            peerSquad = if (dmPeerUid != null) peerSquad else emptyList(),
             verifiedPeerUids = verifiedPeerUids,
             onSetContactAlias = onSetContactAlias,
             busy = busy,
@@ -496,8 +502,20 @@ fun AdiConnectScreen(
                 onBack = onBack
             )
 
+            // Inline collapsible Squad drawer: pushes chats downward when pulled left (never an overlay)
+            if (filter == RoomFilter.ALL && searchQuery.trim().isEmpty()) {
+                InlineSwipeableSquadDrawer(
+                    members = mySquad,
+                    editable = true,
+                    friends = friends,
+                    busy = squadBusy,
+                    onSaveSlot = onSaveSquadSlot,
+                    onDeleteSlot = onDeleteSquadSlot
+                )
+            }
+
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

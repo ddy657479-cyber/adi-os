@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -102,6 +104,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -172,6 +175,7 @@ fun ConnectChatScreen(
     voicePlayer: ConnectVoicePlayer,
     voicePlaybackState: VoicePlaybackState,
     activeGroupCall: ConnectCall? = null,
+    peerSquad: List<com.example.data.SquadMember> = emptyList(),
     onBack: () -> Unit,
     onStartCall: () -> Unit,
     onStartVideoCall: () -> Unit = {},
@@ -760,6 +764,15 @@ fun ConnectChatScreen(
                         if (isAdmin || !isGroupLike) onUnpinMessage(room.pinnedMessageId) else pinnedDismissed = true
                     },
                     onClick = { showPinnedSheet = true }
+                )
+            }
+
+            // Inline collapsible read-only peer Squad drawer: pushes messages downward (never an overlay)
+            if (!isGroupLike && !isSelfChat && peerSquad.isNotEmpty()) {
+                InlineSwipeableSquadDrawer(
+                    members = peerSquad,
+                    editable = false,
+                    title = "سكواد $effectiveRoomTitle"
                 )
             }
 

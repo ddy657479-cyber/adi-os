@@ -235,14 +235,29 @@ class AdminRepository(
     suspend fun updateMaxUsers(maxUsers: Int): Result<Unit> {
         val safeMax = maxUsers.coerceIn(1, 1_000_000)
         return try {
-            db.collection("system_stats").document("config")
-                .set(
-                    mapOf(
+            val statsRef = db.collection("system_stats").document("config")
+            db.runTransaction { tx ->
+                val snap = tx.get(statsRef)
+                if (snap.exists()) {
+                    val updates = mutableMapOf<String, Any>(
                         "maxUsers" to safeMax.toLong(),
                         "updatedAt" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                ).await()
+                    )
+                    if (!snap.contains("totalUsers") || snap.getLong("totalUsers") == null) {
+                        updates["totalUsers"] = 0L
+                    }
+                    tx.update(statsRef, updates)
+                } else {
+                    tx.set(
+                        statsRef,
+                        mapOf(
+                            "totalUsers" to 0L,
+                            "maxUsers" to safeMax.toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
             Log.d(TAG, "updateMaxUsers SUCCESS: $safeMax")
             writeAuditLog("update_max_users", "", "تعديل الحد الأقصى للمستخدمين إلى $safeMax")
             Result.success(Unit)

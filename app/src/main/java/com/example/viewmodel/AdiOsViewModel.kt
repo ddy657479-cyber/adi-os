@@ -139,11 +139,7 @@ class AdiOsViewModel(
     private var creativeJob: Job? = null
     private var oracleJob: Job? = null
 
-        init {
-        viewModelScope.launch {
-            repository.ensureProfileInitialized(currentUserId, defaultDisplayName)
-                .onFailure { emitMessage("تعذر تهيئة الملف الشخصي السحابي: ${it.localizedMessage ?: "خطأ"}") }
-        }
+    init {
         if (currentDeviceId.isNotBlank()) {
             viewModelScope.launch {
                 sessionsState.collect { st ->

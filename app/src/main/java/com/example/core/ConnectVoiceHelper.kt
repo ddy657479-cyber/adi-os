@@ -169,7 +169,7 @@ class ConnectVoiceRecorder(private val context: Context) {
 
         fun formatDuration(seconds: Int): String {
             val s = seconds.coerceAtLeast(0)
-            return "%02d:%02d".format(s / 60, s % 60)
+            return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60)
         }
     }
 }

@@ -681,7 +681,7 @@ internal fun ConnectMessageBubble(
                 Column(
                     horizontalAlignment = if (isMine) Alignment.Start else Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(bottom = if (hasReactions) 15.dp else 0.dp)
+                    modifier = Modifier.padding(bottom = if (hasReactions) 14.dp else 0.dp)
                 ) {
                     // Compact pill-shaped Reply Quote floating directly above the original message bubble
                     if (hasReplyQuote) {
@@ -1274,24 +1274,15 @@ internal fun ConnectMessageBubble(
                     }
                     } // end inner bubble Box
 
-                        // Compact overlay reaction circle/pill directly BELOW the bubble (never enlarges the bubble)
+                        // Emoji-only reaction overlay directly BELOW the bubble (no circle, no border, no background)
                         if (hasReactions) {
                             val reactedByMeAny = activeReactions.any { currentUserId in it.value }
                             val isSingleReaction = totalReactionCount == 1 && activeReactions.size == 1
                             val singleEmoji = activeReactions.first().key
-                            val pillShape = CircleShape
                             Box(
                                 modifier = Modifier
                                     .align(if (isMine) Alignment.BottomEnd else Alignment.BottomStart)
                                     .offset(x = if (isMine) (-8).dp else 8.dp, y = 13.dp)
-                                    .shadow(elevation = 4.dp, shape = pillShape)
-                                    .clip(pillShape)
-                                    .background(Color(0xFF141320).copy(alpha = 0.96f))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (reactedByMeAny) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                        shape = pillShape
-                                    )
                                     .combinedClickable(
                                         onClick = {
                                             if (activeReactions.size == 1) onToggleReaction(singleEmoji)
@@ -1299,33 +1290,31 @@ internal fun ConnectMessageBubble(
                                         },
                                         onLongClick = onOpenReactionsDetail
                                     )
-                                    .then(
-                                        if (isSingleReaction) Modifier.size(26.dp)
-                                        else Modifier
-                                            .height(26.dp)
-                                            .padding(horizontal = 7.dp)
-                                    )
+                                    .heightIn(min = 20.dp)
+                                    .padding(horizontal = 2.dp)
                                     .testTag("message_reaction_overlay"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSingleReaction) {
-                                    Text(text = singleEmoji, fontSize = 13.sp)
+                                    Text(text = singleEmoji, fontSize = 16.sp, lineHeight = 20.sp)
                                 } else {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         activeReactions.take(3).forEach { (emoji, _) ->
-                                            Text(text = emoji, fontSize = 12.sp)
+                                            Text(text = emoji, fontSize = 15.sp, lineHeight = 20.sp)
                                         }
-                                        Text(
-                                            text = "$totalReactionCount",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = if (reactedByMeAny) primary else Color(0xFFEAE6F8)
-                                        )
+                                        if (totalReactionCount > 1) {
+                                            Text(
+                                                text = "$totalReactionCount",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = if (reactedByMeAny) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

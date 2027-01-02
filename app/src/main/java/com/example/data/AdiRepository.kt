@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
@@ -18,6 +19,10 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+
+class UserLimitReachedException(
+    message: String = "تم الوصول للحد الأقصى للمستخدمين"
+) : IllegalStateException(message)
 
 class AdiRepository(
     private val db: FirebaseFirestore,
@@ -104,7 +109,7 @@ class AdiRepository(
     suspend fun ensureProfileInitialized(
         userId: String,
         defaultDisplayName: String
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
@@ -112,51 +117,53 @@ class AdiRepository(
             val statsRef = db.collection("system_stats").document("config")
             val created = db.runTransaction { tx ->
                 val snap = tx.get(docRef)
-                if (!snap.exists()) {
-                    val statsSnap = tx.get(statsRef)
-                    val currentTotal = (statsSnap.getLong("totalUsers") ?: 0L).toInt()
-                    val maxUsers = (statsSnap.getLong("maxUsers") ?: DEFAULT_MAX_USERS.toLong()).toInt()
-                    if (currentTotal >= maxUsers) {
-                        throw IllegalStateException("تم الوصول للحد الأقصى")
-                    }
-                    val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
-                    val codename = "ADI-${uid.take(5).uppercase()}"
-                    val payload = mapOf(
-                        "userId" to uid,
-                        "displayName" to safeName,
-                        "codename" to codename,
-                        "bio" to "أستكشف إمكانيات ADI OS الرقمية.",
-                        "themeAccent" to ThemeAccent.EMERALD.name,
-                        "soundEnabled" to true,
-                        "motionReduced" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
+                if (snap.exists()) {
+                    // Existing user logging in: NEVER modify totalUsers or reject
+                    return@runTransaction false
+                }
+                val statsSnap = tx.get(statsRef)
+                val currentTotal = (statsSnap.getLong("totalUsers") ?: 0L).coerceAtLeast(0L)
+                val maxUsers = (statsSnap.getLong("maxUsers") ?: DEFAULT_MAX_USERS.toLong()).coerceAtLeast(1L)
+                if (currentTotal >= maxUsers) {
+                    throw UserLimitReachedException("تم الوصول للحد الأقصى للمستخدمين")
+                }
+                val safeName = defaultDisplayName.trim().ifBlank { "مستكشف ADI" }.take(60)
+                val codename = "ADI-${uid.take(5).uppercase()}"
+                val payload = mapOf(
+                    "userId" to uid,
+                    "displayName" to safeName,
+                    "codename" to codename,
+                    "bio" to "أستكشف إمكانيات ADI OS الرقمية.",
+                    "themeAccent" to ThemeAccent.EMERALD.name,
+                    "soundEnabled" to true,
+                    "motionReduced" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(docRef, payload)
+                if (statsSnap.exists()) {
+                    val updates = mutableMapOf<String, Any>(
+                        "totalUsers" to (currentTotal + 1L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    tx.set(docRef, payload)
-                    if (statsSnap.exists()) {
-                        tx.update(
-                            statsRef,
-                            mapOf(
-                                "totalUsers" to FieldValue.increment(1),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                    } else {
-                        tx.set(
-                            statsRef,
-                            mapOf(
-                                "totalUsers" to 1L,
-                                "maxUsers" to DEFAULT_MAX_USERS.toLong(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+                    if (!statsSnap.contains("maxUsers") || statsSnap.getLong("maxUsers") == null) {
+                        updates["maxUsers"] = maxUsers
                     }
-                    true
+                    tx.update(statsRef, updates)
                 } else {
-                    false
+                    tx.set(
+                        statsRef,
+                        mapOf(
+                            "totalUsers" to 1L,
+                            "maxUsers" to DEFAULT_MAX_USERS.toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
                 }
+                true
             }.await()
             if (created) {
+                Log.i("AdiRepository", "New user registered and totalUsers incremented for uid=$uid")
                 addNotification(
                     userId = uid,
                     title = "مرحبا بك في ADI OS",
@@ -164,7 +171,10 @@ class AdiRepository(
                     category = NotificationCategory.SYSTEM
                 )
             }
-            Result.success(Unit)
+            Result.success(created)
+        } catch (e: UserLimitReachedException) {
+            Log.w("AdiRepository", "Registration rejected for $path: ${e.message}")
+            Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
