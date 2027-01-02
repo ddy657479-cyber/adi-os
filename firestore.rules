@@ -104,9 +104,10 @@ service cloud.firestore {
       return data.userId == userId &&
              data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 3 &&
              slotId == ('slot_' + string(data.slotIndex)) &&
+             (!('memberUid' in data) || (data.memberUid is string && data.memberUid.size() <= 128)) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
-             data.photoUrl is string && data.photoUrl.size() <= 600 &&
-             (data.photoUrl == '' || data.photoUrl.matches('^https://.+')) &&
+             data.photoUrl is string && data.photoUrl.size() <= 45000 &&
+             (data.photoUrl == '' || data.photoUrl.matches('^https://.+') || data.photoUrl.matches('^data:image/.+')) &&
              data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 16;
     }
 
@@ -284,7 +285,9 @@ service cloud.firestore {
              (!('pinnedMessageText' in data) || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 200)) &&
              (!('pinnedByName' in data) || (data.pinnedByName is string && data.pinnedByName.size() <= 60)) &&
              (!('pinnedMessages' in data) || (data.pinnedMessages is list && data.pinnedMessages.size() <= 20)) &&
-             (!('lastReadAt' in data) || (data.lastReadAt is map && data.lastReadAt.size() <= 100));
+             (!('lastReadAt' in data) || (data.lastReadAt is map && data.lastReadAt.size() <= 100)) &&
+             (!('squad' in data) || data.squad is bool) &&
+             (!('squad' in data) || data.squad != true || data.memberUids.size() <= 4);
     }
 
     function isValidConnectMessage(data, roomId) {
@@ -659,7 +662,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidSquadSlotId(slotId) &&
                          incoming().keys().hasAll(['userId', 'slotIndex', 'name', 'photoUrl', 'avatarEmoji', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'slotIndex', 'name', 'photoUrl', 'avatarEmoji', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'slotIndex', 'memberUid', 'name', 'photoUrl', 'avatarEmoji', 'createdAt', 'updatedAt']) &&
                          hasValidServerCreateTimestamps(incoming()) &&
                          isValidSquadMember(incoming(), userId, slotId);
 
@@ -669,9 +672,26 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().slotIndex == existing().slotIndex &&
                          hasValidUpdateTimestamp(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'avatarEmoji', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUid', 'name', 'photoUrl', 'avatarEmoji', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidSquadSlotId(slotId);
+      }
+
+      // 11b. PINNED MESSAGING ROOMS (Per-owner pinned DMs, groups, squad groups, and saved messages)
+      match /pinned/{roomId} {
+        allow get: if isOwner(userId) && isValidRoomId(roomId);
+        allow list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidRoomId(roomId) &&
+                                 incoming().keys().hasAll(['userId', 'roomId', 'pinnedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'roomId', 'pinnedAt']) &&
+                                 incoming().userId == userId &&
+                                 incoming().roomId == roomId &&
+                                 incoming().pinnedAt is timestamp &&
+                                 incoming().pinnedAt <= request.time;
+
+        allow delete: if isOwner(userId) && isValidRoomId(roomId);
       }
 
       // 12. FCM PUSH NOTIFICATION DEVICE TOKENS (Strictly owner-only; server reads via Admin SDK)
@@ -885,7 +905,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidRoomId(roomId) &&
                        incoming().keys().hasAll(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'pinnedMessages', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomType', 'title', 'photoUrl', 'ownerId', 'memberUids', 'adminUids', 'memberProfiles', 'inviteCode', 'directKey', 'squad', 'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedByName', 'pinnedMessages', 'lastReadAt', 'createdAt', 'updatedAt']) &&
                        hasValidServerCreateTimestamps(incoming()) &&
                        isValidConnectRoom(incoming()) &&
                        incoming().ownerId == request.auth.uid &&
@@ -915,6 +935,7 @@ service cloud.firestore {
                        incoming().roomType == existing().roomType &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().directKey == existing().directKey &&
+                       incoming().get('squad', false) == existing().get('squad', false) &&
                        hasValidUpdateTimestamp(incoming()) &&
                        (
                          // Action 1: Member updates last message summary when sending a message

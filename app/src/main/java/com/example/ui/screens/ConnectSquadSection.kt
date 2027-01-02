@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -46,16 +47,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.ConnectFriend
 import com.example.data.DefaultSquadEmojis
+import com.example.data.SQUAD_GROUP_MAX_MEMBERS
 import com.example.data.SQUAD_MAX_SLOTS
 import com.example.data.SquadMember
 import com.example.ui.theme.AdiEmeraldPrimary
@@ -64,7 +64,8 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 
 /**
  * Compact 4-slot Squad strip rendered INSIDE Messaging (never as a separate Profile section).
- * Editable for the signed-in user (or local Guest Preview), read-only for other users.
+ * Shows real circular profile photos (with initial-letter fallback), supports opening a
+ * player's profile on avatar tap, and includes the Create/Open Squad Group button.
  */
 @Composable
 fun ConnectSquadSection(
@@ -73,7 +74,11 @@ fun ConnectSquadSection(
     title: String = "السكواد الرباعي",
     friends: List<ConnectFriend> = emptyList(),
     busy: Boolean = false,
-    onSaveSlot: (slotIndex: Int, name: String, photoUrl: String, emoji: String, onDone: () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    hasSquadGroup: Boolean = false,
+    squadGroupMemberCount: Int = 0,
+    onCreateOrOpenSquadGroup: () -> Unit = {},
+    onOpenMemberProfile: (String) -> Unit = {},
+    onSaveSlot: (slotIndex: Int, name: String, photoUrl: String, emoji: String, memberUid: String, onDone: () -> Unit) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteSlot: (slotIndex: Int, onDone: () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -156,7 +161,8 @@ fun ConnectSquadSection(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 for (index in 0 until SQUAD_MAX_SLOTS) {
                     val member = slotMap[index]
@@ -164,10 +170,27 @@ fun ConnectSquadSection(
                         slotIndex = index,
                         member = member,
                         editable = editable,
-                        onClick = {
+                        onAvatarClick = {
+                            val uid = member?.memberUid.orEmpty()
+                            if (uid.isNotBlank()) {
+                                onOpenMemberProfile(uid)
+                            } else if (editable) {
+                                editingSlotIndex = index
+                            }
+                        },
+                        onEditClick = {
                             if (editable) editingSlotIndex = index
                         },
                         modifier = Modifier.weight(1f)
+                    )
+                }
+                if (editable) {
+                    SquadGroupActionSlot(
+                        hasSquadGroup = hasSquadGroup,
+                        memberCount = squadGroupMemberCount,
+                        busy = busy,
+                        onClick = onCreateOrOpenSquadGroup,
+                        modifier = Modifier.width(68.dp)
                     )
                 }
             }
@@ -182,8 +205,8 @@ fun ConnectSquadSection(
             friends = friends,
             busy = busy,
             onDismiss = { editingSlotIndex = null },
-            onSave = { name, photoUrl, emoji ->
-                onSaveSlot(activeSlot, name, photoUrl, emoji) {
+            onSave = { name, photoUrl, emoji, memberUid ->
+                onSaveSlot(activeSlot, name, photoUrl, emoji, memberUid) {
                     editingSlotIndex = null
                 }
             },
@@ -197,11 +220,93 @@ fun ConnectSquadSection(
 }
 
 @Composable
+private fun SquadGroupActionSlot(
+    hasSquadGroup: Boolean,
+    memberCount: Int,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (hasSquadGroup) AdiEmeraldPrimary else AdiThemePurple
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = 0.18f),
+                        accent.copy(alpha = 0.08f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                color = accent.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(enabled = !busy, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+            .testTag(if (hasSquadGroup) "open_squad_group_button" else "create_squad_group_button"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.22f))
+                .border(1.4.dp, accent, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = accent
+                )
+            } else {
+                Icon(
+                    imageVector = if (hasSquadGroup) Icons.Default.Groups else Icons.Default.GroupAdd,
+                    contentDescription = if (hasSquadGroup) "فتح مجموعة السكواد" else "إنشاء مجموعة السكواد",
+                    tint = accent,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+        Text(
+            text = if (hasSquadGroup) "فتح المجموعة" else "إنشاء مجموعة",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp,
+                lineHeight = 11.sp
+            ),
+            color = accent,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (hasSquadGroup && memberCount > 0) {
+            Text(
+                text = "$memberCount/$SQUAD_GROUP_MAX_MEMBERS",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun SquadSlotCard(
     slotIndex: Int,
     member: SquadMember?,
     editable: Boolean,
-    onClick: () -> Unit,
+    onAvatarClick: () -> Unit,
+    onEditClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -226,7 +331,9 @@ private fun SquadSlotCard(
                 shape = RoundedCornerShape(14.dp)
             )
             .then(
-                if (editable) Modifier.clickable(onClick = onClick) else Modifier
+                if (!isFilled && editable) Modifier.clickable(onClick = onEditClick)
+                else if (isFilled) Modifier.clickable(onClick = onAvatarClick)
+                else Modifier
             )
             .padding(horizontal = 4.dp, vertical = 8.dp)
             .testTag("squad_slot_$slotIndex"),
@@ -234,37 +341,24 @@ private fun SquadSlotCard(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isFilled) slotAccent.copy(alpha = 0.16f)
-                        else MaterialTheme.colorScheme.surfaceContainerHigh
+            when {
+                isFilled -> {
+                    ConnectAvatar(
+                        displayName = member!!.name,
+                        photoUrl = member.photoUrl,
+                        size = 44.dp,
+                        accent = slotAccent
                     )
-                    .border(
-                        width = if (isFilled) 1.5.dp else 1.dp,
-                        color = if (isFilled) slotAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    isFilled && member!!.photoUrl.startsWith("https://", ignoreCase = true) -> {
-                        AsyncImage(
-                            model = member.photoUrl,
-                            contentDescription = member.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    isFilled -> {
-                        Text(
-                            text = member!!.avatarEmoji.ifBlank { "🎮" },
-                            fontSize = 20.sp
-                        )
-                    }
-                    editable -> {
+                }
+                editable -> {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "إضافة لاعب للخانة ${slotIndex + 1}",
@@ -272,7 +366,16 @@ private fun SquadSlotCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    else -> {
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = "خانة فارغة",
@@ -286,15 +389,16 @@ private fun SquadSlotCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(16.dp)
+                        .size(18.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .border(0.8.dp, slotAccent.copy(alpha = 0.7f), CircleShape),
+                        .border(0.9.dp, slotAccent.copy(alpha = 0.8f), CircleShape)
+                        .clickable(onClick = onEditClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Edit,
-                        contentDescription = "تعديل",
+                        contentDescription = "تعديل الخانة ${slotIndex + 1}",
                         tint = slotAccent,
                         modifier = Modifier.size(10.dp)
                     )
@@ -315,7 +419,9 @@ private fun SquadSlotCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (isFilled && editable) Modifier.clickable(onClick = onEditClick) else Modifier)
         )
     }
 }
@@ -327,11 +433,12 @@ private fun SquadSlotEditorDialog(
     friends: List<ConnectFriend>,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, photoUrl: String, emoji: String) -> Unit,
+    onSave: (name: String, photoUrl: String, emoji: String, memberUid: String) -> Unit,
     onDelete: () -> Unit
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var photoUrl by remember(existing) { mutableStateOf(existing?.photoUrl.orEmpty()) }
+    var selectedMemberUid by remember(existing) { mutableStateOf(existing?.memberUid.orEmpty()) }
     var selectedEmoji by remember(existing) { mutableStateOf(existing?.avatarEmoji?.ifBlank { "🎮" } ?: "🎮") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -362,7 +469,7 @@ private fun SquadSlotEditorDialog(
                 )
 
                 Text(
-                    text = "اختر أيقونة",
+                    text = "اختر أيقونة احتياطية",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -414,29 +521,56 @@ private fun SquadSlotEditorDialog(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        friends.take(8).forEach { friend ->
+                        friends.take(12).forEach { friend ->
                             OutlinedButton(
                                 onClick = {
                                     name = friend.displayName.take(40)
-                                    photoUrl = friend.photoUrl.takeIf { it.startsWith("https://", ignoreCase = true) }.orEmpty()
+                                    photoUrl = friend.photoUrl.trim().take(45_000)
+                                    selectedMemberUid = friend.friendUid
                                     errorMsg = null
                                 },
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.height(48.dp)
                             ) {
+                                ConnectAvatar(
+                                    displayName = friend.displayName,
+                                    photoUrl = friend.photoUrl,
+                                    size = 24.dp,
+                                    accent = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 Text(friend.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = photoUrl,
-                    onValueChange = { photoUrl = it.take(600) },
-                    label = { Text("رابط صورة (اختياري https://)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (photoUrl.startsWith("data:image/")) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ConnectAvatar(
+                            displayName = name.ifBlank { "A" },
+                            photoUrl = photoUrl,
+                            size = 34.dp,
+                            accent = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "تم جلب صورة البروفايل تلقائياً",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = photoUrl,
+                        onValueChange = { photoUrl = it.take(600) },
+                        label = { Text("رابط صورة (اختياري https://)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 if (existing != null) {
                     TextButton(
@@ -462,8 +596,12 @@ private fun SquadSlotEditorDialog(
                     if (trimmed.isBlank()) {
                         errorMsg = "يرجى كتابة اسم اللاعب."
                     } else {
-                        val cleanUrl = photoUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }.orEmpty()
-                        onSave(trimmed, cleanUrl, selectedEmoji)
+                        val cleanUrl = photoUrl.trim().take(45_000).let { url ->
+                            if (url.startsWith("https://", ignoreCase = true) ||
+                                url.startsWith("data:image/", ignoreCase = true)
+                            ) url else ""
+                        }
+                        onSave(trimmed, cleanUrl, selectedEmoji, selectedMemberUid)
                     }
                 },
                 enabled = !busy,

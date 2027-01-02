@@ -772,7 +772,8 @@ fun ConnectChatScreen(
                 InlineSwipeableSquadDrawer(
                     members = peerSquad,
                     editable = false,
-                    title = "سكواد $effectiveRoomTitle"
+                    title = "سكواد $effectiveRoomTitle",
+                    onOpenMemberProfile = onOpenUserProfile
                 )
             }
 

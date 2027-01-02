@@ -274,6 +274,7 @@ data class ConnectRoom(
     val memberProfiles: Map<String, Map<String, String>> = emptyMap(),
     val inviteCode: String = "",
     val directKey: String = "",
+    val squad: Boolean = false,
     val lastMessageText: String = "",
     val lastMessageSenderId: String = "",
     val lastMessageSenderName: String = "",

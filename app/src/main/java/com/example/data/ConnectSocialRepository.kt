@@ -937,6 +937,9 @@ class ConnectSocialRepository(
         try {
             val uid = requireUserId(userId)
             if (uid !in room.memberUids) {
+                if (room.squad && room.memberUids.size >= SQUAD_GROUP_MAX_MEMBERS) {
+                    return Result.failure(IllegalStateException("المجموعة ممتلئة (4/4)"))
+                }
                 db.collection("connect_rooms").document(room.id).update(
                     mapOf(
                         "memberUids" to FieldValue.arrayUnion(uid),
@@ -962,6 +965,9 @@ class ConnectSocialRepository(
             val uid = requireUserId(userId)
             require(room.isAdmin(uid)) { "يتطلب صلاحية مشرف لإضافة الأصدقاء." }
             require(friend.friendUid !in room.memberUids) { "${friend.displayName} عضو بالفعل في المجموعة." }
+            if (room.squad && room.memberUids.size >= SQUAD_GROUP_MAX_MEMBERS) {
+                return Result.failure(IllegalStateException("المجموعة ممتلئة (4/4)"))
+            }
             db.collection("connect_rooms").document(room.id).update(
                 mapOf(
                     "memberUids" to FieldValue.arrayUnion(friend.friendUid),

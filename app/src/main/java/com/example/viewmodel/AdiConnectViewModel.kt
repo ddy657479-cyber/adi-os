@@ -1550,6 +1550,26 @@ class AdiConnectViewModel(
         }
     }
 
+    fun createOrOpenSquadGroup(
+        squadMembers: List<com.example.data.SquadMember>,
+        onDone: () -> Unit = {}
+    ) {
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            val result = connectRepo.createOrOpenSquadGroup(currentUserId, _myProfile.value, squadMembers)
+            _busy.value = false
+            result.onSuccess { room ->
+                soundEngine.playSuccess()
+                openRoom(room.id)
+                onDone()
+            }.onFailure { err ->
+                emitFeedback(err.localizedMessage ?: "تعذر إنشاء أو فتح مجموعة السكواد.")
+                onDone()
+            }
+        }
+    }
+
     fun joinPublicRoom(room: ConnectRoom) {
         viewModelScope.launch {
             _busy.value = true

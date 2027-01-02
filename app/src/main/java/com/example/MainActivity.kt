@@ -312,35 +312,65 @@ private fun AdiOsRoot(
                     val gateContext = LocalContext.current
                     val gateCredentialManager = remember(gateContext) { CredentialManager.create(gateContext) }
                     val gateScope = rememberCoroutineScope()
-                    var gateReady by remember { mutableStateOf(false) }
-                    var gateError by remember { mutableStateOf<String?>(null) }
-                    var gateAttempt by remember { mutableIntStateOf(0) }
+                    val isCachedReady = remember(user.uid) { rootStore.isProfileReady(user.uid) }
+                    val isLikelyNewSignup = remember(user.uid, isCachedReady) {
+                        if (isCachedReady) return@remember false
+                        val meta = user.metadata ?: return@remember false
+                        val created = meta.creationTimestamp
+                        val signedIn = meta.lastSignInTimestamp
+                        created > 0L && (signedIn - created) in 0L..120_000L
+                    }
+                    var gateReady by remember(user.uid) { mutableStateOf(!isLikelyNewSignup) }
+                    var gateError by remember(user.uid) { mutableStateOf<String?>(null) }
+                    var gateAttempt by remember(user.uid) { mutableIntStateOf(0) }
 
                     LaunchedEffect(user.uid, gateAttempt) {
                         gateError = null
                         val dbId = gateContext.getString(R.string.firestore_database_id)
                         val db = AdiFirebaseProvider.getFirestore(dbId)
                         val repo = AdiRepository(db)
-                        val result = repo.ensureProfileInitialized(
-                            userId = user.uid,
-                            defaultDisplayName = user.displayName ?: "مستكشف ADI"
-                        )
-                        result.onSuccess {
+                        val result = if (isLikelyNewSignup && !gateReady) {
+                            withTimeoutOrNull(5_000L) {
+                                repo.ensureProfileInitialized(
+                                    userId = user.uid,
+                                    defaultDisplayName = user.displayName ?: "مستكشف ADI"
+                                )
+                            }
+                        } else {
+                            // Returning user: verify silently in background without blocking app open
+                            runCatching {
+                                repo.ensureProfileInitialized(
+                                    userId = user.uid,
+                                    defaultDisplayName = user.displayName ?: "مستكشف ADI"
+                                )
+                            }.getOrNull()
+                        }
+                        if (result == null) {
+                            // Timed out (5s) or non-blocking background skip: always open the app smoothly
                             gateReady = true
-                        }.onFailure { err ->
-                            if (err is UserLimitReachedException) {
-                                val rejectMsg = "تم الوصول للحد الأقصى للمستخدمين — لا يمكن تسجيل حساب جديد حالياً."
-                                withContext(NonCancellable) {
-                                    // Delete newly created Firebase Auth account so cap is strictly enforced
-                                    runCatching { Firebase.auth.currentUser?.delete()?.await() }
-                                    runCatching { gateCredentialManager.clearCredentialState(ClearCredentialStateRequest()) }
-                                    Firebase.auth.signOut()
+                        } else {
+                            result.onSuccess {
+                                rootStore.setProfileReady(user.uid, true)
+                                gateReady = true
+                            }.onFailure { err ->
+                                if (err is UserLimitReachedException) {
+                                    val rejectMsg = "تم الوصول للحد الأقصى للمستخدمين — لا يمكن تسجيل حساب جديد حالياً."
+                                    withContext(NonCancellable) {
+                                        runCatching { Firebase.auth.currentUser?.delete()?.await() }
+                                        runCatching { gateCredentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+                                        Firebase.auth.signOut()
+                                    }
+                                    authRejectionMessage = rejectMsg
+                                    AdiTopBanner.show("تم الوصول للحد الأقصى للمستخدمين", isError = true, force = true)
+                                    currentUser = null
+                                } else {
+                                    // Never keep returning users stuck behind an error gate
+                                    if (!isLikelyNewSignup) {
+                                        gateReady = true
+                                    } else {
+                                        gateError = err.localizedMessage ?: "تعذر التحقق من تسجيل الحساب."
+                                    }
                                 }
-                                authRejectionMessage = rejectMsg
-                                AdiTopBanner.show("تم الوصول للحد الأقصى للمستخدمين", isError = true, force = true)
-                                currentUser = null
-                            } else {
-                                gateError = err.localizedMessage ?: "تعذر التحقق من تسجيل الحساب."
                             }
                         }
                     }
@@ -578,9 +608,36 @@ private fun AdiAuthenticatedShell(
         val dbId = context.getString(R.string.firestore_database_id)
         com.example.data.SquadRepository(AdiFirebaseProvider.getFirestore(dbId))
     }
+    val pinnedRoomsRepo = remember(context) {
+        val dbId = context.getString(R.string.firestore_database_id)
+        com.example.data.PinnedRoomsRepository(AdiFirebaseProvider.getFirestore(dbId))
+    }
+    val pinnedRoomIds by remember(pinnedRoomsRepo, userId) {
+        pinnedRoomsRepo.observePinnedRoomIds(userId)
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
     val mySquad by remember(squadRepo, userId) {
         squadRepo.observeSquad(userId)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeSquadGroup = remember(connectRooms, userId) {
+        connectRooms.firstOrNull { it.squad && userId in it.memberUids }
+    }
+    LaunchedEffect(activeSquadGroup?.id, activeSquadGroup?.memberUids, activeSquadGroup?.memberProfiles) {
+        val group = activeSquadGroup ?: return@LaunchedEffect
+        val membersToSync = group.memberUids
+            .filter { it.isNotBlank() && it != userId }
+            .map { uid ->
+                val info = group.memberInfo(uid)
+                com.example.data.SquadMember(
+                    memberUid = uid,
+                    name = info.displayName.ifBlank { "لاعب" },
+                    photoUrl = info.photoUrl,
+                    avatarEmoji = "🎮"
+                )
+            }
+        if (membersToSync.isNotEmpty()) {
+            squadRepo.syncSquadFromMembers(userId, membersToSync)
+        }
+    }
     val selectedDmPeerUid = remember(connectRooms, connectSelectedRoomId, userId) {
         val room = connectSelectedRoomId?.let { id -> connectRooms.firstOrNull { it.id == id } }
         room?.takeIf { !it.isSelfChat(userId) && ConnectRoomType.fromRaw(it.roomType) == ConnectRoomType.DIRECT }
@@ -1402,10 +1459,34 @@ private fun AdiAuthenticatedShell(
                                         mySquad = mySquad,
                                         peerSquad = peerSquad,
                                         squadBusy = squadBusy,
-                                        onSaveSquadSlot = { slotIndex, name, photo, emoji, onDone ->
+                                        pinnedRoomIds = pinnedRoomIds,
+                                        onTogglePinRoom = { roomId, pin ->
+                                            scope.launch {
+                                                val res = if (pin) pinnedRoomsRepo.pinRoom(userId, roomId)
+                                                else pinnedRoomsRepo.unpinRoom(userId, roomId)
+                                                res.onSuccess {
+                                                    AdiTopBanner.show(if (pin) "تم تثبيت المحادثة في الأعلى" else "تم إلغاء التثبيت")
+                                                }.onFailure { err ->
+                                                    AdiTopBanner.show(err.localizedMessage ?: "تعذر تحديث التثبيت", isError = true)
+                                                }
+                                            }
+                                        },
+                                        onCreateOrOpenSquadGroup = {
+                                            if (activeSquadGroup != null) {
+                                                connectVm.openRoom(activeSquadGroup.id)
+                                            } else if (!canUseFeature(AppFeature.GROUPS)) {
+                                                notifyFeatureDisabled()
+                                            } else {
+                                                squadBusy = true
+                                                connectVm.createOrOpenSquadGroup(mySquad) {
+                                                    squadBusy = false
+                                                }
+                                            }
+                                        },
+                                        onSaveSquadSlot = { slotIndex, name, photo, emoji, memberUid, onDone ->
                                             scope.launch {
                                                 squadBusy = true
-                                                squadRepo.saveSlot(userId, slotIndex, name, photo, emoji)
+                                                squadRepo.saveSlot(userId, slotIndex, name, photo, emoji, memberUid)
                                                     .onSuccess {
                                                         AdiTopBanner.show("تم حفظ الخانة ${slotIndex + 1} في السكواد")
                                                         onDone()

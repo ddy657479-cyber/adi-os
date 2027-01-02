@@ -680,8 +680,7 @@ internal fun ConnectMessageBubble(
 
                 Column(
                     horizontalAlignment = if (isMine) Alignment.Start else Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(bottom = if (hasReactions) 14.dp else 0.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     // Compact pill-shaped Reply Quote floating directly above the original message bubble
                     if (hasReplyQuote) {
@@ -755,8 +754,8 @@ internal fun ConnectMessageBubble(
                         }
                     }
 
-                    // Stack wrapper so emoji reaction badge overlays BELOW the bubble without enlarging it
-                    Box {
+                    // Stack wrapper so emoji reaction badge overlays TOP-RIGHT edge without touching timestamp or ✓✓
+                    Box(modifier = Modifier.padding(top = if (hasReactions) 11.dp else 0.dp)) {
                         Box(
                             modifier = Modifier
                                 .then(
@@ -770,11 +769,11 @@ internal fun ConnectMessageBubble(
                                     } else Modifier
                                 )
                                 .widthIn(
-                                    min = if (isStandaloneVoice) 262.dp else 74.dp,
+                                    min = if (isStandaloneVoice) 248.dp else 74.dp,
                                     max = bubbleMaxWidth
                                 )
                                 .then(
-                                    if (isStandaloneVoice) Modifier.heightIn(min = 50.dp) else Modifier
+                                    if (isStandaloneVoice) Modifier.height(48.dp) else Modifier
                                 )
                                 .clip(bubbleShape)
                                 .background(bubbleBackground)
@@ -801,10 +800,11 @@ internal fun ConnectMessageBubble(
                                     },
                                     vertical = when {
                                         msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
-                                        isStandaloneVoice -> 2.dp
+                                        isStandaloneVoice -> 0.dp
                                         else -> 7.dp
                                     }
-                                )
+                                ),
+                            contentAlignment = if (isStandaloneVoice) Alignment.Center else Alignment.TopStart
                         ) {
                             // Restore proper Arabic RTL reading direction inside each bubble
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1134,7 +1134,7 @@ internal fun ConnectMessageBubble(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.heightIn(min = 46.dp)
+                                modifier = Modifier.fillMaxHeight()
                             ) {
                                 if (isMine) {
                                     Icon(
@@ -1161,16 +1161,19 @@ internal fun ConnectMessageBubble(
                                 Canvas(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
-                                        .widthIn(min = 96.dp, max = 146.dp)
-                                        .height(22.dp)
+                                        .widthIn(min = 104.dp, max = 148.dp)
+                                        .height(24.dp)
                                 ) {
                                     val barCount = WaveformHeights.size
                                     val step = size.width / barCount
-                                    val barW = (step * 0.54f).coerceAtLeast(3f)
+                                    val barW = (step * 0.56f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+                                    val minBarH = 4.dp.toPx()
+                                    val radius = barW / 2f
+                                    val xOffset = (step - barW) / 2f
                                     WaveformHeights.forEachIndexed { idx, frac ->
                                         val ratio = idx.toFloat() / (barCount - 1).coerceAtLeast(1)
                                         val isPlayed = ratio <= progress && isActive
-                                        val barH = (size.height * frac).coerceAtLeast(5f)
+                                        val barH = (size.height * frac).coerceAtLeast(minBarH)
                                         val top = (size.height - barH) / 2f
                                         val baseTint = androidx.compose.ui.graphics.lerp(
                                             start = emeraldAccent,
@@ -1179,14 +1182,14 @@ internal fun ConnectMessageBubble(
                                         )
                                         val alpha = when {
                                             isPlayed -> 1.0f
-                                            isPlaying -> 0.62f
-                                            else -> 0.78f
+                                            isPlaying -> 0.55f
+                                            else -> 0.85f
                                         }
                                         drawRoundRect(
                                             color = baseTint.copy(alpha = alpha),
-                                            topLeft = Offset(idx * step, top),
+                                            topLeft = Offset(idx * step + xOffset, top),
                                             size = Size(barW, barH),
-                                            cornerRadius = CornerRadius(4f, 4f)
+                                            cornerRadius = CornerRadius(radius, radius)
                                         )
                                     }
                                 }
@@ -1274,15 +1277,15 @@ internal fun ConnectMessageBubble(
                     }
                     } // end inner bubble Box
 
-                        // Emoji-only reaction overlay directly BELOW the bubble (no circle, no border, no background)
+                        // Small emoji-only reaction placed at TOP-RIGHT corner of the bubble (never overlaps timestamp or ✓✓)
                         if (hasReactions) {
                             val reactedByMeAny = activeReactions.any { currentUserId in it.value }
                             val isSingleReaction = totalReactionCount == 1 && activeReactions.size == 1
                             val singleEmoji = activeReactions.first().key
                             Box(
                                 modifier = Modifier
-                                    .align(if (isMine) Alignment.BottomEnd else Alignment.BottomStart)
-                                    .offset(x = if (isMine) (-8).dp else 8.dp, y = 13.dp)
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-6).dp, y = (-12).dp)
                                     .combinedClickable(
                                         onClick = {
                                             if (activeReactions.size == 1) onToggleReaction(singleEmoji)
@@ -1296,14 +1299,14 @@ internal fun ConnectMessageBubble(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSingleReaction) {
-                                    Text(text = singleEmoji, fontSize = 16.sp, lineHeight = 20.sp)
+                                    Text(text = singleEmoji, fontSize = 15.sp, lineHeight = 18.sp)
                                 } else {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         activeReactions.take(3).forEach { (emoji, _) ->
-                                            Text(text = emoji, fontSize = 15.sp, lineHeight = 20.sp)
+                                            Text(text = emoji, fontSize = 14.sp, lineHeight = 18.sp)
                                         }
                                         if (totalReactionCount > 1) {
                                             Text(

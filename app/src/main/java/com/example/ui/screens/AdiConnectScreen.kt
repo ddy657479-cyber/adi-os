@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -247,7 +248,10 @@ fun AdiConnectScreen(
     mySquad: List<com.example.data.SquadMember> = emptyList(),
     peerSquad: List<com.example.data.SquadMember> = emptyList(),
     squadBusy: Boolean = false,
-    onSaveSquadSlot: (Int, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    pinnedRoomIds: Set<String> = emptySet(),
+    onTogglePinRoom: (String, Boolean) -> Unit = { _, _ -> },
+    onCreateOrOpenSquadGroup: () -> Unit = {},
+    onSaveSquadSlot: (Int, String, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteSquadSlot: (Int, () -> Unit) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
@@ -270,6 +274,7 @@ fun AdiConnectScreen(
     var showFriendsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var roomOptionsTarget by remember { mutableStateOf<ConnectRoom?>(null) }
+    var showSavedOptionsSheet by remember { mutableStateOf(false) }
     var confirmDeleteRoomTarget by remember { mutableStateOf<ConnectRoom?>(null) }
     var confirmLeaveGroupTarget by remember { mutableStateOf<ConnectRoom?>(null) }
     var aliasDialogTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // uid, realName, currentAlias
@@ -464,7 +469,12 @@ fun AdiConnectScreen(
     val savedMessagesRoom = remember(rooms, currentUserId) {
         rooms.firstOrNull { it.isSelfChat(currentUserId) }
     }
-    val filteredRooms = remember(rooms, searchQuery, filter, blockedSet, contactAliases, currentUserId) {
+    val savedRoomId = savedMessagesRoom?.id?.takeIf { it.isNotBlank() } ?: "saved__$currentUserId"
+    val isSavedPinned = savedRoomId in pinnedRoomIds
+    val activeSquadGroup = remember(rooms, currentUserId) {
+        rooms.firstOrNull { it.squad && currentUserId in it.memberUids }
+    }
+    val filteredRooms = remember(rooms, searchQuery, filter, blockedSet, contactAliases, currentUserId, pinnedRoomIds) {
         rooms.filter { room ->
             if (room.isSelfChat(currentUserId)) return@filter false
             val type = ConnectRoomType.fromRaw(room.roomType)
@@ -484,7 +494,10 @@ fun AdiConnectScreen(
                 realTitle.lowercase().contains(q) ||
                 room.lastMessageText.lowercase().contains(q)
             notBlockedDm && typeOk && queryOk
-        }
+        }.sortedWith(
+            compareByDescending<ConnectRoom> { it.id in pinnedRoomIds }
+                .thenByDescending { it.squad }
+        )
     }
     val filteredPublicRooms = remember(publicRooms, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -509,6 +522,10 @@ fun AdiConnectScreen(
                     editable = true,
                     friends = friends,
                     busy = squadBusy,
+                    hasSquadGroup = activeSquadGroup != null,
+                    squadGroupMemberCount = activeSquadGroup?.memberUids?.size ?: 0,
+                    onCreateOrOpenSquadGroup = onCreateOrOpenSquadGroup,
+                    onOpenMemberProfile = onOpenUserProfile,
                     onSaveSlot = onSaveSquadSlot,
                     onDeleteSlot = onDeleteSquadSlot
                 )
@@ -693,8 +710,15 @@ fun AdiConnectScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-                                    .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-                                    .clickable(onClick = onOpenSavedMessages)
+                                    .border(
+                                        width = if (isSavedPinned) 1.4.dp else 1.dp,
+                                        color = primary.copy(alpha = if (isSavedPinned) 0.85f else 0.55f),
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                    .combinedClickable(
+                                        onClick = onOpenSavedMessages,
+                                        onLongClick = { showSavedOptionsSheet = true }
+                                    )
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                                     .testTag("connect_saved_messages_card")
                             ) {
@@ -722,13 +746,27 @@ fun AdiConnectScreen(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = "ملاحظاتي (الرسائل المحفوظة)",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "ملاحظاتي (الرسائل المحفوظة)",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isSavedPinned) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PushPin,
+                                                    contentDescription = "مثبتة",
+                                                    tint = primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = savedMessagesRoom?.lastMessageText?.ifBlank { null }
                                                 ?: "مساحتك الشخصية لحفظ النصوص والصور والفيديوهات والملفات",
@@ -973,6 +1011,8 @@ fun AdiConnectScreen(
                                     val peerUid = room.peerUid(currentUserId)
                                     val isUnread = room.id in unreadRoomIds
                                     val isMuted = room.id in mutedRoomIds
+                                    val isPinned = room.id in pinnedRoomIds
+                                    val isSquadGroup = room.squad
                                     val hasLiveCall = activeCalls.any {
                                         it.roomId == room.id && (it.status == "RINGING" || it.status == "ACTIVE")
                                     }
@@ -983,19 +1023,50 @@ fun AdiConnectScreen(
                                     val timeText = room.lastMessageAt?.toDate()?.let {
                                         AdiTimeFormatter.formatRoomTimestamp(it)
                                     }.orEmpty()
-                                    val ringAccent = if (isGroup) secondary else primary
+                                    val ringAccent = if (isSquadGroup || isGroup) secondary else primary
                                     val cardBorder = when {
-                                        isUnread -> ringAccent.copy(alpha = 0.85f)
-                                        hasLiveCall -> primary.copy(alpha = 0.85f)
-                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                        isSquadGroup -> Brush.horizontalGradient(
+                                            listOf(primary.copy(alpha = 0.85f), secondary.copy(alpha = 0.90f))
+                                        )
+                                        isPinned -> Brush.horizontalGradient(
+                                            listOf(primary.copy(alpha = 0.75f), primary.copy(alpha = 0.45f))
+                                        )
+                                        isUnread -> Brush.horizontalGradient(
+                                            listOf(ringAccent.copy(alpha = 0.85f), ringAccent.copy(alpha = 0.65f))
+                                        )
+                                        hasLiveCall -> Brush.horizontalGradient(
+                                            listOf(primary.copy(alpha = 0.85f), primary.copy(alpha = 0.65f))
+                                        )
+                                        else -> Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                            )
+                                        )
                                     }
 
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(18.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-                                            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                                            .background(
+                                                if (isSquadGroup) {
+                                                    Brush.horizontalGradient(
+                                                        listOf(
+                                                            secondary.copy(alpha = 0.14f),
+                                                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+                                                        )
+                                                    )
+                                                } else {
+                                                    Brush.horizontalGradient(
+                                                        listOf(
+                                                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                                                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                            .border(if (isSquadGroup || isPinned) 1.3.dp else 1.dp, cardBorder, RoundedCornerShape(18.dp))
                                             .combinedClickable(
                                                 onClick = { onOpenRoom(room.id) },
                                                 onLongClick = { roomOptionsTarget = room }
@@ -1075,6 +1146,32 @@ fun AdiConnectScreen(
                                                         com.example.ui.components.VerifiedBadge(
                                                             isVerified = true,
                                                             size = 15.dp
+                                                        )
+                                                    }
+                                                    if (isSquadGroup) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .background(secondary.copy(alpha = 0.22f))
+                                                                .border(0.8.dp, secondary.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "سكواد ${room.memberUids.size}/4",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = secondary
+                                                            )
+                                                        }
+                                                    }
+                                                    if (isPinned) {
+                                                        Icon(
+                                                            Icons.Default.PushPin,
+                                                            contentDescription = "مثبتة",
+                                                            tint = primary,
+                                                            modifier = Modifier.size(14.dp)
                                                         )
                                                     }
                                                     if (isMuted) {
@@ -1269,6 +1366,7 @@ fun AdiConnectScreen(
         val currentAlias = peerUid?.let { contactAliases[it].orEmpty() }.orEmpty()
         val displayTitle = if (!isGroup && currentAlias.isNotBlank()) currentAlias else realName
         val isMuted = targetRoom.id in mutedRoomIds
+        val isPinned = targetRoom.id in pinnedRoomIds
         val isPeerBlocked = peerUid != null && peerUid in blockedSet
         val peerPhoto = targetRoom.displayPhotoFor(currentUserId)
         ModalBottomSheet(
@@ -1301,12 +1399,28 @@ fun AdiConnectScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isGroup) "خيارات المجموعة" else "خيارات المحادثة",
+                            text = when {
+                                targetRoom.squad -> "خيارات مجموعة السكواد"
+                                isGroup -> "خيارات المجموعة"
+                                else -> "خيارات المحادثة"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+
+                // Pin / Unpin (available for ALL chat types: DMs, groups, squad groups, saved messages)
+                QuickActionRow(
+                    icon = Icons.Default.PushPin,
+                    title = if (isPinned) "إلغاء التثبيت" else "تثبيت",
+                    subtitle = if (isPinned) "إزالة من أعلى قائمة المراسلة" else "تثبيت في أعلى قائمة المراسلة",
+                    accent = primary,
+                    onClick = {
+                        roomOptionsTarget = null
+                        onTogglePinRoom(targetRoom.id, !isPinned)
+                    }
+                )
 
                 if (isGroup) {
                     QuickActionRow(
@@ -1422,6 +1536,47 @@ fun AdiConnectScreen(
                         }
                     )
                 }
+            }
+        }
+    }
+
+    if (showSavedOptionsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSavedOptionsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "ملاحظاتي (الرسائل المحفوظة)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+                QuickActionRow(
+                    icon = Icons.Default.PushPin,
+                    title = if (isSavedPinned) "إلغاء التثبيت" else "تثبيت",
+                    subtitle = if (isSavedPinned) "إزالة من أعلى قائمة المراسلة" else "تثبيت في أعلى قائمة المراسلة",
+                    accent = primary,
+                    onClick = {
+                        showSavedOptionsSheet = false
+                        onTogglePinRoom(savedRoomId, !isSavedPinned)
+                    }
+                )
+                QuickActionRow(
+                    icon = Icons.Default.Bookmark,
+                    title = "فتح ملاحظاتي",
+                    subtitle = "الوصول إلى النصوص والوسائط المحفوظة",
+                    accent = secondary,
+                    onClick = {
+                        showSavedOptionsSheet = false
+                        onOpenSavedMessages()
+                    }
+                )
             }
         }
     }

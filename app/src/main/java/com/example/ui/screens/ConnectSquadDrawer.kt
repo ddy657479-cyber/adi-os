@@ -85,7 +85,11 @@ fun InlineSwipeableSquadDrawer(
     title: String = "السكواد الرباعي",
     friends: List<ConnectFriend> = emptyList(),
     busy: Boolean = false,
-    onSaveSlot: (slotIndex: Int, name: String, photoUrl: String, emoji: String, onDone: () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    hasSquadGroup: Boolean = false,
+    squadGroupMemberCount: Int = 0,
+    onCreateOrOpenSquadGroup: () -> Unit = {},
+    onOpenMemberProfile: (String) -> Unit = {},
+    onSaveSlot: (slotIndex: Int, name: String, photoUrl: String, emoji: String, memberUid: String, onDone: () -> Unit) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteSlot: (slotIndex: Int, onDone: () -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -319,6 +323,10 @@ fun InlineSwipeableSquadDrawer(
                         title = title,
                         friends = friends,
                         busy = busy,
+                        hasSquadGroup = hasSquadGroup,
+                        squadGroupMemberCount = squadGroupMemberCount,
+                        onCreateOrOpenSquadGroup = onCreateOrOpenSquadGroup,
+                        onOpenMemberProfile = onOpenMemberProfile,
                         onSaveSlot = onSaveSlot,
                         onDeleteSlot = onDeleteSlot
                     )

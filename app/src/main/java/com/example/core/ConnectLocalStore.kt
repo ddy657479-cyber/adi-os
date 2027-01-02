@@ -230,6 +230,18 @@ class ConnectLocalStore(context: Context) {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    fun isProfileReady(uid: String): Boolean {
+        val clean = uid.trim()
+        if (clean.isBlank()) return false
+        return runCatching { prefs.getBoolean("$KEY_PROFILE_READY_PREFIX$clean", false) }.getOrDefault(false)
+    }
+
+    fun setProfileReady(uid: String, ready: Boolean) {
+        val clean = uid.trim()
+        if (clean.isBlank()) return
+        runCatching { prefs.edit().putBoolean("$KEY_PROFILE_READY_PREFIX$clean", ready).apply() }
+    }
+
     private companion object {
         const val PREFS_NAME = "adi_connect_local_prefs"
         const val KEY_MUTED_ROOMS = "muted_room_ids"
@@ -248,5 +260,6 @@ class ConnectLocalStore(context: Context) {
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         const val KEY_APP_LOCK_SALT = "app_lock_salt"
         const val KEY_APP_LOCK_HASH = "app_lock_hash"
+        const val KEY_PROFILE_READY_PREFIX = "profile_ready_"
     }
 }

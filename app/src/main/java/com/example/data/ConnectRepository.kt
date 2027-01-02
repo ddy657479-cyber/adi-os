@@ -393,9 +393,22 @@ class ConnectRepository(
                     val roomRef = db.collection("connect_rooms").document(groupId)
                     val myInfo = mapOf(
                         "displayName" to myProfile.displayName.take(60),
-                        "photoUrl" to myProfile.photoUrl.take(1000),
-                        "codename" to myProfile.codename.take(30)
+                        "photoUrl" to myProfile.photoUrl.take(45_000),
+                        "codename" to myProfile.handleDisplay.take(30)
                     )
+                    // Check if user is already a member (if so, get succeeds and we can verify squad cap)
+                    val existingCheck = runCatching { roomRef.get().await() }.getOrNull()
+                    if (existingCheck != null && existingCheck.exists()) {
+                        val existingMembers = (existingCheck.get("memberUids") as? List<*>)
+                            ?.filterIsInstance<String>().orEmpty()
+                        val isSquad = existingCheck.getBoolean("squad") == true
+                        if (uid in existingMembers) {
+                            return Result.success(groupId to "أنت عضو بالفعل في المجموعة «${invite.displayTitle}».")
+                        }
+                        if (isSquad && existingMembers.size >= SQUAD_GROUP_MAX_MEMBERS) {
+                            return Result.failure(IllegalStateException("المجموعة ممتلئة (4/4)"))
+                        }
+                    }
                     try {
                         roomRef.update(
                             mapOf(
@@ -405,9 +418,21 @@ class ConnectRepository(
                             )
                         ).await()
                     } catch (e: FirebaseFirestoreException) {
-                        // Already a member? Verify via get
                         val check = runCatching { roomRef.get().await() }.getOrNull()
-                        if (check == null || !check.exists()) throw e
+                        if (check != null && check.exists()) {
+                            val members = (check.get("memberUids") as? List<*>)
+                                ?.filterIsInstance<String>().orEmpty()
+                            if (uid in members) {
+                                return Result.success(groupId to "انضممت إلى المجموعة «${invite.displayTitle}» بنجاح.")
+                            }
+                            if (check.getBoolean("squad") == true && members.size >= SQUAD_GROUP_MAX_MEMBERS) {
+                                return Result.failure(IllegalStateException("المجموعة ممتلئة (4/4)"))
+                            }
+                        }
+                        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            return Result.failure(IllegalStateException("المجموعة ممتلئة (4/4) أو تعذر الانضمام برمز الدعوة."))
+                        }
+                        throw e
                     }
                     Result.success(groupId to "انضممت إلى المجموعة «${invite.displayTitle}» بنجاح.")
                 }
@@ -499,6 +524,132 @@ class ConnectRepository(
             ).await()
 
             Result.success(roomId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Create or Open Squad Group (max 4 members, marked squad=true) ---
+    suspend fun createOrOpenSquadGroup(
+        userId: String,
+        myProfile: ConnectProfile,
+        squadMembers: List<SquadMember>
+    ): Result<ConnectRoom> {
+        var path = "connect_rooms"
+        return try {
+            val uid = requireUserId(userId)
+            val existingSnap = db.collection("connect_rooms")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val existingSquadRoom = existingSnap.documents
+                .firstOrNull { it.getBoolean("squad") == true && it.getString("roomType") == ConnectRoomType.GROUP.name }
+                ?.toObject(ConnectRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (existingSquadRoom != null) {
+                return Result.success(existingSquadRoom)
+            }
+
+            val ownerDisplayName = myProfile.displayName.trim().ifBlank { "ADI" }
+            val safeTitle = "سكواد $ownerDisplayName".take(80)
+            val inviteCode = ConnectNotificationHelper.generateInviteCode("GRP")
+
+            val memberProfiles = linkedMapOf<String, Map<String, String>>(
+                uid to mapOf(
+                    "displayName" to ownerDisplayName.take(60),
+                    "photoUrl" to myProfile.photoUrl.take(45_000),
+                    "codename" to myProfile.handleDisplay.take(30)
+                )
+            )
+            val uniqueMemberUids = mutableListOf(uid)
+            for (member in squadMembers) {
+                val mUid = member.memberUid.trim()
+                if (mUid.isNotBlank() && mUid !in uniqueMemberUids && uniqueMemberUids.size < SQUAD_GROUP_MAX_MEMBERS) {
+                    uniqueMemberUids.add(mUid)
+                    memberProfiles[mUid] = mapOf(
+                        "displayName" to member.name.trim().ifBlank { "لاعب" }.take(60),
+                        "photoUrl" to member.photoUrl.take(45_000),
+                        "codename" to "SQUAD"
+                    )
+                }
+            }
+
+            val roomRef = db.collection("connect_rooms").document()
+            path = roomRef.path
+            val roomId = roomRef.id
+
+            roomRef.set(
+                mapOf(
+                    "roomType" to ConnectRoomType.GROUP.name,
+                    "title" to safeTitle,
+                    "photoUrl" to myProfile.photoUrl.take(45_000),
+                    "ownerId" to uid,
+                    "memberUids" to uniqueMemberUids,
+                    "adminUids" to listOf(uid),
+                    "memberProfiles" to memberProfiles,
+                    "inviteCode" to inviteCode,
+                    "directKey" to "",
+                    "squad" to true,
+                    "lastMessageText" to "تم إنشاء مجموعة السكواد (${uniqueMemberUids.size}/$SQUAD_GROUP_MAX_MEMBERS)",
+                    "lastMessageSenderId" to uid,
+                    "lastMessageSenderName" to ownerDisplayName.take(60),
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                db.collection("connect_invites").document(inviteCode).set(
+                    mapOf(
+                        "inviteCode" to inviteCode,
+                        "targetType" to ConnectInviteType.GROUP.name,
+                        "targetId" to roomId,
+                        "creatorId" to uid,
+                        "displayTitle" to safeTitle,
+                        "photoUrl" to myProfile.photoUrl.take(45_000),
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            runCatching {
+                roomRef.collection("messages").document().set(
+                    mapOf(
+                        "roomId" to roomId,
+                        "senderId" to uid,
+                        "senderName" to ownerDisplayName.take(60),
+                        "senderPhotoUrl" to myProfile.photoUrl.take(45_000),
+                        "text" to "تم إنشاء مجموعة السكواد «$safeTitle» (الحد الأقصى 4 أعضاء).",
+                        "messageType" to ConnectMessageType.SYSTEM.name,
+                        "memberUids" to uniqueMemberUids,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val created = ConnectRoom(
+                id = roomId,
+                roomType = ConnectRoomType.GROUP.name,
+                title = safeTitle,
+                photoUrl = myProfile.photoUrl.take(45_000),
+                ownerId = uid,
+                memberUids = uniqueMemberUids,
+                adminUids = listOf(uid),
+                memberProfiles = memberProfiles,
+                inviteCode = inviteCode,
+                directKey = "",
+                squad = true,
+                lastMessageText = "تم إنشاء مجموعة السكواد (${uniqueMemberUids.size}/$SQUAD_GROUP_MAX_MEMBERS)",
+                lastMessageSenderId = uid,
+                lastMessageSenderName = ownerDisplayName.take(60)
+            )
+            Result.success(created)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
