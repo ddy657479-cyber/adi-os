@@ -66,7 +66,6 @@ import com.example.ui.components.AdiGlassCard
 import com.example.ui.components.AdiModuleTopBar
 import com.example.ui.components.AdiSideDrawerContent
 import com.example.ui.components.AdiTopBanner
-import com.example.ui.components.GuestPreviewTopBanner
 import com.example.ui.theme.AdiOsTheme
 import kotlinx.coroutines.launch
 
@@ -142,11 +141,8 @@ fun GuestPreviewShell(
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.navigationBars).exclude(WindowInsets.ime),
                     topBar = {
-                        GuestPreviewTopBanner(
-                            onReturnToLogin = onExitGuestMode,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                         )
-                    },
+                    }
                     bottomBar = {
                         if (selectedRoomId == null) {
                             AdiBottomDock(
