@@ -621,17 +621,17 @@ internal fun ConnectMessageBubble(
                 val emeraldGlow = AdiEmeraldGlow
                 val hasReplyQuote = !msg.deletedForEveryone && msg.replyToText.isNotBlank()
                 val isStandaloneVoice = !msg.deletedForEveryone &&
-                    msgType == ConnectMessageType.VOICE &&
-                    !hasReplyQuote
+                    msgType == ConnectMessageType.VOICE
+                val activeReactions = if (!msg.deletedForEveryone) {
+                    msg.reactions.entries.filter { it.value.isNotEmpty() }
+                } else emptyList()
+                val totalReactionCount = activeReactions.sumOf { it.value.size }
+                val hasReactions = activeReactions.isNotEmpty()
+                val replyBlueAccent = Color(0xFF4F8DFF)
 
                 // In LTR parent: bottomStart = physical left, bottomEnd = physical right
+                // Original message bubble stays cleanly styled even when replying.
                 val bubbleShape = when {
-                    hasReplyQuote -> RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = 18.dp,
-                        bottomEnd = 4.dp
-                    )
                     isStandaloneVoice -> RoundedCornerShape(
                         topStart = 18.dp,
                         topEnd = 18.dp,
@@ -646,7 +646,7 @@ internal fun ConnectMessageBubble(
                     )
                 }
                 val bubbleBackground = when {
-                    hasReplyQuote || isStandaloneVoice -> Brush.linearGradient(
+                    isStandaloneVoice -> Brush.linearGradient(
                         colors = listOf(
                             Color(0xFF141122).copy(alpha = 0.96f),
                             Color(0xFF0C0A16).copy(alpha = 0.95f)
@@ -668,66 +668,146 @@ internal fun ConnectMessageBubble(
                 val bubbleBorder = when {
                     isSelected -> primary
                     isHighlighted -> Color(0xFFFFD54F)
-                    hasReplyQuote || isStandaloneVoice -> violetAccent.copy(alpha = 0.92f)
+                    isStandaloneVoice -> violetAccent.copy(alpha = 0.92f)
                     isMine -> primary.copy(alpha = 0.85f)
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
                 }
                 val bubbleBorderWidth = when {
                     isHighlighted || isSelected -> 2.dp
-                    hasReplyQuote || isStandaloneVoice -> 1.35.dp
+                    isStandaloneVoice -> 1.35.dp
                     else -> 1.dp
                 }
 
-                Box(
-                    modifier = Modifier
-                        .then(
-                            if (hasReplyQuote || isStandaloneVoice) {
-                                Modifier.shadow(
-                                    elevation = 7.dp,
-                                    shape = bubbleShape,
-                                    ambientColor = violetAccent.copy(alpha = 0.65f),
-                                    spotColor = violetAccent.copy(alpha = 0.65f)
-                                )
-                            } else Modifier
-                        )
-                        .widthIn(min = if (isStandaloneVoice) 224.dp else 74.dp, max = bubbleMaxWidth)
-                        .then(
-                            if (isStandaloneVoice) Modifier.heightIn(min = 50.dp) else Modifier
-                        )
-                        .clip(bubbleShape)
-                        .background(bubbleBackground)
-                        .border(bubbleBorderWidth, bubbleBorder, bubbleShape)
-                        .combinedClickable(
-                            onClick = {
-                                if (isSelectionMode) {
-                                    onToggleSelect()
-                                } else if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
-                                    onOpenMedia()
-                                } else {
-                                    // Single tap intentionally does nothing; long press opens the action menu.
-                                }
-                            },
-                            onLongClick = {
-                                if (isSelectionMode) onToggleSelect() else onLongClick()
-                            }
-                        )
-                        .padding(
-                            horizontal = when {
-                                msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
-                                isStandaloneVoice -> 10.dp
-                                hasReplyQuote -> 8.dp
-                                else -> 12.dp
-                            },
-                            vertical = when {
-                                msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
-                                isStandaloneVoice -> 2.dp
-                                hasReplyQuote -> 5.dp
-                                else -> 7.dp
-                            }
-                        )
+                Column(
+                    horizontalAlignment = if (isMine) Alignment.Start else Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(bottom = if (hasReactions) 15.dp else 0.dp)
                 ) {
-                    // Restore proper Arabic RTL reading direction inside each bubble
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    // Compact pill-shaped Reply Quote floating directly above the original message bubble
+                    if (hasReplyQuote) {
+                        val replyPillShape = RoundedCornerShape(999.dp)
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(max = bubbleMaxWidth * 0.9f)
+                                    .clip(replyPillShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF1A1538).copy(alpha = 0.94f),
+                                                Color(0xFF10223D).copy(alpha = 0.94f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(
+                                                violetAccent.copy(alpha = 0.88f),
+                                                replyBlueAccent.copy(alpha = 0.82f)
+                                            )
+                                        ),
+                                        shape = replyPillShape
+                                    )
+                                    .clickable(enabled = msg.replyToId.isNotBlank()) {
+                                        onJumpToReply(msg.replyToId)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("message_reply_pill"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = "الرد على رسالة",
+                                    tint = violetGlow,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                if (msg.replyToSenderName.isNotBlank()) {
+                                    Text(
+                                        text = msg.replyToSenderName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = replyBlueAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 104.dp)
+                                    )
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color(0xFFB8B2CC).copy(alpha = 0.7f)
+                                    )
+                                }
+                                Text(
+                                    text = msg.replyToText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 13.sp
+                                    ),
+                                    color = Color(0xFFE9E6F7),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Stack wrapper so emoji reaction badge overlays BELOW the bubble without enlarging it
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .then(
+                                    if (isStandaloneVoice) {
+                                        Modifier.shadow(
+                                            elevation = 7.dp,
+                                            shape = bubbleShape,
+                                            ambientColor = violetAccent.copy(alpha = 0.65f),
+                                            spotColor = violetAccent.copy(alpha = 0.65f)
+                                        )
+                                    } else Modifier
+                                )
+                                .widthIn(
+                                    min = if (isStandaloneVoice) 262.dp else 74.dp,
+                                    max = bubbleMaxWidth
+                                )
+                                .then(
+                                    if (isStandaloneVoice) Modifier.heightIn(min = 50.dp) else Modifier
+                                )
+                                .clip(bubbleShape)
+                                .background(bubbleBackground)
+                                .border(bubbleBorderWidth, bubbleBorder, bubbleShape)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            onToggleSelect()
+                                        } else if (msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO || msgType == ConnectMessageType.FILE) {
+                                            onOpenMedia()
+                                        } else {
+                                            // Single tap intentionally does nothing; long press opens the action menu.
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (isSelectionMode) onToggleSelect() else onLongClick()
+                                    }
+                                )
+                                .padding(
+                                    horizontal = when {
+                                        msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
+                                        isStandaloneVoice -> 11.dp
+                                        else -> 12.dp
+                                    },
+                                    vertical = when {
+                                        msgType == ConnectMessageType.IMAGE || msgType == ConnectMessageType.VIDEO -> 6.dp
+                                        isStandaloneVoice -> 2.dp
+                                        else -> 7.dp
+                                    }
+                                )
+                        ) {
+                            // Restore proper Arabic RTL reading direction inside each bubble
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                         Column(verticalArrangement = Arrangement.spacedBy(if (hasReplyQuote) 3.dp else 3.dp)) {
                             if (msg.forwarded && !msg.deletedForEveryone) {
                                 Row(
@@ -760,71 +840,6 @@ internal fun ConnectMessageBubble(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.clickable(enabled = onOpenSenderProfile != null) { onOpenSenderProfile?.invoke() }
                                 )
-                            }
-
-                            // Quoted Reply Box (compact): right = avatar + violet sender + light quote, left = violet vertical bar
-                            if (hasReplyQuote) {
-                                val quotedShape = RoundedCornerShape(10.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .clip(quotedShape)
-                                        .background(Color(0xFF0A0812).copy(alpha = 0.88f))
-                                        .border(1.dp, violetAccent.copy(alpha = 0.58f), quotedShape)
-                                        .clickable(enabled = msg.replyToId.isNotBlank()) {
-                                            onJumpToReply(msg.replyToId)
-                                        }
-                                        .padding(start = 6.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    // Right side (start in RTL): Compact circular avatar + sender name (violet) + quoted text (light)
-                                    GlowingConnectAvatar(
-                                        displayName = msg.replyToSenderName.ifBlank { "مستخدم" },
-                                        photoUrl = replySenderPhotoUrl,
-                                        size = 24.dp,
-                                        ringColor = violetAccent
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                                    ) {
-                                        Text(
-                                            text = msg.replyToSenderName.ifBlank { "رد على رسالة" },
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.5.sp,
-                                                lineHeight = 12.sp
-                                            ),
-                                            color = violetGlow,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = msg.replyToText,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 10.5.sp,
-                                                lineHeight = 13.5.sp
-                                            ),
-                                            color = Color(0xFFE9E6F7),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    // Left side (end in RTL): Vertical violet accent bar
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(50.dp))
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colors = listOf(violetGlow, violetAccent)
-                                                )
-                                            )
-                                    )
-                                }
                             }
 
                 if (msg.deletedForEveryone) {
@@ -1145,7 +1160,8 @@ internal fun ConnectMessageBubble(
                                 )
                                 Canvas(
                                     modifier = Modifier
-                                        .width(118.dp)
+                                        .weight(1f, fill = false)
+                                        .widthIn(min = 96.dp, max = 146.dp)
                                         .height(22.dp)
                                 ) {
                                     val barCount = WaveformHeights.size
@@ -1208,165 +1224,114 @@ internal fun ConnectMessageBubble(
                         Text(
                             text = msg.text,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = if (hasReplyQuote) 12.5.sp else 13.sp,
-                                lineHeight = if (hasReplyQuote) 16.5.sp else 18.sp
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
                             ),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 }
 
-                // Reactions row
-                val activeReactions = msg.reactions.entries.filter { it.value.isNotEmpty() }
-                if (!msg.deletedForEveryone && activeReactions.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(top = 2.dp)
+                // Meta row: compact timestamp & ticks (unified theme-aware style on all bubbles; hidden on compact standalone voice note)
+                if (!isStandaloneVoice) {
+                    Row(
+                        modifier = Modifier.align(Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        activeReactions.forEach { (emoji, uids) ->
-                            val reactedByMe = currentUserId in uids
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        if (msg.edited) {
+                            Text(
+                                text = "معدّلة",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            )
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = timestampText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.5.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            )
+                        }
+                        if (isMine) {
+                            Icon(
+                                imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
+                                contentDescription = when {
+                                    isRead -> "تمت القراءة"
+                                    isSent -> "تم الإرسال والاستلام"
+                                    else -> "جاري الإرسال"
+                                },
+                                tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+                        }
+                    }
+                    } // end inner bubble Box
+
+                        // Compact overlay reaction circle/pill directly BELOW the bubble (never enlarges the bubble)
+                        if (hasReactions) {
+                            val reactedByMeAny = activeReactions.any { currentUserId in it.value }
+                            val isSingleReaction = totalReactionCount == 1 && activeReactions.size == 1
+                            val singleEmoji = activeReactions.first().key
+                            val pillShape = CircleShape
+                            Box(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50.dp))
-                                    .background(
-                                        if (reactedByMe) primary.copy(alpha = 0.24f)
-                                        else Color.Black.copy(alpha = 0.45f)
-                                    )
+                                    .align(if (isMine) Alignment.BottomEnd else Alignment.BottomStart)
+                                    .offset(x = if (isMine) (-8).dp else 8.dp, y = 13.dp)
+                                    .shadow(elevation = 4.dp, shape = pillShape)
+                                    .clip(pillShape)
+                                    .background(Color(0xFF141320).copy(alpha = 0.96f))
                                     .border(
                                         width = 1.dp,
-                                        color = if (reactedByMe) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                        shape = RoundedCornerShape(50.dp)
+                                        color = if (reactedByMeAny) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                        shape = pillShape
                                     )
                                     .combinedClickable(
-                                        onClick = { onToggleReaction(emoji) },
+                                        onClick = {
+                                            if (activeReactions.size == 1) onToggleReaction(singleEmoji)
+                                            else onOpenReactionsDetail()
+                                        },
                                         onLongClick = onOpenReactionsDetail
                                     )
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(emoji, fontSize = 13.sp)
-                                Text(
-                                    text = "${uids.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = if (reactedByMe) primary else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Meta row: hidden on compact standalone voice note; on reply bubbles show "رد" violet arrow on right + 12h time & ✓✓ on left
-                if (!isStandaloneVoice) {
-                    if (hasReplyQuote) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 1.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !isSelectionMode, onClick = onSwipeReply)
-                                    .padding(horizontal = 3.dp, vertical = 1.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Reply,
-                                    contentDescription = "رد",
-                                    tint = violetGlow,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "رد",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = violetGlow
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (msg.edited) {
-                                    Text(
-                                        text = "معدّلة",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                                        color = Color(0xFFB8B2CC)
+                                    .then(
+                                        if (isSingleReaction) Modifier.size(26.dp)
+                                        else Modifier
+                                            .height(26.dp)
+                                            .padding(horizontal = 7.dp)
                                     )
-                                }
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = timestampText,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 9.5.sp
-                                        ),
-                                        color = Color(0xFFD0CBE3)
-                                    )
-                                }
-                                if (isMine) {
-                                    Icon(
-                                        imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
-                                        contentDescription = when {
-                                            isRead -> "تمت القراءة"
-                                            isSent -> "تم الإرسال والاستلام"
-                                            else -> "جاري الإرسال"
-                                        },
-                                        tint = if (isRead) emeraldGlow else Color(0xFFB8B2CC),
-                                        modifier = Modifier.size(12.dp)
-                                    )
+                                    .testTag("message_reaction_overlay"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSingleReaction) {
+                                    Text(text = singleEmoji, fontSize = 13.sp)
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        activeReactions.take(3).forEach { (emoji, _) ->
+                                            Text(text = emoji, fontSize = 12.sp)
+                                        }
+                                        Text(
+                                            text = "$totalReactionCount",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (reactedByMeAny) primary else Color(0xFFEAE6F8)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        Row(
-                            modifier = Modifier.align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (msg.edited) {
-                                Text(
-                                    text = "معدّلة",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                )
-                            }
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = timestampText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 9.5.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                )
-                            }
-                            if (isMine) {
-                                Icon(
-                                    imageVector = if (isSent) Icons.Default.DoneAll else Icons.Default.Done,
-                                    contentDescription = when {
-                                        isRead -> "تمت القراءة"
-                                        isSent -> "تم الإرسال والاستلام"
-                                        else -> "جاري الإرسال"
-                                    },
-                                    tint = if (isRead) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                    }
-                }
-                }
+                    } // end Stack wrapper Box
+                } // end outer Column
                 if (!isMine) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(
